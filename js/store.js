@@ -764,38 +764,16 @@ const JA = (() => {
     try { document.dispatchEvent(new CustomEvent("ja:catalog")); } catch (e) {}
   }
 
-  // One copy of every product, ever. The same piece can reach the browser
-  // under two ids (a Supabase row re-created next to its seed row, or a
-  // locally queued edit next to the synced server copy). Two rows are the
-  // SAME product when their ids match, or when they share a slug (or sku)
-  // AND the same name - that is how a re-created product still renders
-  // exactly once. A slug or sku clash alone NEVER hides another row: two
-  // DIFFERENT products that happen to share a slug or sku both stay
-  // visible. This mirrors catalog._dedupe_products on the server (see
-  // tests/test_dedupe_scope.py); the storefront used to collapse on
-  // slug/sku alone, which silently removed Supabase-visible products from
-  // the shop grid while /api/catalog still served them.
+  // A distinct server ID is a distinct listing. Names, slugs and SKUs can
+  // legitimately coincide; collapsing them hides online database rows.
   function dedupeProducts(list) {
-    const norm = (v) => String(v || "").trim().toLowerCase();
-    const byId = new Map(), bySlug = new Map(), bySku = new Map();
-    const out = [];
-    (Array.isArray(list) ? list : []).forEach((p) => {
-      if (!p || !p.id) return;
-      const id = String(p.id).trim();
-      const name = norm(p.name);
-      const slug = norm(p.slug);
-      const sku = norm(p.sku);
-      if (byId.has(id)) return;
-      // a slug/sku clash only collapses when the names agree too - a
-      // different product must never be hidden by a shared slug or sku
-      if (slug && bySlug.has(slug + "\u0000" + name)) return;
-      if (sku && bySku.has(sku + "\u0000" + name)) return;
-      byId.set(id, p);
-      if (slug) bySlug.set(slug + "\u0000" + name, p);
-      if (sku) bySku.set(sku + "\u0000" + name, p);
-      out.push(p);
+    const seen = new Set();
+    return (Array.isArray(list) ? list : []).filter((p) => {
+      const id = String((p && p.id) || "").trim();
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
     });
-    return out;
   }
 
   /** Catalogue rows are deliberately never hydrated from localStorage.
@@ -881,10 +859,7 @@ const JA = (() => {
               }
             }
           } catch (e) { /* never block the catalogue on this */ }
-          // The whole catalogue, one copy of each product: the server merges
-          // seed + admin + Supabase rows, and any duplicate that survives
-          // that merge (same product under two ids) is dropped here so the
-          // shop can never render the same piece twice.
+          // Remove repeated IDs only; distinct database rows must remain visible.
           const next = dedupeProducts(d.products.map(normalizeServerProduct));
           // IDs alone miss stock, category, price and media updates. The
           // page needs a repaint whenever any rendered product data changes.
@@ -1028,7 +1003,11 @@ const JA = (() => {
   }
 
   function productUrl(p) {
-    return "/products/" + encodeURIComponent(publicProductSlug(p));
+    const slug = publicProductSlug(p);
+    const ambiguous = p && p.id && products().some((other) =>
+      other && other.id !== p.id && publicProductSlug(other) === slug);
+    return "/products/" + encodeURIComponent(slug) +
+      (ambiguous ? "?id=" + encodeURIComponent(p.id) : "");
   }
 
   function product(idOrSlug) {
@@ -3090,8 +3069,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo.jpg?v=247";
-        const FLYER = "images/brand/logo-flyer.jpg?v=247";
+        const LOGO = "images/brand/logo.jpg?v=249";
+        const FLYER = "images/brand/logo-flyer.jpg?v=249";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3306,7 +3285,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo.jpg?v=247" alt="Jaura" />
+          <img src="images/brand/logo.jpg?v=249" alt="Jaura" />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -3605,7 +3584,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-flyer.jpg?v=247" alt="Jaura" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-flyer.jpg?v=249" alt="Jaura" /></a>
           <p class="foot-tag">${tx("promo.kicker")}</p>
           <p>${tx("footer.blurb")}</p>
         </div>
@@ -3741,7 +3720,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=247", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=249", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -3775,7 +3754,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=247";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=249";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -3834,7 +3813,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=247");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=249");
     document.title = title;
     [
       ["name", "description", description],

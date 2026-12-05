@@ -48,7 +48,7 @@ def login(client):
     return r.get_json()["csrf"]
 
 
-def test_merged_includes_local_only_row_when_supabase_configured(monkeypatch):
+def test_merged_excludes_local_only_row_when_supabase_configured(monkeypatch):
     import catalog as catalog_mod
     seed = catalog_mod._seed_products()
     sb = [dict(p) for p in seed[:3]]
@@ -59,7 +59,7 @@ def test_merged_includes_local_only_row_when_supabase_configured(monkeypatch):
                         lambda: {"products": local, "deleted": []})
     merged = catalog_mod.merged(include_hidden=True)
     ids = [p["id"] for p in merged]
-    assert "jau-stretch-oil" in ids
+    assert "jau-stretch-oil" not in ids
 
 
 def test_merged_still_hides_deleted_with_local_union(monkeypatch):
@@ -76,7 +76,7 @@ def test_merged_still_hides_deleted_with_local_union(monkeypatch):
     merged = catalog_mod.merged(include_hidden=True)
     ids = [p["id"] for p in merged]
     assert target not in ids
-    assert "jau-keep-me" in ids
+    assert "jau-keep-me" not in ids
 
 
 def test_upsert_reports_mirrored_false_when_supabase_write_fails(monkeypatch):
@@ -133,9 +133,11 @@ def test_remirror_strays_pushes_local_only_products(monkeypatch):
     assert pushed[0]["id"] == "jau-stray"
 
 
-def test_scheduler_remirrors_strays():
+def test_scheduler_does_not_automatically_remirror_stale_rows():
     src = open(os.path.join(ROOT, "scheduler.py"), encoding="utf-8").read()
-    assert "remirror_strays" in src
+    tick = src[src.index("def _maintenance_tick("):]
+    tick = tick[:tick.index("\ndef ")]
+    assert '_step("scheduler.remirror_strays"' not in tick
 
 
 def test_net_js_never_silently_refuses_a_full_queue():

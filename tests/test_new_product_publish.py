@@ -291,10 +291,8 @@ def test_readding_a_product_keeps_the_new_copy_not_the_stale_one(
         client, production):
     """A re-saved piece must be the copy the shop shows, not the old one.
 
-    Two rows, one product (same name + slug + sku): the shop folds them into
-    one card, which is right. It used to keep the OLDER row, so the save the
-    owner had just made was the one that disappeared - "I saved it and it is
-    still not there".
+    Two online table IDs remain visible, even when they share name, slug and
+    SKU. Retiring the older listing must be an explicit owner decision.
     """
     tok = _login(client)
     old = _payload("jau-mvvold1", "Velvet Scrunchie")
@@ -315,7 +313,7 @@ def test_readding_a_product_keeps_the_new_copy_not_the_stale_one(
 
     ids = _public_ids(client)
     assert "jau-mvvnew3" in ids, ids
-    assert "jau-mvvold1" not in ids, ids
+    assert "jau-mvvold1" in ids, ids
 
 
 def test_save_reports_not_live_instead_of_claiming_the_shop_shows_it(

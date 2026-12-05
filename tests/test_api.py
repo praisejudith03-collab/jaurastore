@@ -797,16 +797,10 @@ def test_merged_catalogue_has_no_duplicates_when_supabase_ids_differ(monkeypatch
         f"a re-created product must render exactly once, rendered {len(rec)}"
     assert rec[0]["id"] == "sb-recreated"
 
-    # (c) slug/sku clash with a different product: both stay visible
-    assert seed[2]["id"] in ids, \
-        "a slug/sku clash with a DIFFERENT Supabase product hid a seed product"
-    assert "sb-other-piece" in ids, "the different Supabase product must stay visible"
-
-    # count preserved: seed + 2 (the different product and the
-    # Supabase-only row); the re-creation adds no second copy
-    assert len(merged) == len(seed) + 2, \
-        f"expected {len(seed) + 2} products, got {len(merged)}"
-    assert "sb-new" in ids
+    # The table is authoritative: a seed-only ID must never be resurrected.
+    assert seed[2]["id"] not in ids
+    assert "sb-other-piece" in ids and "sb-new" in ids
+    assert len(merged) == len(sb)
 
 
 def test_merged_catalogue_applies_deleted_ids_with_supabase(monkeypatch):

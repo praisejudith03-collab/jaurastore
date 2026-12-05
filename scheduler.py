@@ -397,7 +397,9 @@ def _meta_flush(logger=None):
 def _maintenance_tick(logger=None):
     _step("scheduler.keep_alive", lambda: _keep_alive(logger), logger)
     _step("scheduler.daily_backup", lambda: _run_backup(logger), logger)
-    _step("scheduler.remirror_strays", lambda: _remirror(logger), logger)
+    # A local-only row may be a hard-deleted product, not a pending save.
+    # Never automatically recreate it in the authoritative products table.
+    # Production saves already require a confirmed database write.
     _step("scheduler.repair_photos", lambda: _repair_photos(logger), logger)
     _step("scheduler.persist_counters", lambda: _persist_counters(logger), logger)
     # The task queue's own thread drains within a second of a request; this

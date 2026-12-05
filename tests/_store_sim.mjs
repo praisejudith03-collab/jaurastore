@@ -161,7 +161,7 @@ const offlineFixture = (id, name) => ({
   check("the storefront still shows all 257", ids.size === 257, `got ${ids.size}`);
 }
 
-// --------------------------------------- 3. a re-created product renders exactly once
+// --------------------------------------- 3. distinct online IDs survive identical fields
 {
   const served = WIX.map(online);
   const reborn = { ...served.find((p) => p.id === "wix-005"),
@@ -170,9 +170,11 @@ const offlineFixture = (id, name) => ({
   const { JA } = makeSandbox(served);
   await JA.reloadCatalog();
   const ids = new Set(JA.products().map((p) => String(p.id)));
-  check("a re-created product renders exactly once",
-    ids.has("wix-005") && !ids.has("wix-005-recreated") && ids.size === 257,
+  check("distinct live IDs render even with matching fields",
+    ids.has("wix-005") && ids.has("wix-005-recreated") && ids.size === 258,
     `got ${ids.size}`);
+  const other = JA.products().find((p) => p.id === "wix-005-recreated");
+  check("matching slugs link to the right ID", JA.productUrl(other).endsWith("?id=wix-005-recreated"));
 }
 
 // --------------------- 4. locally remembered deletions reconcile with the server

@@ -69,7 +69,7 @@ def test_maintenance_tick_runs_the_nightly_pass_when_due(monkeypatch):
     monkeypatch.setattr(scheduler, "_step",
                         lambda job, fn, logger=None, payload_id="": ran.append(job))
     for job in ("scheduler.keep_alive", "scheduler.daily_backup",
-                "scheduler.remirror_strays", "scheduler.repair_photos",
+                "scheduler.repair_photos",
                 "scheduler.persist_counters", "supplier.watchdog"):
         pass  # _step is fully stubbed above
     monkeypatch.setattr(scheduler, "_nightly_due", lambda: True)

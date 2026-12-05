@@ -574,7 +574,7 @@ def test_merged_folds_dead_table_rows_when_the_tombstone_list_is_empty(
     ids = {str(p["id"]) for p in merged}
     assert pid not in ids, "the deleted seed product came back from the dead"
     assert "jau-live-1" in ids, "the live admin row must still be served"
-    assert len(ids) >= 200, "the rest of the seed catalogue must stay visible"
+    assert ids == {"jau-live-1"}, "seed-only rows must not reappear"
 
     # the dead-row walk itself answers the tombstoned id
     assert supabase_store.dead_product_ids_table() == {pid}
