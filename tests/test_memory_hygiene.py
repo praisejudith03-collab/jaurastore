@@ -129,7 +129,7 @@ def test_a_broken_step_cannot_skip_the_rest_of_the_tick(monkeypatch):
     monkeypatch.setattr(task_queue, "drain", boom("tasks"))
     scheduler._maintenance_tick()                    # must not raise
     assert order[-1] == "guardrail", f"the tick stopped early: {order}"
-    assert set(order) == {"keep_alive", "backup", "remirror", "repair", "counters",
+    assert set(order) == {"keep_alive", "backup", "repair", "counters",
                           "supplier", "tasks", "guardrail"}
     assert scheduler._health["maintenanceLastRun"]
 

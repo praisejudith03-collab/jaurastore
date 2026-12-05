@@ -592,6 +592,8 @@ def test_variant_stock_mirror_noop_without_supabase(monkeypatch, tmp_path):
 def test_admin_stock_set_mirrors_to_supabase(client, fake):
     """Changing a stock level in the Stock panel must land in Supabase,
     because the SQLite row alone would be wiped on the next deploy."""
+    import catalog as catalog_mod
+    fake.tables["products"] = [dict(catalog_mod._seed_products()[0])]
     login(client)
     execute("DELETE FROM variant_stock")
     tok = client.get("/api/config").get_json()["csrf"]

@@ -2030,25 +2030,22 @@ def merged(include_hidden=False):
     durable = _durable_deleted_ids() | _supabase_dead_ids()
     sb = _supabase_products()
     if sb is not None:
-        # Supabase rows are the live catalogue; the seed only supplies
-        # products Supabase does not have. Local overrides (a phone save that
-        # has not reached Supabase yet, e.g. stretch-marks oil) are unioned
-        # last so they stay visible on every device. _dedupe_products keeps
-        # one copy of each product: matched by id, or by a slug/sku clash
-        # confirmed by the SAME name (a re-created piece). A slug or sku
-        # clash with a different product never hides it.
+        # A successful table read is authoritative, including an empty table.
+        # Never union unmatched bundled or local rows: a hard-deleted product
+        # has no table tombstone and would otherwise be resurrected. Likewise,
+        # distinct table IDs must not collapse on a shared name/slug/SKU.
+        # Local data may enrich the *same* ID, but cannot introduce products.
         ov = overrides()
         deleted = set(ov.get("deleted") or []) | durable
         ov_products = ov.get("products") or []
-        products = _dedupe_products(
-            _prefer_real_photos(_fill_missing_fields(sb, ov_products), ov_products),
-            _seed_products())
-        # local rows are unioned the same way: by id, or by a name-confirmed
-        # slug/sku clash (a re-creation). A Supabase row of the same id has
-        # just been enriched from them; two DIFFERENT pieces must never hide
-        # each other because they share a slug or sku.
-        products = _dedupe_products(products, ov_products)
-        products = [p for p in products if str(p.get("id")) not in deleted]
+        enriched = _prefer_real_photos(_fill_missing_fields(sb, ov_products), ov_products)
+        seen = set()
+        products = []
+        for p in enriched:
+            pid = str((p or {}).get("id") or "").strip()
+            if pid and pid not in seen and pid not in deleted:
+                seen.add(pid)
+                products.append(p)
     else:
         data, _p = _load_overrides()
         overrides_list = data.get("products") or []

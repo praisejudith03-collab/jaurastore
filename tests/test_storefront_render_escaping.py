@@ -41,6 +41,7 @@ const stubs = `
   const HEART_SVG = "<svg></svg>";
   function tx(s) { return s; }
   function categoryName(id) { return id; }
+  function products() { return []; }
   function priceHTML() { return "<span class='price'>PRICE</span>"; }
   function reviewStats() { return { n: 0, avg: 0 }; }
 `;

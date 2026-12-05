@@ -401,9 +401,8 @@ def products_table_rows():
 
     Duplicates are impossible on the way out: rows are keyed by id (a table
     without a primary key could theoretically return the same row twice), and
-    the same piece appearing under two ids (a re-created product) is
-    reconciled by id, or by a slug/sku clash confirmed by the same name, in
-    catalog.merged().
+    distinct products-table IDs are preserved by catalog.merged(), even
+    if names, slugs or SKUs coincide.
     """
     def _fetch():
         try:

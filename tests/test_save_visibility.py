@@ -357,6 +357,8 @@ def _fresh_order(*oids):
 def test_each_kind_of_data_lands_in_its_own_table(client, iso_catalog, monkeypatch):
     """Products -> products, an order -> orders, categories -> growth_settings."""
     fake = _StrictSupabase(MIGRATE_COLUMNS)
+    # Checkout now reads authoritative table rows, not the bundled seed.
+    fake.tables["products"] = [dict(catalog_mod._seed_products()[0])]
     monkeypatch.setattr(supabase_store, "client", lambda: fake)
     monkeypatch.setattr(Config, "SUPABASE_ENABLED", True)   # mirrors on
     # the category table lives in the repo; point the PUT at /tmp so the

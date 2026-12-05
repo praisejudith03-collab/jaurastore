@@ -223,7 +223,7 @@ def _product_display_name(p):
     return name
 
 
-def inject_product_meta(html_text, product):
+def inject_product_meta(html_text, product, disambiguate=False):
     """Swap the generic Product·Jaura Store head tags for this specific
     product's own name, price and photo.
 
@@ -245,6 +245,8 @@ def inject_product_meta(html_text, product):
     options = _product_options_line(product)
     origin = (Config.SITE_ORIGIN or "").rstrip("/")
     url = f"{origin}/products/{quote(slug, safe='')}"
+    if disambiguate:
+        url += "?id=" + quote(str(product.get("id") or ""), safe="")
     desc_bits = [b for b in (price, options) if b]
     description = (" · ".join(desc_bits) or "Shop this piece at Jaura Store in Naira or CFA.")
     description = f"{description} — jaurastore.com.ng"
@@ -878,6 +880,19 @@ def create_app():
         except Exception:
             products = []
         wanted = str(slug or "").strip()
+        # A shared public slug needs an ID to select the right live listing.
+        # Only accept the ID when it actually belongs to this slug.
+        requested_id = str(request.args.get("id") or "").strip()
+        selected = next((p for p in products if requested_id
+                         and str(p.get("id") or "").strip() == requested_id
+                         and catalog_mod.public_slug(p) == wanted), None)
+        if selected:
+            try:
+                with open(os.path.join(ROOT, "product.html"), "r", encoding="utf-8") as f:
+                    body = inject_product_meta(f.read(), selected, disambiguate=True)
+            except Exception:
+                return resp
+            return Response(body, mimetype="text/html; charset=utf-8")
         # Exact catalog IDs and legacy IDs remain valid incoming aliases even
         # when catalogue normalization has already replaced their old slug.
         product = next((p for p in products

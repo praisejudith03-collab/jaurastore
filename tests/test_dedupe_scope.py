@@ -30,78 +30,25 @@ def _sb_row(**over):
     return row
 
 
-def test_seed_product_visible_despite_slug_clash_with_different_supabase_row(monkeypatch):
-    """(a) slug clash, different product: the seed row stays visible and the
-    catalogue count is preserved (seed count + the one Supabase row)."""
+def test_successful_supabase_read_does_not_union_seed_or_local_rows(monkeypatch):
     seed = catalog_mod._seed_products()
     victim = seed[0]
-    sb = [_sb_row(id="jau-sb-other", slug=victim["slug"])]
-    monkeypatch.setattr(catalog_mod, "_supabase_products", lambda: sb)
-    monkeypatch.setattr(catalog_mod, "overrides",
-                        lambda: {"products": [], "deleted": []})
-    merged = catalog_mod.merged(include_hidden=True)
-    ids = [p["id"] for p in merged]
-    assert victim["id"] in ids, \
-        f"a slug clash with a DIFFERENT Supabase product hid {victim['name']!r}"
-    assert "jau-sb-other" in ids, "the Supabase row itself must stay visible"
-    assert len(merged) == len(seed) + 1, \
-        f"catalogue count lost to a slug clash: expected {len(seed) + 1}, got {len(merged)}"
-
-
-def test_seed_product_visible_despite_sku_clash_with_different_supabase_row(monkeypatch):
-    """(a) sku clash, different product: same guarantee via the sku path."""
-    seed = catalog_mod._seed_products()
-    victim = next(p for p in seed if p.get("sku"))
-    sb = [_sb_row(id="jau-sb-other", sku=victim["sku"])]
-    monkeypatch.setattr(catalog_mod, "_supabase_products", lambda: sb)
-    monkeypatch.setattr(catalog_mod, "overrides",
-                        lambda: {"products": [], "deleted": []})
-    merged = catalog_mod.merged(include_hidden=True)
-    ids = [p["id"] for p in merged]
-    assert victim["id"] in ids, \
-        f"a sku clash with a DIFFERENT Supabase product hid {victim['name']!r}"
-    assert "jau-sb-other" in ids
-    assert len(merged) == len(seed) + 1
-
-
-def test_recreated_product_renders_exactly_once(monkeypatch):
-    """(b) re-created product: different id, same name+slug (and sku) - the
-    old collapse the shop relies on. It must render exactly once, and the
-    live Supabase copy must be the one kept."""
-    seed = catalog_mod._seed_products()
-    victim = seed[0]
-    sb = [_sb_row(id="jau-recreated", name=victim["name"], slug=victim["slug"],
-                  sku=victim["sku"])]
-    monkeypatch.setattr(catalog_mod, "_supabase_products", lambda: sb)
-    monkeypatch.setattr(catalog_mod, "overrides",
-                        lambda: {"products": [], "deleted": []})
-    merged = catalog_mod.merged(include_hidden=True)
-    same = [p for p in merged if p.get("slug") == victim["slug"]]
-    assert len(same) == 1, \
-        f"a re-created product must render exactly once, rendered {len(same)} times"
-    assert same[0]["id"] == "jau-recreated", "the live Supabase copy must win"
-    assert len(merged) == len(seed), \
-        f"a recreation is not a new product: expected {len(seed)}, got {len(merged)}"
-
-
-def test_recreated_product_in_local_overrides_renders_exactly_once(monkeypatch):
-    """The same guarantee for the local-override union (a phone save whose
-    recreation has not reached Supabase yet)."""
-    seed = catalog_mod._seed_products()
-    victim = seed[0]
-    sb = [_sb_row()]
-    rec = dict(victim)
-    rec["id"] = "jau-recreated-local"
-    local = [rec]
+    sb = [_sb_row(slug=victim["slug"], sku=victim["sku"])]
+    local = [dict(victim, id="jau-local-only")]
     monkeypatch.setattr(catalog_mod, "_supabase_products", lambda: sb)
     monkeypatch.setattr(catalog_mod, "overrides",
                         lambda: {"products": local, "deleted": []})
-    merged = catalog_mod.merged(include_hidden=True)
-    same = [p for p in merged if p.get("slug") == victim["slug"]]
-    assert len(same) == 1, \
-        f"a re-created product must render exactly once, rendered {len(same)} times"
-    assert len(merged) == len(seed) + 1, \
-        "the re-creation must not add a second copy to the catalogue count"
+    monkeypatch.setattr(catalog_mod, "_durable_deleted_ids", lambda: set())
+    monkeypatch.setattr(catalog_mod, "_supabase_dead_ids", lambda: set())
+    assert [p["id"] for p in catalog_mod.merged(include_hidden=True)] == ["jau-sb-other"]
+
+
+def test_empty_supabase_table_does_not_resurrect_seed(monkeypatch):
+    monkeypatch.setattr(catalog_mod, "_supabase_products", lambda: [])
+    monkeypatch.setattr(catalog_mod, "overrides", lambda: {"products": [_sb_row()], "deleted": []})
+    monkeypatch.setattr(catalog_mod, "_durable_deleted_ids", lambda: set())
+    monkeypatch.setattr(catalog_mod, "_supabase_dead_ids", lambda: set())
+    assert catalog_mod.merged() == []
 
 
 # ------------------------------------------------ _dedupe_products, directly

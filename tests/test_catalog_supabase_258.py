@@ -258,8 +258,7 @@ def test_api_catalog_never_drops_products_over_a_shared_slug_or_sku(monkeypatch,
 
     This is the exact failure class behind "Supabase says 258, the storefront
     shows 241": rows keyed by slug/sku alone silently vanished. Reconciled
-    rows are id-only; only a name-confirmed clash (a re-created product)
-    collapses, and it collapses to a single copy - never to zero.
+    rows are id-only, even if name, slug and SKU all match.
     """
     import catalog as catalog_mod
     rows, wix_ids = _production_table()
@@ -269,7 +268,7 @@ def test_api_catalog_never_drops_products_over_a_shared_slug_or_sku(monkeypatch,
     by_id[other_id]["slug"] = by_id["wix-001"]["slug"]
     # ... and two that happen to share a sku
     by_id["wix-004"]["sku"] = by_id["wix-003"]["sku"]
-    # a re-created product: fresh id, SAME name + slug + sku -> renders once
+    # Two live table IDs with identical names and identifiers both survive.
     reborn = dict(by_id["wix-005"])
     reborn["id"] = "wix-005-recreated"
     rows.append(reborn)
@@ -283,18 +282,14 @@ def test_api_catalog_never_drops_products_over_a_shared_slug_or_sku(monkeypatch,
         "a shared slug hid a DIFFERENT product on /api/catalog"
     assert "wix-003" in ids and "wix-004" in ids, \
         "a shared sku hid a DIFFERENT product on /api/catalog"
-    assert "wix-005-recreated" not in ids, "a re-created product rendered twice"
+    assert "wix-005-recreated" in ids, "a distinct live table ID vanished"
     assert "wix-005" in ids, "the original copy of a re-created product vanished"
-    # every original + 1 re-creation collapsing to one copy = still the same
-    # number of unique products
-    assert len(ids) == len(wix_ids), \
-        f"expected the {len(wix_ids)} online products intact, got {len(ids)}"
+    assert len(ids) == len(wix_ids) + 1
 
 
 def test_storefront_fallback_seed_is_not_served_when_supabase_answers(client, monkeypatch):
     """When Supabase answers, its rows ARE the catalogue - the local seed only
-    fills ids the table lacks, so a live table can never be shadowed by the
-    bundled products-data.js snapshot."""
+    cannot supply missing ids, so the bundled snapshot cannot resurrect rows."""
     import catalog as catalog_mod
     rows, wix_ids = _production_table()
     for r in rows:                      # the live table disagrees with the seed

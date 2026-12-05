@@ -284,3 +284,41 @@ def test_the_audit_runs_on_the_real_catalogue_shape(client):
     listed = client.get("/api/admin/catalog/audit?ids=1&limit=5").get_json()
     public = client.get("/api/products").get_json()
     assert set(listed["publishedIds"]) == {p["id"] for p in public["products"]}
+
+
+def test_watchdog_reconciliation_keeps_distinct_live_ids_and_excludes_orphans(monkeypatch, client):
+    """Exercise table -> API -> watchdog, including offline and stale seed rows."""
+    from tools.catalog_watchdog import check
+    import catalog as catalog_mod
+
+    rows = [
+        _row("wix-live", name="Table item", name_fr="Article"),
+        _row("wix-offline", online=False),
+        _row("jau-mvv8mm49", name="Same title", slug="same-title", sku="SAME"),
+        _row("jau-mwgkjvta", name="Same title", slug="same-title", sku="SAME"),
+    ]
+    _install(monkeypatch, rows)
+    monkeypatch.setattr(catalog_mod, "_seed_products", lambda: [
+        _row("wix-003"), _row("wix-136"), _row("wix-145"), _row("wix-offline")])
+    monkeypatch.setattr(catalog_mod, "overrides", lambda: {
+        "products": [_row("wix-085"), _row("jau-local-only")], "deleted": []})
+    payload = client.get("/api/catalog").get_json()
+    assert set(_ids(payload)) == {"wix-live", "jau-mvv8mm49", "jau-mwgkjvta"}
+    failures, _ = check(rows, payload, {"missingStreaks": {
+        "jau-mvv8mm49": 3, "jau-mwgkjvta": 3}})
+    assert failures == []
+
+
+def test_product_page_disambiguates_shared_public_slug(monkeypatch, client):
+    rows = [_row("first", name="Same title", slug="same-title", priceNgn=1000),
+            _row("second", name="Same title", slug="same-title", priceNgn=2000)]
+    _install(monkeypatch, rows)
+    response = client.get("/products/same-title?id=second")
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert "/products/same-title?id=second" in body
+    assert "2,000" in body
+    # An unrelated ID cannot hijack this slug.
+    rows.append(_row("other", name="Other", slug="other", priceNgn=9000))
+    body = client.get("/products/same-title?id=other").get_data(as_text=True)
+    assert "9,000" not in body
