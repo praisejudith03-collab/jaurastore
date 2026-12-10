@@ -179,15 +179,21 @@ def test_per_product_bulk_discount_prices_the_checkout(client):
     client.delete("/api/admin/products/audit-bulk", headers={"X-CSRF-Token": tok})
 
 
-def test_shop_wide_bulk_tiers_are_editable_and_served(client):
+def test_shop_wide_bulk_tiers_are_gone_for_good(client):
+    """Owner directive 2026-12-10: the global volume tiers were removed.
+
+    Writing a tier map into the growth settings is accepted (old admin
+    bundles do not crash) but it is dropped by the settings cap, never
+    served on /api/site, and never prices an order."""
     tok = login(client)
-    tiers = [{"minQuantity": 3, "percent": 5}, {"minQuantity": 6, "percent": 12}]
     client.post("/api/admin/growth/settings", headers={"X-CSRF-Token": tok},
-                json={"bulkDiscountTiers": tiers})
+                json={"bulkDiscountTiers": [{"minQuantity": 3, "percent": 5},
+                                            {"minQuantity": 6, "percent": 12}]})
     served = client.get("/api/site").get_json()["site"]["bulkDiscountTiers"]
-    assert [(t["minQuantity"], t["percent"]) for t in served] == [(3, 5), (6, 12)]
-    client.post("/api/admin/growth/settings", headers={"X-CSRF-Token": tok},
-                json={"bulkDiscountTiers": []})
+    assert served == []
+    import growth
+    assert "bulkDiscountTiers" not in growth.settings()
+    assert growth.bulk_discount_percent(100) == 0
 
 
 # --------------------------------------------- issue 3: New Arrival ribbon

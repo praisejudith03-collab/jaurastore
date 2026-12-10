@@ -173,6 +173,10 @@ window.I18N = (() => {
     // label is generic and the numbers travel with it.
     "bulk.label": "Bulk discount",
     "cart.bulkApplied": "Bulk discount applied — {p}% off this item.",
+    "flash.badge": "Store-Wide Sale",
+    "flash.off": "off",
+    "flash.label": "Store-Wide Sale · {p}% off",
+    "cart.flashApplied": "Store-Wide Sale applied — {p}% off everything.",
     // Product-page savings prompt. It counts the shopper UP to the next
     // threshold as they change the quantity, because "more than 10" is the
     // rule the server applies and buyers routinely read "10+" as "10".
@@ -704,6 +708,10 @@ window.I18N = (() => {
     "pdp.hint": "Touchez CFA ou ₦ dans le menu pour changer les prix · SKU {sku}",
     "bulk.label": "Remise quantité",
     "cart.bulkApplied": "Remise quantité appliquée — −{p} % sur cet article.",
+    "flash.badge": "Soldes sur tout le site",
+    "flash.off": "de remise",
+    "flash.label": "Soldes sur tout le site · −{p} %",
+    "cart.flashApplied": "Soldes sur tout le site — −{p} % sur tout.",
     "pdp.bulkNext": "Ajoutez-en {n} de plus pour économiser {p} % au paiement",
     "pdp.bulkReady": "Remise quantité débloquée — −{p} % au paiement",
     "pdp.more": "Dans le même rayon",

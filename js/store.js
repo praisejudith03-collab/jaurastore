@@ -128,6 +128,13 @@ const JA = (() => {
     "ck.bjMin": "Benin deliveries: minimum order 5,000 CFA (about 12,000 naira).",
     "bulk.label": "Bulk discount",
     "cart.bulkApplied": "Bulk discount applied — {p}% off this item.",
+    // The store-wide Flash Sale is NOT a bulk discount: it is one scheduled
+    // percentage off everything, and it is always labelled as such so the
+    // shopper never confuses the two.
+    "flash.badge": "Store-Wide Sale",
+    "flash.off": "off",
+    "flash.label": "Store-Wide Sale · {p}% off",
+    "cart.flashApplied": "Store-Wide Sale applied — {p}% off everything.",
     // Storefront status copy. These defaults are the ENGLISH strings the cart
     // contract (and the server) already use, so the bundle reads correctly when
     // I18N has not loaded; in French they come from js/i18n.js.
@@ -1492,7 +1499,11 @@ const JA = (() => {
   function priceRangeOf(p, cur = displayCur(p)) {
     const values = variantPriceValues(p, cur);
     if (values.length < 2) return null;
-    const min = Math.min(...values), max = Math.max(...values);
+    // A running store-wide flash sale applies to BOTH ends of the range, with
+    // the same percentage and rounding the server bills.
+    const flash = flashSalePercent();
+    const priced = flash ? values.map((v) => flashUnit(v, cur, flash)) : values;
+    const min = Math.min(...priced), max = Math.max(...priced);
     return max > min ? { min, max, cur } : null;
   }
 
@@ -1525,6 +1536,12 @@ const JA = (() => {
   }
   function priceHTML(p) {
     const cur = displayCur(p);
+    // ---- the scheduled STORE-WIDE FLASH SALE ----
+    // When it is running, the card/PDP price IS the reduced price, struck
+    // through against the normal one. When it is not (toggled off, not
+    // started yet, or the end time has passed) this branch adds nothing:
+    // the price block renders exactly as it always did, with no badge.
+    const flash = flashSalePercent();
     const range = priceRangeOf(p, cur);
     if (range) {
       // "₦1,800.00 – ₦2,500.00": the exact, per-variant price span for a
@@ -1542,9 +1559,12 @@ const JA = (() => {
       // holding one whole amount (owner request 2026-10-05).
       return `<span class="price" data-price-for="${p.id}" data-price-state="range"><span class="now price-range"><span class="range-min">${moneyExact(range.min, cur)}<span class="range-separator" aria-hidden="true">–</span></span><span class="range-max">${moneyExact(range.max, cur)}</span></span></span>`;
     }
-    const now = priceOf(p, cur);
+    const base = priceOf(p, cur);
+    const now = flash ? flashUnit(base, cur, flash) : base;
     const was = compareOf(p, cur);
-    return `<span class="price" data-price-for="${p.id}" data-price-state="exact">${priceBits(now, was, cur)}</span>`;
+    const wasNow = flash && base > now ? Math.max(was, base) : was;
+    const state = flash && base > now ? ' data-flash="1"' : "";
+    return `<span class="price" data-price-for="${p.id}" data-price-state="exact"${state}>${priceBits(now, wasNow, cur)}</span>`;
   }
 
   function cart() {
@@ -1617,25 +1637,30 @@ const JA = (() => {
     const raw = _siteConfig ? _siteConfig.promosEnabled : undefined;
     return raw === undefined || raw === null ? true : !!raw;
   }
+  /** Global / store-wide bulk tiers are DISABLED (owner directive
+   *  2026-12-10). They used to be read from the site row here, with a
+   *  hardcoded {minQuantity: 15, percent: 10} fallback, and they priced
+   *  EVERY product that had no offer of its own. Nothing prices from a
+   *  shop-wide quantity tier any more: the function survives (empty) so old
+   *  callers and cached bundles cannot resurrect the fallback, and so the one
+   *  legitimate reader (the admin preview text) still has a shape to read.
+   *
+   *  Quantity discounts now come ONLY from a product's own bulkQty +
+   *  bulkPercent (bulkPercentFor below). The scheduled store-wide flash sale
+   *  is a separate mechanism - see flashSaleState(). */
   function bulkDiscountTiers() {
-    // Promotions OFF (or a cached site row from before the switch): never
-    // quote a volume discount the server has stopped applying.
-    if (!promosEnabled()) return [];
-    const raw = (_siteConfig && _siteConfig.bulkDiscountTiers) || [];
-    const source = Array.isArray(raw) && raw.length ? raw : [{ minQuantity: 15, percent: 10 }];
-    return source.map((t) => ({
-      minQuantity: Math.max(2, Number(t.minQuantity) || 0),
-      percent: Math.max(1, Math.min(90, Number(t.percent) || 0)),
-    })).filter((t) => t.minQuantity > 1 && t.percent > 0).sort((a, b) => a.minQuantity - b.minQuantity);
+    return [];
   }
+  /** DEPRECATED: always 0. The global volume tiers no longer exist. */
   function bulkPercent(qty) {
-    return bulkDiscountTiers().filter((t) => Number(qty) >= t.minQuantity).reduce((n, t) => t.percent, 0);
+    return 0;
   }
   function bulkPercentFor(p, qty) {
-    // Per-product bulk discount first: order MORE than the product's own
-    // threshold (all its variants combined) and its configured percentage
-    // applies. With no per-product discount the shop-wide tiers apply - the
-    // same rule the server's checkout pricing uses.
+    // STRICT per-product bulk discount: the product's OWN record must carry
+    // BOTH bulkQty > 0 AND bulkPercent > 0. Order MORE than that threshold
+    // (all its variants combined) and its configured percentage applies.
+    // Anything else - a half-filled pair, a blank row, a product that never
+    // had an offer - earns NOTHING. There is no shop-wide fallback.
     if (!promosEnabled()) return 0;      // promotions switched OFF in Admin
     const threshold = Math.round(Number(p && p.bulkQty) || 0);
     const percent = Math.round(Number(p && p.bulkPercent) || 0);
@@ -1643,6 +1668,90 @@ const JA = (() => {
       return Number(qty) > threshold ? Math.min(90, Math.max(1, percent)) : 0;
     }
     return 0;
+  }
+  /** The Store-Wide Sale, prepared for pricing: 15 -> "15% off".
+   *
+   *  The single wording used by the PDP prompt and the cart toast so the
+   *  shopper reads the same sentence everywhere. */
+  function flashSalePercentLabel(pct) {
+    return tx("flash.label", { p: Math.round(Number(pct) || 0) });
+  }
+
+  /* ==================================================================
+   * SCHEDULED STORE-WIDE FLASH SALE (owner request 2026-12-10)
+   *
+   * One switch in Admin -> Marketing: a percentage, a start and an end
+   * datetime, and an optional banner line. While it is ON and the shop's
+   * clock is inside the window, EVERY product price is reduced by that
+   * percentage - cards, PDP, cart, checkout - with NO promo code. It is
+   * explicitly labelled a Store-Wide Sale so it can never be confused with
+   * a per-product bulk quantity discount.
+   *
+   * The site row (/api/site -> flashSale) is the source of truth and the
+   * server bills the identical figures (api._checkout_items). The window is
+   * re-evaluated HERE against the browser clock as well: an expired sale
+   * stops painting at once, even on a page that has been open for hours.
+   * ================================================================== */
+  function flashSaleState() {
+    const off = { active: false, enabled: false, percent: 0, banner: "" };
+    const raw = _siteConfig && _siteConfig.flashSale;
+    if (!raw || typeof raw !== "object") return off;
+    const enabled = !!raw.enabled;
+    const configured = Math.max(0, Math.min(90, Math.round(Number(raw.configuredPercent
+      ?? raw.percent) || 0)));
+    if (!enabled || configured <= 0) return off;
+    const when = (value) => {
+      const t = Date.parse(String(value || ""));
+      return Number.isFinite(t) ? t : null;
+    };
+    // The server clock is authoritative for the OFFSET between the two
+    // machines; the browser clock only moves it forward from page load. A
+    // visitor whose phone clock is wrong still sees the sale the server says
+    // is running - and still loses it when the server's end time passes.
+    const started = when(raw.serverNow);
+    const drift = started === null ? 0 : Date.now() - started;
+    const now = Date.now() - drift;
+    const start = when(raw.start);
+    const end = when(raw.end);
+    // Outside the window: no sale, but the switch is still ON (the admin may
+    // have scheduled it for later), so the state reports that honestly while
+    // pricing nothing.
+    const idle = { active: false, enabled: true, percent: 0, banner: "" };
+    if (start !== null && now < start) return idle;
+    if (end !== null && now >= end) return idle;
+    return {
+      active: true,
+      enabled: true,
+      percent: configured,
+      start: String(raw.start || ""),
+      end: String(raw.end || ""),
+      banner: String(raw.banner || "").trim()
+        || `Flash Sale — ${configured}% Off Everything!`,
+    };
+  }
+  /** The live flash-sale percentage (0 when not running). */
+  function flashSalePercent() {
+    const state = flashSaleState();
+    return state.active ? state.percent : 0;
+  }
+  /** Apply the store-wide flash sale to a unit price.
+   *
+   *  Exactly the server's arithmetic (api._checkout_items): a plain
+   *  percentage with ordinary rounding for Naira, and the clean 50-step
+   *  ceiling for CFA - so the tag, the cart and the receipt always agree. */
+  function flashUnit(unit, cur, percent) {
+    const pct = Number(percent) || 0;
+    if (!pct || !(Number(unit) > 0)) return unit;
+    const reduced = Number(unit) * (100 - pct) / 100;
+    return cur === "CFA" ? roundCfa(reduced) : Math.round(reduced);
+  }
+  /** A flash-sale unit price WITHOUT the flash sale applied.
+   *
+   *  Used to strike through an honest "was": the storefront never trusts a
+   *  browser-computed "before" against the server's, so this is display only.
+   */
+  function flashWasUnit(p, cur, variant = "") {
+    return priceOf(p, cur, variant);
   }
   function stockFold(s) {
     return String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -1785,6 +1894,27 @@ const JA = (() => {
     // base currency and keeps ordinary rounding.
     return cur === "CFA" ? roundCfa(discounted) : Math.round(discounted);
   }
+  /** What one unit actually costs TODAY: the product's own bulk discount
+   *  first, then the store-wide flash sale on top - the same order and the
+   *  same rounding as api._checkout_items. Never rounds up against the
+   *  shopper. */
+  function payUnitOf(p, qty, cur, variant = "") {
+    const afterBulk = bulkUnit(p, qty, cur, variant);
+    const flash = flashSalePercent();
+    return flash ? flashUnit(afterBulk, cur, flash) : afterBulk;
+  }
+  /** The line tags a cart/checkout row shows, in one place so every screen
+   *  says the same thing: a per-product BULK tag (quantities) and a
+   *  STORE-WIDE SALE tag (the flash sale) are never merged into one label. */
+  function lineTags(i, t) {
+    const say = typeof t === "function" ? t : tx;
+    const out = [];
+    if (i && i.bulkPercent) out.push(`<em class="bulk-tag">${say("bulk.label")} ${i.bulkPercent}%</em>`);
+    const pct = Number(i && i.flashPercent) || flashSalePercent();
+    if (i && i.flashPercent) out.push(`<em class="flash-tag">${say("flash.label", { p: pct })}</em>`);
+    return out.join(" ");
+  }
+
   function addToCart(id, qty = 1, color = "", note = "") {
     const scheduledGeneration = cartMutationGeneration;
     const cleanNote = String(note || "").trim().slice(0, 300);
@@ -1942,15 +2072,105 @@ const JA = (() => {
       const qtyAll = cartQtyFor(i.id);
       const bulkPct = bulkPercentFor(p, qtyAll);
       const bulk = bulkPct > 0;
-      const payUnit = bulkUnit(p, qtyAll, useCur, i.color);
-      return { ...i, product: p, cur: useCur, unit, bulk, bulkPercent: bulkPct, payUnit, line: payUnit * i.qty };
+      // The store-wide flash sale is priced on top of any per-product bulk
+      // discount, exactly like the server's checkout.
+      const flashPct = flashSalePercent();
+      const payUnit = flashPct
+        ? flashUnit(bulkUnit(p, qtyAll, useCur, i.color), useCur, flashPct)
+        : bulkUnit(p, qtyAll, useCur, i.color);
+      return {
+        ...i, product: p, cur: useCur, unit, bulk, bulkPercent: bulkPct,
+        flash: !!(flashPct && !bulk), flashPercent: flashPct ? flashPct : 0,
+        payUnit, line: payUnit * i.qty,
+      };
     }).filter(Boolean);
   }
   function cartTotal(cur) {
     const items = arguments.length ? cartDetailed(cur) : cartDetailed();
     return items.reduce((n, i) => {
-      return n + bulkUnit(i.product, cartQtyFor(i.id), i.cur || cur || currency(), i.color) * i.qty;
+      return n + payUnitOf(i.product, cartQtyFor(i.id), i.cur || cur || currency(), i.color) * i.qty;
     }, 0);
+  }
+
+  /** Repaint every visible price after the site row changes.
+   *
+   *  A flash sale starting or EXPIRING must not leave a stale tag on screen:
+   *  cards, the PDP price block, the mini-cart and the cart page are all
+   *  repainted from the live state. Anything that renders itself from
+   *  cartDetailed() (checkout, receipts) listens for ja:cart / ja:rerender. */
+  function repaintPrices() {
+    try {
+      const flash = flashSalePercent();
+      document.querySelectorAll("[data-price-for]").forEach((el) => {
+        const id = el.getAttribute("data-price-for");
+        const row = product(id);
+        if (!row) return;
+        const cur = displayCur(row);
+        const now = payUnitOf(row, 1, cur);
+        // The struck-through "was" is the bigger of the row's own compare-at
+        // price and its pre-flash price, so the saving reads honestly.
+        const was = compareOf(row, cur);
+        const preFlash = flash ? flashWasUnit(row, cur) : 0;
+        el.dataset.priceState = "exact";
+        if (flash && preFlash > now) el.dataset.flash = "1";
+        else delete el.dataset.flash;
+        el.innerHTML = priceBits(now, Math.max(was, preFlash), cur);
+      });
+      paintFlashBadges();
+      try { paintMini(); } catch (e) {}
+      document.dispatchEvent(new CustomEvent("ja:prices"));
+    } catch (e) { /* no prices on this page */ }
+  }
+
+  /** A terse, consistent sale label: "Store-Wide Sale · 15% off".
+   *
+   *  NEVER "bulk": a quantity discount belongs to one product and is tagged
+   *  "Bulk"; this one is the shop-wide flash sale and says so. */
+  function flashLabel() {
+    const state = flashSaleState();
+    if (!state.active) return "";
+    return tx("flash.label", { p: state.percent });
+  }
+
+  /** Paint (or clear) the store-wide sale badges and banner.
+   *
+   *  Clearing matters as much as painting: when the owner toggles the sale
+   *  off, or the end time passes, every badge, ribbon and banner line is
+   *  removed on the next repaint - no leftover "15% off" anywhere. */
+  function paintFlashBadges() {
+    const state = flashSaleState();
+    const label = flashLabel();
+    // Product cards: one small ribbon beside the price, never on the photo
+    // (the photo already carries the owner's own badge).
+    try {
+      document.querySelectorAll(".card").forEach((card) => {
+        const host = card.querySelector(".card-body");
+        const existing = card.querySelector("[data-flash-badge]");
+        if (!host || !state.active) { if (existing) existing.remove(); return; }
+        if (!existing) {
+          const el = document.createElement("div");
+          el.className = "flash-badge";
+          el.setAttribute("data-flash-badge", "1");
+          el.textContent = label;
+          const price = host.querySelector(".price");
+          if (price) price.insertAdjacentElement("afterend", el);
+          else host.appendChild(el);
+        } else {
+          existing.textContent = label;
+        }
+      });
+      // The product page's sale line (between the stock line and the
+      // per-product bulk prompt), repainted with the live wording.
+      document.querySelectorAll("[data-flash-hint]").forEach((el) => {
+        el.textContent = state.active ? (state.banner || label) : "";
+        el.hidden = !state.active;
+        el.classList.toggle("is-on", !!state.active);
+      });
+      // The moving banner advertises the sale while it is running; it is
+      // built by convBannerHTML(), so a repaint here is all that is needed.
+      try { paintConvBanner(); } catch (e) {}
+      document.body.classList.toggle("flash-sale-on", !!state.active);
+    } catch (e) {}
   }
 
   /** Show the single site toast. `options.kind` may be "success" or
@@ -1982,6 +2202,14 @@ const JA = (() => {
 
   function upsertProduct(p) {
     const next = { ...(p || {}) };
+    // Stamp a creation time on a brand-new row, so the Marketing rotation
+    // can order the catalogue newest-to-oldest even for a product the admin
+    // desk has only just created locally (the server's created_at wins the
+    // moment the row lands - it is database-owned and never overwritten).
+    if (next.id && !next.created_at && !next.createdAt
+        && !(products() || []).some((existing) => existing && existing.id === next.id)) {
+      next.created_at = new Date().toISOString();
+    }
     // Stock travels under two aliases (stock / stock_quantity) and the
     // server prefers stock_quantity. Keep them in lock-step here, exactly
     // like catalog.normalize, so a caller that only sets one can never let
@@ -3006,18 +3234,28 @@ const JA = (() => {
   }
   function convBannerHTML() {
     const lang = currentLang();
+    // A running Store-Wide Flash Sale is the FIRST thing the moving banner
+    // says (it is the most time-sensitive message on the shop). The moment
+    // it is switched off or its end time passes the line disappears by
+    // itself - it is never cached, never added to the owner's own text.
+    const sale = flashSaleState();
+    const saleLine = sale.active
+      ? `<strong class="flash-banner-line" data-flash-banner>${escape(sale.banner || tx("flash.label", { p: sale.percent }))}</strong> · `
+      : "";
     const conv = bannerLineFor(lang);
     if (conv) {
       const line = escape(conv);
       const tail = _bannerText.bold ? ` · <strong>${escape(_bannerText.bold)}</strong>` : "";
-      const span = `<span>${line}${tail}</span>`;
+      const span = `<span>${saleLine}${line}${tail}</span>`;
       return span + span + span + span;
     }
     // No custom banner: one fixed, translated line. It carries no dates, so
     // it cannot go stale between delivery batches.
     const line = tx("conv.banner");
     const min = minOrderLine();
-    const span = min ? `<span>${line} · <strong>${min}</strong></span>` : `<span>${line}</span>`;
+    const span = min
+      ? `<span>${saleLine}${line} · <strong>${min}</strong></span>`
+      : `<span>${saleLine}${line}</span>`;
     return span + span + span + span;
   }
   function paintConvBanner() {
@@ -3069,8 +3307,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo.jpg?v=249";
-        const FLYER = "images/brand/logo-flyer.jpg?v=249";
+        const LOGO = "images/brand/logo.jpg?v=251";
+        const FLYER = "images/brand/logo-flyer.jpg?v=251";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3224,6 +3462,11 @@ const JA = (() => {
     paintSocialLinks();
     applyCustomerCare();
     applySiteBranding(site);
+    // The scheduled store-wide Flash Sale: paint the sale badges and the
+    // banner line, and repaint every visible price. When the sale is OFF,
+    // before its start, or past its end, this CLEARS both - the shop returns
+    // to normal prices with no leftover discount badge.
+    try { repaintPrices(); } catch (e) {}
     // Contact details are also used by the Organization / ContactPage data.
     try { pageSeo(); } catch (e) {}
     // Fire event for other pages
@@ -3239,6 +3482,22 @@ const JA = (() => {
    *  not cache /api/ apart from the catalogue). */
   window.addEventListener("ja:store-status", (e) => { const active = !(e.detail && e.detail.active === false); _siteConfig.store_active = active; paintStoreStatus(active); });
   setInterval(() => { if (document.visibilityState !== "hidden") loadSiteRow(); }, 15000);
+  // A flash sale that ENDS while a page is open must expire on its own: the
+  // site row is re-evaluated every 30 seconds and, the moment the window
+  // closes (or the owner toggles it off), the prices go back to normal and
+  // the badges disappear without a reload.
+  let _flashWas = null;
+  setInterval(() => {
+    try {
+      const state = flashSaleState();
+      const key = state.active ? state.percent : 0;
+      if (_flashWas !== null && _flashWas !== key) {
+        repaintPrices();
+        try { document.dispatchEvent(new CustomEvent("ja:rerender")); } catch (e) {}
+      }
+      _flashWas = key;
+    } catch (e) {}
+  }, 30000);
 
   function loadSiteRow() {
     return fetch("api/site", { cache: "no-store" })
@@ -3285,7 +3544,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo.jpg?v=249" alt="Jaura" />
+          <img src="images/brand/logo.jpg?v=251" alt="Jaura" />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -3411,7 +3670,7 @@ const JA = (() => {
             <span>${i.qty}</span>
             <button type="button" data-mini-set="${i.id}" data-color="${escape(i.color)}" data-note="${escape(i.note || "")}" data-n="${i.qty + 1}"${atMax ? " disabled" : ""}>+</button>
           </div>
-          <p class="mini-price">${i.qty} × ${money(i.payUnit, i.cur)}${i.bulk ? ` <em class="bulk-tag">${tx("bulk.label")}</em>` : ""}</p>
+          <p class="mini-price">${i.qty} × ${money(i.payUnit, i.cur)}${(i.bulk || i.flashPercent) ? ` ${lineTags(i, tx)}` : ""}</p>
         </div>
         <button type="button" class="mini-remove" data-mini-set="${i.id}" data-color="${escape(i.color)}" data-note="${escape(i.note || "")}" data-n="0" aria-label="Remove">×</button>
       </div>`;
@@ -3584,7 +3843,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-flyer.jpg?v=249" alt="Jaura" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-flyer.jpg?v=251" alt="Jaura" /></a>
           <p class="foot-tag">${tx("promo.kicker")}</p>
           <p>${tx("footer.blurb")}</p>
         </div>
@@ -3720,7 +3979,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=249", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=251", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -3754,7 +4013,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=249";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=251";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -3813,7 +4072,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=249");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=251");
     document.title = title;
     [
       ["name", "description", description],
@@ -4357,6 +4616,7 @@ const JA = (() => {
     displayDescription, displayOptionValue, displayOptionRaw, inFrench,
     homepageFeatured, homepageFeaturedProducts, homepageFeaturedGroups, loadHomepageFeatured, saveHomepageFeatured,
     currency, setCurrency, currencyLocked, money, moneyExact, moneyRange, priceOf, compareOf, priceRangeOf, priceHTML, toCfa, toNgn, roundCfa, currentRate, bulkUnit, bulkPercent, bulkPercentFor, bulkDiscountTiers, displayCur,
+    payUnitOf, flashSaleState, flashSalePercent, flashUnit, flashLabel, lineTags, repaintPrices, paintFlashBadges,
     referralEnabled, promosEnabled,
     cart, addToCart, setQty, clearCart, cartCount, cartDetailed, cartTotal,
     cartQtyFor, stockFor, stockLeft, stockProblems, stockProblemLine,

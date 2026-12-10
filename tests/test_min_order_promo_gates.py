@@ -46,7 +46,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # files that run after this one (the floors module reads the LIVE setting).
 HOUSE_DEFAULTS = {"referralEnabled": 1, "promosEnabled": 1, "minOrderCfa": 5000, "minimumOrderEnabled": 1,
                   "minSpendNgn": 20000, "buyerPercent": 5, "milestone": 2,
-                  "bulkDiscountTiers": []}
+                  "flashSaleEnabled": 0, "flashSalePercent": 0,
+                  "flashSaleStart": "", "flashSaleEnd": "", "flashSaleBanner": ""}
 
 
 @pytest.fixture(scope="module")
@@ -133,19 +134,19 @@ def test_coupons_are_refused_while_promotions_are_off(client):
     client.delete("/api/admin/coupons/GATE-10", headers={"X-CSRF-Token": tok})
 
 
-def test_discount_tiers_disappear_from_the_site_row_while_off(client):
-    tiers = [{"minQuantity": 3, "percent": 5}]
-    set_growth(client, {"bulkDiscountTiers": tiers})
-    served = client.get("/api/site").get_json()["site"]["bulkDiscountTiers"]
-    assert [(t["minQuantity"], t["percent"]) for t in served] == [(3, 5)]
-    set_growth(client, {"promosEnabled": False})
-    served = client.get("/api/site").get_json()["site"]["bulkDiscountTiers"]
-    assert served == [], "promotions OFF must serve NO tier to the storefront"
-    set_growth(client, {"promosEnabled": True})
-    served = client.get("/api/site").get_json()["site"]["bulkDiscountTiers"]
-    assert [(t["minQuantity"], t["percent"]) for t in served] == [(3, 5)], (
-        "the tiers come back untouched when the switch returns to ON")
-    set_growth(client, {"bulkDiscountTiers": []})
+def test_no_bulk_tier_is_ever_served_to_the_storefront(client):
+    """Owner directive 2026-12-10: global / store-wide bulk tiers are gone.
+
+    The site row still carries the (empty) key so a cached storefront bundle
+    cannot fall back to its old hardcoded tier, but it can never carry a
+    percentage again - promotions ON, promotions OFF, or with a stale tier
+    map written straight into the settings row.
+    """
+    set_growth(client, {"bulkDiscountTiers": [{"minQuantity": 3, "percent": 5}]})
+    for promos in (True, False, True):
+        set_growth(client, {"promosEnabled": promos})
+        served = client.get("/api/site").get_json()["site"]["bulkDiscountTiers"]
+        assert served == [], f"a shop-wide tier leaked to the storefront (promos={promos})"
 
 
 def test_bulk_discount_is_not_priced_while_promotions_are_off(client):

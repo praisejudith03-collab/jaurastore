@@ -11,15 +11,21 @@ import growth
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_no_static_bulk_discount_and_tiers_choose_highest_threshold():
-    assert growth.DEFAULTS["bulkDiscountTiers"] == []
+def test_no_static_bulk_discount_and_no_global_tiers_at_all():
+    """Owner directive 2026-12-10: global / store-wide volume discounts are
+    DISABLED. The setting is gone from DEFAULTS, any stale value restored
+    from an old database row is dropped by _cap(), and the legacy helper
+    answers 0 for every quantity and every tier list it is handed."""
+    assert "bulkDiscountTiers" not in growth.DEFAULTS
     assert growth.bulk_discount_percent(100, []) == 0
-    tiers = growth._cap({**growth.DEFAULTS, "bulkDiscountTiers": [
+    stale = growth._cap({**growth.DEFAULTS, "bulkDiscountTiers": [
         {"minQuantity": 30, "percent": 20},
         {"minQuantity": 10, "percent": 5},
-        {"minQuantity": 15, "percent": 10},
-    ]})["bulkDiscountTiers"]
-    assert [growth.bulk_discount_percent(qty, tiers) for qty in (9, 10, 15, 30)] == [0, 5, 10, 20]
+    ]})
+    assert "bulkDiscountTiers" not in stale, "a stale tier map survived _cap()"
+    # Even a caller that still passes tiers gets nothing.
+    assert [growth.bulk_discount_percent(q, [{"minQuantity": 2, "percent": 50}])
+            for q in (9, 10, 15, 30)] == [0, 0, 0, 0]
 
 
 def test_variant_prices_are_cleaned_and_inherit_when_missing():
@@ -51,11 +57,9 @@ def test_product_editor_excludes_redundant_discount_and_merchandising_fields():
     replaced is still banned.
 
     The per-product BULK DISCOUNT inputs are back in the editor as of
-    2026-11-07 (owner directive), having been cut in this same "redundant
-    discount fields" sweep: the shop-wide tiers they were removed in favour
-    of are a Growth setting and cannot express "this one product gets 15% off
-    above 10 units". Both levels now exist and do not conflict - a product
-    with its own figures overrides the tiers for that product.
+    2026-11-07 (owner directive), and as of 2026-12-10 they are the ONLY way
+    a quantity discount can exist: the shop-wide volume tiers were removed
+    outright.
     """
     source = (ROOT / "js/admin.js").read_text(encoding="utf-8")
     form = source[source.index("function productForm(p = {})"):source.index("async function handleProductSubmit")]
@@ -65,8 +69,10 @@ def test_product_editor_excludes_redundant_discount_and_merchandising_fields():
     # ...and the per-product pair is genuinely rendered, not just mentioned.
     assert 'name="bulkQty"' in form
     assert 'name="bulkPercent"' in form
-    # Shop-wide volume tiers remain available outside the product editor.
-    assert "bulkDiscountTiers" in source
+    # The shop-wide volume-tier editor is GONE (owner directive 2026-12-10):
+    # the only store-wide price cut is the scheduled Flash Sale.
+    assert 'name="bulkMin"' not in source
+    assert "Store-Wide Flash Sale" in source
     # The approved per-option pricing inputs exist (spec 2026-10) and the
     # deprecated overrides panel is still gone everywhere in the file.
     assert "data-opt-price" in source

@@ -321,11 +321,12 @@ emit({ html: root.innerHTML });
 
 
 def test_pdp_bulk_prompt_counts_to_the_right_threshold():
-    """The restored savings prompt must flip at exactly the quantity the
-    server charges for - and the two rules are NOT the same comparison.
+    """The PDP savings prompt must flip at exactly the quantity the server
+    charges for, and ONLY for a product with its own offer.
 
       * a product's own offer fires at MORE than bulkQty (exclusive);
-      * a shop-wide tier fires at minQuantity or more (inclusive).
+      * there is NO shop-wide tier to fall back on (owner directive
+        2026-12-10), so a product without its own pair never earns one.
 
     Getting this wrong is the whole reason the prompt exists: a buyer who
     reads "10+" as "10" reaches checkout and finds no discount.
@@ -335,39 +336,36 @@ loadApp();
 const at = (p, qty) => JSON.parse(runInCtx(
   "JSON.stringify(pdpBulkText(" + JSON.stringify(p) + ", " + qty + "))"));
 const OWN = { bulkQty: 10, bulkPercent: 15 };
-const tiers = JSON.parse(runInCtx("JSON.stringify(JA.bulkDiscountTiers())"));
-const min = tiers.length ? Math.max(2, Number(tiers[0].minQuantity) || 0) : 0;
 emit({
-  hadTiers: tiers.length > 0,
+  // Global tiers are gone: the reader is an empty stub, never a fallback.
+  tiers: JSON.parse(runInCtx("JSON.stringify(JA.bulkDiscountTiers())")),
+  globalPct: JSON.parse(runInCtx("JSON.stringify(JA.bulkPercent(1000))")),
   // Per-product: MORE than bulkQty, so 10 units against a threshold of 10
   // earns nothing and 11 earns the discount.
   ownBelow: at(OWN, 9).on,
   ownAtThreshold: at(OWN, 10).on,
   ownJustOver: at(OWN, 11).on,
-  // Half a pair is no per-product offer: the product falls back to the
-  // shop-wide tiers (same answer as a product with no offer at all) rather
-  // than quoting a percentage that can never fire.
-  halfPairQty: at({ bulkQty: 0, bulkPercent: 15 }, 1).on,
-  halfPairPct: at({ bulkQty: 10, bulkPercent: 0 }, 1).on,
-  noOfferAt1: at({}, 1).on,
-  // Shop-wide tiers are INCLUSIVE: minQuantity exactly is enough.
-  tierBelow: min ? at({}, min - 1).on : null,
-  tierAt: min ? at({}, min).on : null,
+  // Half a pair is no per-product offer at all - and with no shop-wide tiers
+  // left there is nothing to fall back to.
+  halfPairQty: at({ bulkQty: 0, bulkPercent: 15 }, 1),
+  halfPairPct: at({ bulkQty: 10, bulkPercent: 0 }, 1),
+  noOfferAt1: at({}, 1),
+  noOfferAtMany: at({}, 500),
 });
 """)
+    # The global volume tiers are completely gone.
+    assert out["tiers"] == [], "a shop-wide tier is still being served to the page"
+    assert out["globalPct"] == 0, "bulkPercent() still prices a quantity"
     # The per-product threshold is exclusive.
     assert out["ownBelow"] is False
     assert out["ownAtThreshold"] is False, \
         "10 units against bulkQty 10 earns no discount - the prompt must say so"
     assert out["ownJustOver"] is True
-    # Half a pair falls back to the shop-wide tiers, exactly like no offer.
-    assert out["noOfferAt1"] is False
-    assert out["halfPairQty"] == out["noOfferAt1"]
-    assert out["halfPairPct"] == out["noOfferAt1"]
-    # A shop-wide tier is inclusive.
-    assert out["hadTiers"], "the harness must expose the default shop-wide tier"
-    assert out["tierBelow"] is False
-    assert out["tierAt"] is True
+    # No offer means NO prompt at any quantity.
+    assert out["noOfferAt1"] is None
+    assert out["halfPairQty"] is None
+    assert out["halfPairPct"] is None
+    assert out["noOfferAtMany"] is None
 
 
 # ===========================================================================

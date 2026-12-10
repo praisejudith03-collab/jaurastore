@@ -8866,3 +8866,83 @@ body[data-page="accounting"] button:disabled { cursor: not-allowed; opacity: .5;
   .aa-sourcing-totals div { min-width: 82px; }
 }
 .sales-cost-locked { color: #6d6579; font-size: 10.5px; line-height: 1.5; }
+
+/* ------------------------------------------------ Store-Wide Flash Sale
+   Owner request 2026-12-10. The sale is priced into every price, and these
+   styles are what LABEL it: a small ribbon under the price on cards and a
+   line on the product page. Both are removed from the DOM entirely (see
+   js/store.js paintFlashBadges) when the sale is switched off or its end
+   time passes, so no stale discount badge can ever be left behind.
+
+   Deliberately NOT the bulk-discount styling: a quantity discount belongs
+   to one product, this one is the whole shop. */
+.flash-badge,
+.flash-tag {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #7a1f2b;
+  color: #fff;
+  font: 700 10px/1.5 var(--sans, inherit);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.flash-tag { margin: 0 0 0 4px; text-transform: none; letter-spacing: 0; font-size: 11px; }
+.line-tags .flash-tag, .line-tags .bulk-tag { display: inline-block; margin: 2px 4px 0 0; }
+.price[data-flash="1"] s { color: #a8232f; text-decoration-color: #a8232f; }
+.price[data-flash="1"] .now { color: #7a1f2b; font-weight: 700; }
+.pdp-flash {
+  font-size: 13px;
+  color: #7a1f2b;
+  font-weight: 700;
+  margin: 6px 0 0;
+}
+.pdp-flash.is-on { color: #7a1f2b; }
+.pdp-flash[hidden] { display: none !important; }
+.flash-banner-line { color: inherit; }
+body.flash-sale-on .conv-bar { background: #3d1218; color: #ffe9d6; }
+
+/* ------------------------------------------- Marketing: order + rotation
+   Owner request 2026-12-10. The campaign / broadcast product pickers now
+   carry a search box, a rotation scope (Across All Categories / Newest
+   Arrivals / Specific Category), a category select and a Rotate button, in
+   one compact filter row above the scrollable list. */
+.mk-picker-filters,
+.mk-bc-segment {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.mk-picker-filters > input[type="search"] {
+  flex: 1 1 220px;
+  min-height: 44px;
+  border: 1px solid var(--line, #e9daca);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+}
+.mk-picker-filters > select,
+.mk-bc-segment > select,
+.mk-bc-segment label {
+  min-height: 44px;
+  border: 1px solid var(--line, #e9daca);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+}
+.mk-bc-segment label { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; }
+.mk-bc-segment label select { border: 0; background: transparent; font: inherit; min-height: 30px; }
+.mk-picker-filters > select[hidden],
+.mk-bc-segment > select[hidden] { display: none !important; }
+.mk-picker-order { margin: 0 0 4px; font-size: 12px; color: var(--muted, #887562); }
+@media (max-width: 560px) {
+  .mk-picker-filters > input[type="search"],
+  .mk-picker-filters > select,
+  .mk-bc-segment > select { flex: 1 1 100%; }
+}
