@@ -752,6 +752,18 @@ def normalize(product):
                     else product.get("stock") if "stock" in product else 0)
     stock_qty = sec.clean_int(stock_source, 0, 0, 10**7)
     option_stock = _clean_option_stock(product.get("optionStock"))
+    # A save that EXPLICITLY carries no options is the owner converting the
+    # row back into a simple, single-stock product. Every variant field is
+    # force-cleared from that signal alone: leftover per-variant stock,
+    # supplier URLs and prices must never survive the conversion (the
+    # storefront would keep rendering option buttons from them, and the admin
+    # editor would re-open the whole variant block). With no variants left,
+    # the single quantity in the payload IS the stock - it must not be
+    # re-summed from numbers that are about to be dropped.
+    explicit_no_options = ("options" in product
+                           and not list(product.get("options") or []))
+    if explicit_no_options:
+        option_stock = {}
     if option_stock:
         # Per-variant stock is the truth for a variant product and the total
         # is the sum of its variants (the admin editor has always computed it
@@ -890,6 +902,21 @@ def normalize(product):
         "reviews": _clean_admin_reviews(product.get("reviews") or product.get("customerReviews") or product.get("customer_reviews")),
         "updated_at": datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z",
     }
+    if explicit_no_options:
+        # Belt and braces for the conversion above: whatever the payload
+        # carried (or the three-way merge handed back), a product with no
+        # options stores NO variant data - no per-variant stock, no
+        # per-variant supplier URLs, no per-variant prices / compare-at
+        # prices / SKUs / supplier costs, no colour list to re-hydrate the
+        # option UI from. The single stock quantity, single supplier URL and
+        # single base price are then the only figures on the row.
+        out["optionStock"] = {}
+        out["optionPrices"] = {}
+        out["optionCompareAt"] = {}
+        out["optionSupplierSku"] = {}
+        out["optionSku"] = {}
+        out["optionSupplierCost"] = {}
+        out["colors"] = []
     return out
 
 

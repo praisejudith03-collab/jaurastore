@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=251" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=253" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -509,7 +509,17 @@ function refreshOptionChips() {
   const fake = { ...existing, options, stock, optionStock, optionPrices,
     optionCompareAt, optionSupplierSku, optionSku, optionSupplierCost };
   const varBox = document.getElementById("var-box");
-  if (varBox) varBox.innerHTML = optionPricesHTML(fake) + optionStockHTML(fake) + optionSupplierLinksHTML(fake) + optionSkuHTML(fake) + optionSupplierCostsHTML(fake);
+  if (varBox) {
+    // Zero options left = a SIMPLE product: drop every variant section on
+    // the spot (Stock by option matrix, per-variant Supplier URLs, per-
+    // variant selling prices / compare-at prices / SKUs / supplier costs)
+    // instead of repainting them from the row's leftover variant data.
+    // With no variant inputs left, syncOptionStockTotals() below unlocks
+    // the single Product quantity box.
+    varBox.innerHTML = options.length
+      ? optionPricesHTML(fake) + optionStockHTML(fake) + optionSupplierLinksHTML(fake) + optionSkuHTML(fake) + optionSupplierCostsHTML(fake)
+      : "";
+  }
   syncOptionStockTotals();
   refreshPriceOptionality();
 }
@@ -523,6 +533,36 @@ function addOptionRow(title, values) {
   wrap.innerHTML = optionRowHTML({ title: title || "", values: values ? String(values).split(",").map((s) => s.trim()).filter(Boolean) : [] }, n);
   box.appendChild(wrap.firstElementChild);
   refreshOptionChips();
+}
+/** Record that this admin deliberately changed the variant fields.
+ *
+ * Tapping "Remove" / "Remove all options" is a CLICK, not an input or
+ * change event, so the delegated trackEditedField() never fires for it.
+ * Without this the save would ship mergeFields WITHOUT "options" and the
+ * variant maps, the server's dirty-column path would patch only the boxes
+ * the admin did happen to type in, and every variant column - options,
+ * colors, optionStock, optionPrices, optionSupplierSku (variant supplier
+ * URLs), optionSku, optionSupplierCost - would stay behind in the
+ * database. That is exactly how a removed option reappeared on the next
+ * open, with its old stock, supplier links and prices. */
+function markVariantFieldsEdited() {
+  if (!(window.__editDirty instanceof Set)) window.__editDirty = new Set();
+  ["options", "colors", "optionStock", "optionPrices", "optionCompareAt",
+   "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
+   "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
+   "optionSku", "optionSkus", "option_sku",
+   "stock", "stock_quantity", "stockStatus"].forEach((f) => window.__editDirty.add(f));
+}
+/** One tap wipes every option row and every variant field with it. */
+function removeAllOptions() {
+  const box = document.getElementById("opt-box");
+  if (!box) return;
+  box.innerHTML = `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
+  markVariantFieldsEdited();
+  // Repaints #var-box as EMPTY (no stock matrix, no per-variant supplier
+  // URLs, no per-variant prices) and unlocks the single quantity box.
+  refreshOptionChips();
+  JA.toast("All options removed. Variant stock, supplier links and variant prices are cleared - set the single product quantity below.");
 }
 function bindMedia() {
   const box = document.getElementById("media-box");
@@ -727,6 +767,13 @@ function bindOptions() {
       if (!box.querySelector("[data-opt-row]")) {
         box.innerHTML = `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
       }
+      // A click is not an input event: tell the save path that the option
+      // list AND every variant map changed, or the server keeps the old
+      // variant columns and the option comes straight back.
+      markVariantFieldsEdited();
+      // Clears #var-box entirely (stock matrix, variant supplier URLs,
+      // variant prices) when the last option is gone, and unlocks the
+      // single Product quantity box either way.
       refreshOptionChips();
     });
   }
@@ -739,6 +786,7 @@ function bindOptions() {
     });
   }
   document.getElementById("add-opt")?.addEventListener("click", () => addOptionRow("", ""));
+  document.getElementById("del-all-opt")?.addEventListener("click", () => removeAllOptions());
   syncOptionStockTotals();
 }
 function currentOptionStock() {
@@ -917,7 +965,13 @@ function currentOptionSupplierCosts() {
 }
 function optionStockHTML(p) {
   const opt = (p.options || [])[0];
-  const vals = (opt && opt.values) || p.colors || [];
+  // ONLY the option rows this editor actually holds. The old `p.colors`
+  // fallback re-painted a "Stock by colour" matrix straight from the row's
+  // saved colours AFTER the last option had been removed - so the variant
+  // stock boxes never left the screen and syncOptionStockTotals() kept the
+  // single quantity box locked (it saw those leftover inputs) even though
+  // the product had no options any more.
+  const vals = (opt && opt.values) || [];
   if (!vals.length) return "";
   const quantities = optionStockValues(p.options, p.optionStock);
   const rows = vals.map((v) => {
@@ -942,7 +996,14 @@ function syncOptionStockTotals() {
   const inputs = [...document.querySelectorAll("[data-opt-stock]")];
   const qty = document.getElementById("stock-qty");
   if (!inputs.length) {
-    if (qty) qty.readOnly = false;
+    // No variant quantity boxes left = a simple product: the single
+    // Product quantity box must be typeable again. Drop the readonly
+    // ATTRIBUTE as well as the property - the property alone left the
+    // rendered attribute on some browsers, so the box still refused input.
+    if (qty) {
+      qty.readOnly = false;
+      qty.removeAttribute("readonly");
+    }
     return;
   }
   let total = 0;
@@ -1106,14 +1167,16 @@ const EDIT_FIELD_MAP = {
 // Media, variant stock and per-option supplier controls use data attributes.
 const EDIT_DATA_PREFIXES = [
   ["data-img-i", ["image", "image_url", "imageUrl", "images"]],
-  ["data-opt-row", ["options", "optionStock", "optionPrices", "optionCompareAt",
+  ["data-opt-row", ["options", "colors", "optionStock", "optionPrices", "optionCompareAt",
                      "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
                      "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
+                     "optionSku", "optionSkus", "option_sku",
                      "stock", "stock_quantity", "stockStatus"]],
   ["data-opt-stock", ["optionStock", "stock", "stock_quantity", "stockStatus"]],
   ["data-opt-supplier", ["optionSupplierSku", "optionSupplierUrls", "option_supplier_urls"]],
   ["data-opt-sku", ["optionSku", "optionSkus", "option_sku", "variantSku"]],
   ["data-opt-price", ["optionPrices"]],
+  ["data-opt-compareat", ["optionCompareAt"]],
   ["data-opt-cost", ["optionSupplierCost", "optionSupplierCosts", "option_supplier_cost"]],
   ["data-var-row", ["stock", "stock_quantity"]],
   ["data-var-state", ["stock", "stock_quantity"]],
@@ -1221,6 +1284,7 @@ function productForm(p = {}) {
       <h3 id="product-options-title">Options and variant supplier URLs <small id="opt-count">${opts.length}/20</small></h3>
       <div id="opt-box">${optionBlockHTML(opts)}</div>
       <button type="button" class="au-link-btn" id="add-opt">+ Add option</button>
+      <button type="button" class="au-link-btn au-opt-clear" id="del-all-opt">Remove all options</button>
       <div id="var-box">${optionPricesHTML({ ...p, options: opts }) + optionStockHTML({ ...p, options: opts, optionStock: savedOptionStock }) + optionSupplierLinksHTML({ ...p, options: opts }) + optionSkuHTML({ ...p, options: opts }) + optionSupplierCostsHTML({ ...p, options: opts })}</div>
     </section>
     <div class="field"><label>Stock quantity</label>
@@ -6198,7 +6262,7 @@ function paintDesk(tab = "analytics") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=251" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=253" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("analytics")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -6609,7 +6673,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=251", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=253", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
