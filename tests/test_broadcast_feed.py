@@ -92,9 +92,14 @@ def test_the_rotation_depends_on_the_day_and_the_slot_not_just_the_name():
     body = _func(ADMIN_JS, "broadcastFeedFor")
     assert "broadcastDaySeed()" in body
     assert '"evening" ? 1 : 0' in body
-    # Cycles across categories (one pick per category id), the owner's
-    # explicit rotation requirement - twice a day, morning and evening.
-    assert "byCat" in body and "cats.map" in body
+    # Owner request 2026-12-10: the old walk took exactly ONE product per
+    # category, which is why the same few old items came back every day. The
+    # rotation now walks the WHOLE eligible catalogue (newest first) and
+    # caps only how many rows one batch takes per category.
+    assert "marketingRotate(" in body
+    assert "marketingSortNewestFirst(" in body
+    assert "perCategory" in body
+    assert "byCat" not in body and "cats.map" not in body
 
 
 def test_reshuffle_lets_the_owner_see_a_different_pick_without_waiting_a_day():
@@ -444,6 +449,20 @@ sandbox.__toasts = [];
 sandbox.esc = (v) => String(v);
 vm.createContext(sandbox);
 const pieces = [
+  // The shared newest-first / rotation core (owner request 2026-12-10) and
+  // the SERVER-hosted rotation state it reads.
+  grab("marketingTimeValue"),
+  grab("marketingSortNewestFirst"),
+  grab("marketingDaySeed"),
+  grab("marketingRecentMap"),
+  grab("marketingRecentIds"),
+  grab("marketingRotate"),
+  grab("marketingSaveRotation"),
+  grab("marketingRememberPicks"),
+  'let mkRotationState = { recentPicks: {}, segment: "all", category: "" };',
+  'const MK_ROTATION_AVOID_DAYS = 3; const BC_NEWEST_WINDOW = 40;',
+  'let bcSegment = "all"; let bcCategory = ""; let bcIgnoreRecent = false;',
+  'const bcFeedCache = new Map();',
   'let bcSlot = "morning"; let bcShuffle = 0;',
   "const bcSelected = { morning: new Set(), evening: new Set() };",
   "const BC_AUTO_QUEUE_SIZE = 4;",

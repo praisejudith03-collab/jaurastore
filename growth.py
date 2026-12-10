@@ -49,15 +49,26 @@ DEFAULTS = {
     "flashSaleStart": "",      # ISO datetime or "" (no start gate)
     "flashSaleEnd": "",        # ISO datetime or "" (no end gate)
     "flashSaleBanner": "",     # storefront banner text; "" = generated default
+    # Marketing rotation state (Admin -> Marketing product selector). Kept on
+    # the SERVER - the admin portal never reads a setting from the browser's
+    # localStorage. `marketingRecentPicks` records which products the
+    # automatic rotation suggested (product id -> day-seed), so consecutive
+    # rotations avoid the same few items instead of repeating them.
+    "marketingRecentPicks": {},
+    "marketingRotationSegment": "all",   # all | newest | category
+    "marketingRotationCategory": "",      # used when the segment is "category"
 }
 
 INT_KEYS = ("referralEnabled", "promosEnabled", "minimumOrderEnabled", "minOrderCfa", "minSpendNgn",
             "buyerPercent", "referrerPercent", "milestone", "flashSaleEnabled", "flashSalePercent")
 FLOAT_KEYS = ("cfaRate",)
-JSON_KEYS = ()
+# List OR dict values, stored as JSON in growth_settings (and mirrored to
+# Supabase the same way).
+JSON_KEYS = ("marketingRecentPicks",)
 # String keys are handled by the generic branch in save_settings(); listed
 # here for documentation / validation.
-STR_KEYS = ("flashSaleStart", "flashSaleEnd", "flashSaleBanner")
+STR_KEYS = ("flashSaleStart", "flashSaleEnd", "flashSaleBanner",
+            "marketingRotationSegment", "marketingRotationCategory")
 
 
 def _utcnow():
@@ -77,7 +88,7 @@ def settings():
             try:
                 out[k] = json.loads(v) if isinstance(v, str) else v
             except (TypeError, ValueError):
-                out[k] = []
+                out[k] = DEFAULTS.get(k)
         elif k in FLOAT_KEYS:
             try:
                 out[k] = float(v)
@@ -125,6 +136,40 @@ def _cap(s):
         s["flashSaleBanner"] = str(s.get("flashSaleBanner") or "").strip()[:200]
     except Exception:
         s["flashSaleBanner"] = ""
+    return _cap_marketing_rotation(s)
+
+
+def _cap_marketing_rotation(s):
+    """Keep the Marketing rotation state small, typed and harmless.
+
+    ``marketingRecentPicks`` is a product-id -> day-seed map used by the
+    Admin -> Marketing rotation to avoid suggesting the same items on
+    consecutive days. It is capped so a long-running shop cannot grow the
+    settings row without bound, and every value is coerced to an int.
+    """
+    raw = s.get("marketingRecentPicks")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            raw = None
+    picks = {}
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            pid = str(key or "").strip()[:120]
+            if not pid:
+                continue
+            try:
+                day = int(float(value))
+            except (TypeError, ValueError):
+                continue
+            picks[pid] = day
+            if len(picks) >= 800:
+                break
+    s["marketingRecentPicks"] = picks
+    segment = str(s.get("marketingRotationSegment") or "all").strip().lower()
+    s["marketingRotationSegment"] = segment if segment in ("all", "newest", "category") else "all"
+    s["marketingRotationCategory"] = str(s.get("marketingRotationCategory") or "").strip()[:120]
     return s
 
 
@@ -256,14 +301,24 @@ def save_settings(patch, actor=""):
             except (TypeError, ValueError):
                 continue
         elif k in JSON_KEYS:
-            cur[k] = patch.get(k) if isinstance(patch.get(k), list) else []
+            raw_json = patch.get(k)
+            if isinstance(raw_json, (list, dict)):
+                cur[k] = raw_json
+            elif isinstance(raw_json, str):
+                try:
+                    decoded = json.loads(raw_json)
+                except (TypeError, ValueError):
+                    decoded = None
+                if isinstance(decoded, (list, dict)):
+                    cur[k] = decoded
         else:
             cur[k] = sec.clean(str(patch.get(k) or ""), 4000)
     cur = _cap(cur)
     for k, v in cur.items():
         execute("INSERT INTO growth_settings (key, value) VALUES (?,?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (k, json.dumps(v) if k in JSON_KEYS else str(v)))
+                (k, json.dumps(v) if k in JSON_KEYS or isinstance(v, (list, dict))
+                 else str(v)))
     audit(actor or "admin", "growth.settings", json.dumps(cur)[:400], "")
     try:
         from supabase_store import mirror_growth_settings

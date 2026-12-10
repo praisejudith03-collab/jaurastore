@@ -3800,6 +3800,19 @@ def upsert(product, actor=None):
                 if keep:
                     clean["legacyId"] = keep
                 break
+    # The creation date is DATABASE-OWNED (Supabase `default now()`), but a
+    # locally-created row has no database behind it. Carry the row's existing
+    # created_at forward on every re-save, and stamp a brand-new local row, so
+    # the admin desk's "Newest to Oldest" order (and the Marketing rotation
+    # built on it) always has a real creation time to sort by.
+    if not clean.get("created_at"):
+        prior_created = ""
+        for p in live:
+            if str((p or {}).get("id") or "") == clean["id"]:
+                prior_created = str((p or {}).get("created_at") or "").strip()
+                break
+        clean["created_at"] = prior_created or datetime.datetime.utcnow().isoformat(
+            timespec="seconds") + "Z"
     if fast_requested:
         previous = None
         action = "updated"

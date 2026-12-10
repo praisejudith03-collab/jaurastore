@@ -8903,3 +8903,46 @@ body[data-page="accounting"] button:disabled { cursor: not-allowed; opacity: .5;
 .pdp-flash[hidden] { display: none !important; }
 .flash-banner-line { color: inherit; }
 body.flash-sale-on .conv-bar { background: #3d1218; color: #ffe9d6; }
+
+/* ------------------------------------------- Marketing: order + rotation
+   Owner request 2026-12-10. The campaign / broadcast product pickers now
+   carry a search box, a rotation scope (Across All Categories / Newest
+   Arrivals / Specific Category), a category select and a Rotate button, in
+   one compact filter row above the scrollable list. */
+.mk-picker-filters,
+.mk-bc-segment {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.mk-picker-filters > input[type="search"] {
+  flex: 1 1 220px;
+  min-height: 44px;
+  border: 1px solid var(--line, #e9daca);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+}
+.mk-picker-filters > select,
+.mk-bc-segment > select,
+.mk-bc-segment label {
+  min-height: 44px;
+  border: 1px solid var(--line, #e9daca);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+}
+.mk-bc-segment label { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; }
+.mk-bc-segment label select { border: 0; background: transparent; font: inherit; min-height: 30px; }
+.mk-picker-filters > select[hidden],
+.mk-bc-segment > select[hidden] { display: none !important; }
+.mk-picker-order { margin: 0 0 4px; font-size: 12px; color: var(--muted, #887562); }
+@media (max-width: 560px) {
+  .mk-picker-filters > input[type="search"],
+  .mk-picker-filters > select,
+  .mk-bc-segment > select { flex: 1 1 100%; }
+}

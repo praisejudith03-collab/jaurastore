@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=250" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=251" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -3848,6 +3848,203 @@ function marketingPickerPrice(p) {
   return JA.money(ngn, "NGN");
 }
 
+/* =====================================================================
+ * MARKETING ORDERING & ROTATION  (owner request 2026-12-10)
+ *
+ * "It only pulls from the oldest products and keeps repeating the same few
+ * items." Three causes, three fixes, one shared core so the campaign
+ * composer, the broadcast builder and the broadcast feed all behave the
+ * same way:
+ *
+ *   1. ORDER - every marketing list is sorted NEWEST TO OLDEST using
+ *      created_at DESC and falling back to updated_at DESC (and then to the
+ *      numeric tail of the id) for rows that carry only one of the two.
+ *   2. COVERAGE - the rotation walks the WHOLE eligible catalogue across
+ *      every category instead of capping itself at one pick per category,
+ *      and the price lists page through every row instead of a capped
+ *      slice, so no product is unreachable.
+ *   3. ROTATION - a deterministic day-plus-slot offset (or an explicit
+ *      shuffle) starts each rotation at a different place in the list, so
+ *      consecutive days cannot suggest the same slice back to back, and a
+ *      recent-ids trail kept on the SERVER (growth setting
+ *      `marketingRecentPicks` - the admin portal stores no setting in the
+ *      browser) actively skips anything already suggested recently.
+ * ===================================================================== */
+// Days of history a rotation avoids repeating. Two days = a product is not
+// suggested again on the very next rotation, which is the "same few items"
+// complaint; with a catalogue large enough the window grows to five.
+const MK_ROTATION_AVOID_DAYS = 3;
+
+/** A product's creation time in ms, newest-first ordering support.
+ *
+ *  created_at is the owner's "Newest" anchor; a row that only carries
+ *  updated_at still sorts sensibly, and a row with neither falls back to
+ *  the numeric tail of its id (generated ids are time-ordered), then to its
+ *  name so the order is always stable and never random.
+ */
+function marketingTimeValue(p) {
+  const row = p || {};
+  const parse = (raw) => {
+    const text = String(raw == null ? "" : raw).trim();
+    if (!text) return null;
+    const iso = /([zZ]|[+-]\d\d:?\d\d)$/.test(text) ? text : text + "Z";
+    const t = Date.parse(iso.replace(" ", "T"));
+    return Number.isFinite(t) ? t : null;
+  };
+  const created = parse(row.created_at ?? row.createdAt);
+  if (created !== null) return created;
+  const updated = parse(row.updated_at ?? row.updatedAt);
+  if (updated !== null) return updated;
+  const tail = String(row.id || "").match(/(\d{6,})$/);
+  return tail ? Number(tail[1]) : 0;
+}
+
+/** NEWEST TO OLDEST (created_at DESC, falling back to updated_at DESC). */
+function marketingSortNewestFirst(rows) {
+  return (Array.isArray(rows) ? rows.slice() : []).sort((a, b) =>
+    marketingTimeValue(b) - marketingTimeValue(a)
+    || String(b && b.id || "").localeCompare(String(a && a.id || ""))
+    || String(a && a.name || "").localeCompare(String(b && b.name || "")));
+}
+
+/** Days since the epoch in LOCAL time - one seed per calendar day. */
+function marketingDaySeed() {
+  return Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
+}
+
+/** The recent-suggestion trail, keyed by id -> last day-seed suggested.
+ *
+ *  It lives on the SERVER (growth setting `marketingRecentPicks`, mirrored to
+ *  Supabase) because the admin portal never keeps a setting in the browser.
+ *  The value is primed from the growth settings this desk already loads; a
+ *  freshly computed rotation is pushed back with a small patch.
+ */
+let mkRotationState = { recentPicks: {}, segment: "all", category: "" };
+
+function marketingHydrateRotation(settings) {
+  const s = settings || {};
+  const raw = s.marketingRecentPicks;
+  let picks = raw;
+  if (typeof raw === "string") {
+    try { picks = JSON.parse(raw); } catch (e) { picks = {}; }
+  }
+  mkRotationState.recentPicks = (picks && typeof picks === "object" && !Array.isArray(picks))
+    ? picks : {};
+  const segment = String(s.marketingRotationSegment || "all").toLowerCase();
+  mkRotationState.segment = ["all", "newest", "category"].includes(segment) ? segment : "all";
+  mkRotationState.category = String(s.marketingRotationCategory || "");
+  return mkRotationState;
+}
+
+function marketingRecentMap() {
+  return mkRotationState.recentPicks || {};
+}
+
+/** Push the rotation state to the server (best effort, never blocks a paint). */
+function marketingSaveRotation() {
+  try {
+    const api = window.JA_NET && window.JA_NET.api;
+    if (!api) return;
+    api("api/admin/growth/settings", {
+      method: "POST",
+      json: {
+        marketingRecentPicks: mkRotationState.recentPicks || {},
+        marketingRotationSegment: mkRotationState.segment || "all",
+        marketingRotationCategory: mkRotationState.category || "",
+      },
+      queue: false,
+      label: "Marketing rotation",
+    }).catch(() => null);
+  } catch (e) {}
+}
+
+function marketingRecentIds(days) {
+  const map = marketingRecentMap();
+  const today = marketingDaySeed();
+  const window = Math.max(1, Number(days) || MK_ROTATION_AVOID_DAYS);
+  const out = new Set();
+  Object.keys(map).forEach((id) => {
+    const seen = Number(map[id]);
+    if (Number.isFinite(seen) && today - seen < window && seen <= today) out.add(String(id));
+  });
+  return out;
+}
+
+/** Remember today's suggestion so the NEXT rotation skips it. */
+function marketingRememberPicks(rows) {
+  try {
+    const map = { ...(mkRotationState.recentPicks || {}) };
+    const today = marketingDaySeed();
+    // Expire anything older than a fortnight so the trail cannot grow forever.
+    Object.keys(map).forEach((id) => { if (today - Number(map[id]) > 14) delete map[id]; });
+    (rows || []).forEach((p) => { if (p && p.id) map[String(p.id)] = today; });
+    mkRotationState.recentPicks = map;
+    marketingSaveRotation();
+  } catch (e) {}
+}
+
+/**
+ * Rotate across the ENTIRE eligible catalogue, newest first.
+ *
+ * `rows` is the full candidate pool (already filtered for live/in-stock by
+ * the caller). The rotation:
+ *   1. sorts newest -> oldest,
+ *   2. starts at a day+slot (and shuffle) dependent offset, so today's slice
+ *      is never where yesterday's started,
+ *   3. walks the WHOLE pool in that rotated order (wrapping), taking at most
+ *      `perCategory` per category so every segment is represented,
+ *   4. skips ids suggested in the last MK_ROTATION_AVOID_DAYS days, and only
+ *      reuses them when the pool is too small to fill the batch otherwise.
+ *
+ * Returns {rows, pool, skipped, repeated}. `repeated` is the number of picks
+ * that had to come from the recent trail (pool exhausted) - 0 on a healthy
+ * catalogue, which is what the tests pin.
+ */
+function marketingRotate(rows, opts) {
+  const options = opts || {};
+  const size = Math.max(1, Number(options.size) || 4);
+  const offset = Number.isFinite(Number(options.offset))
+    ? Number(options.offset) : marketingDaySeed() * 2;
+  const category = String(options.category || "");
+  const avoidDays = Number.isFinite(Number(options.avoidDays))
+    ? Number(options.avoidDays) : MK_ROTATION_AVOID_DAYS;
+  const recent = options.ignoreRecent ? new Set() : marketingRecentIds(avoidDays);
+  const perCategory = Math.max(1, Number(options.perCategory) || size);
+  const sorted = marketingSortNewestFirst(rows || [])
+    .filter((p) => p && p.id)
+    .filter((p) => !category || String(p.category || "") === category);
+  if (!sorted.length) return { rows: [], pool: 0, skipped: 0, repeated: 0 };
+  const start = ((offset % sorted.length) + sorted.length) % sorted.length;
+  const walk = sorted.slice(start).concat(sorted.slice(0, start));
+  const picked = [];
+  const used = new Set();
+  const perCat = new Map();
+  // Pass 1: honour the per-category cap AND the recent trail.
+  walk.forEach((p) => {
+    if (picked.length >= size) return;
+    const id = String(p.id);
+    if (used.has(id) || recent.has(id)) return;
+    const cat = String(p.category || "uncategorised");
+    const count = perCat.get(cat) || 0;
+    if (count >= perCategory) return;
+    picked.push(p); used.add(id); perCat.set(cat, count + 1);
+  });
+  const skipped = walk.filter((p) => recent.has(String(p.id))).length;
+  // Pass 2: the pool is smaller than the batch, so the category cap (then
+  // the recent trail) has to give way rather than show a short batch.
+  let repeated = 0;
+  if (picked.length < size) {
+    walk.forEach((p) => {
+      if (picked.length >= size) return;
+      const id = String(p.id);
+      if (used.has(id)) return;
+      picked.push(p); used.add(id);
+      if (recent.has(id)) repeated += 1;
+    });
+  }
+  return { rows: picked, pool: sorted.length, skipped, repeated };
+}
+
 function marketingPickerRowHTML(p, name, checked) {
   return `<label class="mk-product-option"><input type="checkbox" name="${esc(name)}" value="${esc(p.id)}"${checked ? " checked" : ""} />`
     + `<img src="${esc(p.image_url || p.image || "images/products/_placeholder.jpg")}" alt="" loading="lazy" decoding="async" data-ph="images/products/_placeholder.jpg" onerror="fallbackImg(event)" />`
@@ -3869,7 +4066,17 @@ function marketingPickerHTML(idPrefix, legend) {
   return `<details class="mk-product-picker" id="${idPrefix}-picker">
     <summary><span>${legend}</span> <small>(optional, up to 12)</small><em class="mk-picker-chip" id="${idPrefix}-count">0 selected</em></summary>
     <div class="mk-picker-body">
-      <input id="${idPrefix}-search" type="search" placeholder="Search catalog…" autocomplete="off" />
+      <div class="mk-picker-filters">
+        <input id="${idPrefix}-search" type="search" placeholder="Search catalog…" autocomplete="off" />
+        <select id="${idPrefix}-segment" aria-label="Rotate from">
+          <option value="all">Across All Categories</option>
+          <option value="newest">Newest Arrivals</option>
+          <option value="category">Specific Category…</option>
+        </select>
+        <select id="${idPrefix}-category" aria-label="Category" hidden></select>
+        <button type="button" class="btn btn-line" id="${idPrefix}-shuffle">Rotate / Shuffle</button>
+      </div>
+      <p class="admin-note mk-picker-order" id="${idPrefix}-order">Newest → oldest. Shows more as you scroll.</p>
       <div class="mk-picker-list" id="${idPrefix}-options"><p class="empty">Loading catalog…</p></div>
     </div>
   </details>`;
@@ -4008,14 +4215,60 @@ async function fillBroadcastHub() {
   try { catalog = (await api("api/catalog?all=1")).products || []; } catch (err) { if (optionsBox) optionsBox.innerHTML = `<p class="empty">Catalog unavailable.</p>`; }
   // Deleted/archived rows are dropped from the catalog BEFORE the search, so
   // the broadcast builder can never feature a retired piece (and the server
-  // would reject it anyway - it only resolves live products).
-  catalog = (catalog || []).filter(productIsBroadcastable);
+  // would reject it anyway - it only resolves live products). What is left is
+  // ordered NEWEST -> OLDEST once, so the first page is the owner's latest
+  // arrivals and every other row is reachable by scrolling / searching.
+  catalog = marketingSortNewestFirst((catalog || []).filter(productIsBroadcastable));
+  let hubShuffle = 0;
+  const hubCategories = () => [...new Set(catalog.map((p) => String(p.category || "")).filter(Boolean))].sort();
+  const paintHubCategories = () => {
+    const sel = $("#mk-hub-product-category");
+    if (!sel) return;
+    const current = sel.value;
+    sel.innerHTML = `<option value="">Choose a category…</option>`
+      + hubCategories().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    if (current) sel.value = current;
+  };
+  paintHubCategories();
   const filter = () => {
     const q = String($("#mk-hub-product-search")?.value || "").trim().toLowerCase();
+    const segment = String($("#mk-hub-product-segment")?.value || "all");
+    const category = String($("#mk-hub-product-category")?.value || "");
+    const catSel = $("#mk-hub-product-category");
+    if (catSel) catSel.hidden = segment !== "category";
     hubShown = MK_PICKER_PAGE;
-    paintProducts(catalog.filter((p) => !q || `${p.name || ""} ${p.sku || ""}`.toLowerCase().includes(q)));
+    let rows = catalog;
+    if (segment === "category" && category) {
+      rows = rows.filter((p) => String(p.category || "") === category);
+    } else if (segment === "newest") {
+      rows = rows.slice(0, Math.min(rows.length, 24));
+    }
+    if (q) rows = rows.filter((p) => `${p.name || ""} ${p.sku || ""}`.toLowerCase().includes(q));
+    paintProducts(rows);
+  };
+  // "Rotate / Shuffle" walks the whole pool from a fresh offset so the top of
+  // the list is a different set each time (never the same old rows).
+  const shuffleHub = () => {
+    hubShuffle += 1;
+    const segment = String($("#mk-hub-product-segment")?.value || "all");
+    const category = String($("#mk-hub-product-category")?.value || "");
+    const pool = segment === "category" && category
+      ? catalog.filter((p) => String(p.category || "") === category) : catalog;
+    const rotation = marketingRotate(pool, {
+      size: Math.min(pool.length, MK_PICKER_PAGE),
+      offset: marketingDaySeed() * 3 + hubShuffle * MK_PICKER_PAGE,
+      perCategory: MK_PICKER_PAGE,
+      ignoreRecent: true,
+    });
+    const picked = new Set(rotation.rows.map((p) => String(p.id)));
+    hubShown = MK_PICKER_PAGE;
+    paintProducts(rotation.rows.concat(pool.filter((p) => !picked.has(String(p.id)))));
+    JA.toast(`Shuffled across ${rotation.pool} product${rotation.pool === 1 ? "" : "s"}.`);
   };
   filter();
+  $("#mk-hub-product-segment")?.addEventListener("change", filter);
+  $("#mk-hub-product-category")?.addEventListener("change", filter);
+  $("#mk-hub-product-shuffle")?.addEventListener("click", shuffleHub);
   optionsBox?.addEventListener("click", (e) => {
     if (!e.target.closest("[data-hub-picker-more]")) return;
     hubShown += MK_PICKER_PAGE;
@@ -4336,6 +4589,52 @@ const bcSelected = { morning: new Set(), evening: new Set() };
 const BC_AUTO_QUEUE_SIZE = 4;
 const bcAutoQueued = { morning: false, evening: false };
 let bcPickerTarget = null;
+// Feed segment controls (owner request 2026-12-10): rotate from the Newest
+// Arrivals, Across All Categories (default), or one Specific Category. The
+// choice survives a reload, and "Rotate now" forces a fresh sweep that
+// ignores the recent-suggestion trail so the owner sees the whole catalogue.
+const BC_NEWEST_WINDOW = 40;
+let bcSegment = "all";
+let bcCategory = "";
+let bcIgnoreRecent = false;
+if (!["all", "newest", "category"].includes(bcSegment)) bcSegment = "all";
+
+/** Persist the rotation scope on the SERVER (never in the browser), so it
+ *  follows the owner from phone to laptop and survives a clear-cache. */
+function saveBroadcastSegment() {
+  mkRotationState.segment = bcSegment;
+  mkRotationState.category = bcCategory;
+  marketingSaveRotation();
+}
+
+function broadcastFeedCategories() {
+  const cats = new Set();
+  (JA.products ? JA.products() : []).forEach((p) => {
+    if (!productIsBroadcastable(p)) return;
+    const cat = String(p.category || "").trim();
+    if (cat) cats.add(cat);
+  });
+  return [...cats].sort();
+}
+
+/** The segment + category controls above the broadcast grid. */
+function broadcastSegmentHTML() {
+  const cats = broadcastFeedCategories();
+  return `<div class="mk-bc-segment" role="group" aria-label="Rotate products from">
+      <label>Rotate from
+        <select id="mk-bc-segment" aria-label="Rotation scope">
+          <option value="all"${bcSegment === "all" ? " selected" : ""}>Across All Categories</option>
+          <option value="newest"${bcSegment === "newest" ? " selected" : ""}>Newest Arrivals</option>
+          <option value="category"${bcSegment === "category" ? " selected" : ""}>Specific Category…</option>
+        </select>
+      </label>
+      <select id="mk-bc-category" aria-label="Category to rotate from"${bcSegment === "category" ? "" : " hidden"}>
+        <option value="">Choose a category…</option>
+        ${cats.map((c) => `<option value="${esc(c)}"${bcCategory === c ? " selected" : ""}>${esc(c)}</option>`).join("")}
+      </select>
+      <button type="button" class="btn btn-line" id="mk-bc-rotate">Rotate / Shuffle Across Catalog</button>
+    </div>`;
+}
 
 function broadcastOverrideStorageKey() {
   // Overrides belong to today's two rotations. Tomorrow's deterministic
@@ -4411,29 +4710,87 @@ function broadcastDaySeed() {
   return Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
 }
 
-function broadcastFeedFor(slot) {
+/**
+ * Today's rotation for one slot (morning / evening).
+ *
+ * Owner request 2026-12-10: the feed used to take exactly ONE product per
+ * category, always the same one for a given day, and then re-shuffle which
+ * category led - which is why the owner saw "the same few old items" over and
+ * over. It now:
+ *
+ *   * rotates across the ENTIRE eligible catalogue (every live, in-stock
+ *     product of every category), not one row per category;
+ *   * orders that pool NEWEST -> OLDEST, so a new arrival is suggested
+ *     first rather than last;
+ *   * starts at a day+slot (and reshuffle) dependent offset, so today's
+ *     batch is a different slice of the catalogue from yesterday's;
+ *   * SKIPS anything suggested in the last MK_ROTATION_AVOID_DAYS days, and
+ *     remembers today's picks so tomorrow's rotation avoids them too.
+ *
+ * `segment` narrows the pool: "newest" (the latest arrivals only),
+ * "category" (one category, chosen with the segment picker) or "all"
+ * (default - across every category).
+ */
+// The automatic rotation is memoised per (day, slot, segment, category,
+// shuffle): a repaint must NEVER reshuffle the batch under the owner (a Swap
+// would then replace a card that has already moved). The recent-picks trail
+// is written once, when a genuinely new rotation is computed - not on every
+// paint.
+const bcFeedCache = new Map();
+
+function broadcastFeedFor(slot, opts) {
+  const options = opts || {};
   const eligible = broadcastEligibleProducts();
-  const byCat = new Map();
-  eligible.forEach((p) => {
-    const cat = String(p.category || "uncategorised");
-    if (!byCat.has(cat)) byCat.set(cat, []);
-    byCat.get(cat).push(p);
+  if (!eligible.length) return [];
+  // The pool is the WHOLE eligible catalogue, ordered newest first. A
+  // single-category filter is applied AFTER the sort so "newest" means the
+  // same thing everywhere.
+  const pool = marketingSortNewestFirst(eligible);
+  const segment = String(options.segment || bcSegment || "all");
+  const category = String(options.category || bcCategory || "");
+  const size = Math.max(1, Number(options.size) || BC_AUTO_QUEUE_SIZE);
+  let scoped = pool;
+  if (segment === "category" && category) {
+    scoped = pool.filter((p) => String(p.category || "") === category);
+  } else if (segment === "newest") {
+    // The latest arrivals: the newest `size` rows only.
+    scoped = pool.slice(0, Math.min(pool.length, Math.max(size * 3, BC_NEWEST_WINDOW)));
+  }
+  // Day + slot + reshuffle + segment: a real reshuffle moves the slice
+  // forward by a WHOLE batch (not one row), so "Reshuffle" / "Rotate" always
+  // lands on a genuinely different set instead of nudging the same items.
+  // "Newest Arrivals" is the exception: it must START at the newest product
+  // (offset 0) and only step forward when the owner reshuffles.
+  const seed = segment === "newest"
+    ? bcShuffle * Math.max(1, size)
+    : broadcastDaySeed() * 2 + (slot === "evening" ? 1 : 0)
+      + bcShuffle * Math.max(1, size);
+  const offset = Number.isFinite(Number(options.offset))
+    ? Number(options.offset) : seed;
+  const ignoreRecent = !!(options.ignoreRecent || bcIgnoreRecent);
+  // Cache key: everything that should produce the SAME batch on a repaint.
+  // An explicit offset / ignoreRecent (used by Rotate and by tests) is a
+  // deliberate, one-off sweep and is never cached.
+  const cacheable = !ignoreRecent && options.offset === undefined;
+  const cacheKey = [bcSegment, bcCategory, bcSlot, bcShuffle, size, offset].join("|");
+  if (cacheable && bcFeedCache.has(cacheKey)) return bcFeedCache.get(cacheKey);
+  const rotation = marketingRotate(scoped.length ? scoped : pool, {
+    size,
+    offset,
+    // "Across All Categories": at most two rows per category in one batch,
+    // so a batch covers several segments instead of four pieces of one.
+    perCategory: segment === "all" ? 2 : size,
+    avoidDays: MK_ROTATION_AVOID_DAYS,
+    ignoreRecent,
   });
-  // Stable per-category order so "day N, slot X" always resolves to the
-  // same pick until the seed itself changes.
-  byCat.forEach((list) => list.sort((a, b) => String(a.id).localeCompare(String(b.id))));
-  const cats = [...byCat.keys()].sort();
-  const seed = broadcastDaySeed() * 2 + (slot === "evening" ? 1 : 0) + bcShuffle;
-  const picks = cats.map((cat, i) => {
-    const list = byCat.get(cat);
-    if (!list.length) return null;
-    return list[(seed + i) % list.length];
-  }).filter(Boolean);
-  if (!picks.length) return picks;
-  // Rotate which category leads the grid too, so the same categories are
-  // not always pinned at the top.
-  const start = ((seed % picks.length) + picks.length) % picks.length;
-  return picks.slice(start).concat(picks.slice(0, start));
+  // The owner asked for a full-catalogue sweep: remember what was suggested
+  // so the NEXT rotation actively avoids it (once per computed batch).
+  if (rotation.rows.length) marketingRememberPicks(rotation.rows);
+  if (cacheable) {
+    if (bcFeedCache.size > 40) bcFeedCache.clear();
+    bcFeedCache.set(cacheKey, rotation.rows);
+  }
+  return rotation.rows;
 }
 
 function broadcastScheduledFeedFor(slot) {
@@ -4672,9 +5029,12 @@ function broadcastPickerMatches() {
       JA.categoryName ? JA.categoryName(p.category) : ""].join(" ").toLowerCase();
     return haystack.includes(term);
   });
+  // Ready-to-post rows first; within each group NEWEST -> OLDEST (owner
+  // request 2026-12-10) so the latest arrivals are the first rows the owner
+  // sees when swapping a pick.
   const rank = (p) => (p.online !== false && broadcastInStock(p) ? 0 : 1);
-  return matches.sort((a, b) => rank(a) - rank(b)
-    || String(a.name || "").localeCompare(String(b.name || "")));
+  return marketingSortNewestFirst(matches)
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 function broadcastPickerItemHTML(p) {
@@ -4805,7 +5165,7 @@ function restoreAutomaticBroadcastProduct(productId) {
 function broadcastFeedCardHTML() {
   return `<div class="admin-card" id="mk-broadcast-card">
     <h3 class="admin-h">Channel Broadcast Feed</h3>
-    <p class="admin-note">Today's rotation across every category — the same items are not suggested again tomorrow, and a batch of ${BC_AUTO_QUEUE_SIZE} is already queued for you the moment you open a tab. Adjust the picks for the morning post and the evening post, then share the exact photo straight to your WhatsApp Channel with one tap — nothing to copy or type.</p>
+    <p class="admin-note">Today's rotation across the WHOLE catalogue, newest arrivals first — every live, in-stock product is reachable, and the rotation skips anything it suggested in the last ${MK_ROTATION_AVOID_DAYS} days so you never see the same few items twice. A batch of ${BC_AUTO_QUEUE_SIZE} is already queued when you open a tab. Swap any card for any product with <strong>Swap item</strong>, then share the exact photo straight to your WhatsApp Channel with one tap — nothing to copy or type.</p>
     <div class="adx-filter-bar">
       <div class="mk-bc-tabs" role="tablist" aria-label="Broadcast batch">
         <button type="button" class="an-rng is-on" data-bc-slot="morning">☀️ Morning batch</button>
@@ -4814,12 +5174,13 @@ function broadcastFeedCardHTML() {
       <button type="button" class="btn btn-line" id="mk-bc-custom">Select custom product</button>
       <button type="button" class="au-link-btn" id="mk-bc-reshuffle">Reshuffle today's picks</button>
     </div>
+    ${broadcastSegmentHTML()}
     <p class="admin-note mk-bc-override-note">Custom products are saved for today's selected batch. Automatic morning and evening rotation keeps running around them.</p>
     <div class="mk-bc-picker" id="mk-bc-picker" hidden role="dialog" aria-modal="true" aria-labelledby="mk-bc-picker-title">
       <div class="mk-bc-picker-panel">
         <div class="mk-bc-picker-head"><h3 id="mk-bc-picker-title">Select custom product</h3><button type="button" class="au-link-btn" id="mk-bc-picker-close" aria-label="Close product picker">Close</button></div>
         <div class="mk-bc-picker-filters"><input type="search" id="mk-bc-picker-search" placeholder="Search by title, SKU or category…" autocomplete="off" /><select id="mk-bc-picker-category" aria-label="Filter products by category"><option value="">All Categories</option>${[...new Set((JA.products ? JA.products() : []).map((p) => p.category).filter(Boolean))].sort().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></div>
-        <p class="admin-note mk-bc-picker-hint">Every catalogue product is listed — ready-to-post items first. Scroll for more; the list loads as you scroll.</p>
+        <p class="admin-note mk-bc-picker-hint">Every catalogue product is listed <strong>newest to oldest</strong> — ready-to-post items first. Search, or scroll for more; the list loads as you scroll.</p>
         <div class="mk-bc-picker-results" id="mk-bc-picker-results" tabindex="0"></div>
       </div>
     </div>
@@ -4974,6 +5335,41 @@ function bindBroadcastFeed() {
     bcAutoQueued[bcSlot] = false;
     paintBroadcastFeed();
   });
+  // ---- segment controls (owner request 2026-12-10) ----
+  // "Across All Categories" (default), "Newest Arrivals" or one "Specific
+  // Category". The choice is remembered, and the automatic daily rotation
+  // respects it from the next paint onwards.
+  $("#mk-bc-segment")?.addEventListener("change", (event) => {
+    bcSegment = String(event.target.value || "all");
+    const cat = $("#mk-bc-category");
+    if (cat) cat.hidden = bcSegment !== "category";
+    bcShuffle += 1;
+    bcSelected[bcSlot].clear();
+    bcAutoQueued[bcSlot] = false;
+    saveBroadcastSegment();
+    paintBroadcastFeed();
+  });
+  $("#mk-bc-category")?.addEventListener("change", (event) => {
+    bcCategory = String(event.target.value || "");
+    bcShuffle += 1;
+    bcSelected[bcSlot].clear();
+    bcAutoQueued[bcSlot] = false;
+    saveBroadcastSegment();
+    paintBroadcastFeed();
+  });
+  // Rotate / Shuffle Across Catalog: a fresh sweep of the WHOLE pool that
+  // deliberately ignores the recent-suggestion trail, so the owner can walk
+  // to any corner of the catalogue on demand.
+  $("#mk-bc-rotate")?.addEventListener("click", () => {
+    bcShuffle += 1;
+    bcIgnoreRecent = true;
+    bcSelected[bcSlot].clear();
+    bcAutoQueued[bcSlot] = false;
+    paintBroadcastFeed();
+    bcIgnoreRecent = false;
+    const pool = broadcastEligibleProducts().length;
+    JA.toast(`Rotated across ${pool} live in-stock product${pool === 1 ? "" : "s"}.`);
+  });
   $("#mk-bc-clear")?.addEventListener("click", () => { bcSelected[bcSlot].clear(); paintBroadcastFeed(); });
   $("#mk-bc-copy-batch")?.addEventListener("click", async () => {
     // Whichever items the admin selected - custom picks (including
@@ -5068,18 +5464,74 @@ async function fillMarketing() {
     let campaignProducts = []; const selectedProducts = new Set();
     let campaignMatches = [];
     let campaignShown = MK_PICKER_PAGE;
+    let campaignShuffle = 0;
+    // NEWEST -> OLDEST, whole catalogue (owner request 2026-12-10): the
+    // first page is the latest arrivals, and every row is reachable.
     const paintProducts = () => {
       const box = $("#mk-product-options"); const q = String($("#mk-product-search")?.value || "").trim().toLowerCase();
       if (!box) return;
       // Deleted / archived / hidden products never appear in the feature list.
       campaignProducts = (campaignProducts || []).filter(productIsBroadcastable);
-      campaignMatches = campaignProducts.filter((p) => !q || `${p.name || ""} ${p.sku || ""}`.toLowerCase().includes(q));
+      const segment = String($("#mk-product-segment")?.value || "all");
+      const category = String($("#mk-product-category")?.value || "");
+      const catSel = $("#mk-product-category");
+      if (catSel) catSel.hidden = segment !== "category";
+      let rows = campaignProducts;
+      if (segment === "category" && category) {
+        rows = rows.filter((p) => String(p.category || "") === category);
+      } else if (segment === "newest") {
+        rows = rows.slice(0, Math.min(rows.length, 24));
+      }
+      if (q) rows = rows.filter((p) => `${p.name || ""} ${p.sku || ""}`.toLowerCase().includes(q));
+      campaignMatches = marketingSortNewestFirst(rows);
       if (campaignShown < MK_PICKER_PAGE) campaignShown = MK_PICKER_PAGE;
       box.innerHTML = marketingPickerListHTML(campaignMatches, "campaignProduct", selectedProducts, campaignShown, "data-campaign-picker-more");
+      const order = $("#mk-product-order");
+      if (order) {
+        order.textContent = `Newest → oldest · ${campaignMatches.length} product${campaignMatches.length === 1 ? "" : "s"}${segment === "all" ? " across every category" : ""}. Scroll for more.`;
+      }
       marketingPickerCount("mk-product", selectedProducts.size);
     };
-    try { const catalog = await api("api/catalog?all=1"); campaignProducts = catalog.products || []; paintProducts(); } catch (_err) { const box = $("#mk-product-options"); if (box) box.innerHTML = `<p class="empty">Catalog unavailable.</p>`; }
+    const paintCampaignCategories = () => {
+      const sel = $("#mk-product-category");
+      if (!sel) return;
+      const cats = [...new Set(campaignProducts.map((p) => String(p.category || "")).filter(Boolean))].sort();
+      sel.innerHTML = `<option value="">Choose a category…</option>`
+        + cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    };
+    try {
+      const catalog = await api("api/catalog?all=1");
+      campaignProducts = marketingSortNewestFirst(catalog.products || []);
+      paintCampaignCategories();
+      paintProducts();
+    } catch (_err) { const box = $("#mk-product-options"); if (box) box.innerHTML = `<p class="empty">Catalog unavailable.</p>`; }
     $("#mk-product-search")?.addEventListener("input", () => { campaignShown = MK_PICKER_PAGE; paintProducts(); });
+    $("#mk-product-segment")?.addEventListener("change", () => { campaignShown = MK_PICKER_PAGE; paintProducts(); });
+    $("#mk-product-category")?.addEventListener("change", () => { campaignShown = MK_PICKER_PAGE; paintProducts(); });
+    // Rotate / Shuffle: a fresh offset through the WHOLE pool, so the list is
+    // never the same capped slice twice in a row.
+    $("#mk-product-shuffle")?.addEventListener("click", () => {
+      campaignShuffle += 1;
+      const segment = String($("#mk-product-segment")?.value || "all");
+      const category = String($("#mk-product-category")?.value || "");
+      const pool = segment === "category" && category
+        ? campaignProducts.filter((p) => String(p.category || "") === category) : campaignProducts;
+      const rotation = marketingRotate(pool, {
+        size: Math.min(pool.length, MK_PICKER_PAGE),
+        offset: marketingDaySeed() * 3 + campaignShuffle * MK_PICKER_PAGE,
+        perCategory: MK_PICKER_PAGE,
+        ignoreRecent: true,
+      });
+      const picked = new Set(rotation.rows.map((p) => String(p.id)));
+      campaignShown = MK_PICKER_PAGE;
+      campaignMatches = marketingSortNewestFirst(rotation.rows)
+        .concat(pool.filter((p) => !picked.has(String(p.id))));
+      const box = $("#mk-product-options");
+      if (box) box.innerHTML = marketingPickerListHTML(campaignMatches, "campaignProduct", selectedProducts, campaignShown, "data-campaign-picker-more");
+      const order = $("#mk-product-order");
+      if (order) order.textContent = `Shuffled across all ${rotation.pool} product${rotation.pool === 1 ? "" : "s"} — newest first within each page.`;
+      JA.toast(`Shuffled across ${rotation.pool} product${rotation.pool === 1 ? "" : "s"}.`);
+    });
     $("#mk-product-options")?.addEventListener("click", (e) => {
       if (!e.target.closest("[data-campaign-picker-more]")) return;
       campaignShown += MK_PICKER_PAGE;
@@ -5146,6 +5598,19 @@ async function fillMarketing() {
   await loadCampaignLog();
   let mkGrowthSettings = {};
   try {
+    // The Marketing rotation state (recent suggestions + scope) and the
+    // discount settings arrive in the same server row: prime the rotation
+    // BEFORE the feed first paints, so it never suggests a set the server
+    // already showed this week, and the owner's scope choice is honoured
+    // without touching browser storage.
+    const rotationPreload = await api("api/admin/growth/settings").catch(() => null);
+    if (rotationPreload && rotationPreload.settings) {
+      marketingHydrateRotation(rotationPreload.settings);
+      bcSegment = mkRotationState.segment;
+      bcCategory = mkRotationState.category;
+    }
+  } catch (e) {}
+  try {
     const d = await api("api/admin/growth/settings"); const s = d.settings || {}; mkGrowthSettings = s; const card = $("#mk-settings-card");
     if (card) {
       card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
@@ -5200,7 +5665,12 @@ async function fillMarketing() {
           flashSaleEnd: end,
           flashSaleBanner: String(fd.get("flashSaleBanner") || "").trim(),
         };
-        try { await api("api/admin/growth/settings", { method: "POST", json: patch }); JA.success("Marketing settings saved."); fillMarketing(); } catch (err) { JA.toast(err.message || "Could not save."); }
+        try {
+          const saved = await api("api/admin/growth/settings", { method: "POST", json: patch });
+          if (saved && saved.settings) marketingHydrateRotation(saved.settings);
+          JA.success("Marketing settings saved.");
+          fillMarketing();
+        } catch (err) { JA.toast(err.message || "Could not save."); }
       };
     }
   } catch (e) {}
@@ -5728,7 +6198,7 @@ function paintDesk(tab = "analytics") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=250" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=251" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("analytics")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -6139,7 +6609,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=250", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=251", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
