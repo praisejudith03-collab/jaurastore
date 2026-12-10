@@ -751,24 +751,19 @@ def normalize(product):
     stock_source = (product.get("stock_quantity") if "stock_quantity" in product
                     else product.get("stock") if "stock" in product else 0)
     stock_qty = sec.clean_int(stock_source, 0, 0, 10**7)
-    # A product saved with NO options is a SIMPLE, single-stock product, so
-    # every per-variant map below has to follow `options` into `{}` instead of
-    # surviving beside it. The admin editor's "Remove" / "Remove all options"
-    # sends `options: []` on purpose; before this, optionStock, the per-variant
-    # supplier URLs and the per-variant prices were cleaned but KEPT, and the
-    # storefront/editor rendered them again on the next open - the product was
-    # stuck halfway between a variant product and a simple one.
-    #
-    # Keyed on the payload actually SAYING it: a writer that does not mention
-    # `options` at all (a partial patch carrying only its own columns, a sheet
-    # export with just a supplier link) is not claiming the product has no
-    # options, so its variant data is left alone. Only a payload that carries
-    # an empty `options` (`[]` or None) is the owner converting the product
-    # back to a simple one - which is exactly what the editor sends.
-    options_list = list(product.get("options") or [])
-    drop_variants = "options" in product and not options_list
-    option_stock = (_clean_option_stock(product.get("optionStock"))
-                    if not drop_variants else {})
+    option_stock = _clean_option_stock(product.get("optionStock"))
+    # A save that EXPLICITLY carries no options is the owner converting the
+    # row back into a simple, single-stock product. Every variant field is
+    # force-cleared from that signal alone: leftover per-variant stock,
+    # supplier URLs and prices must never survive the conversion (the
+    # storefront would keep rendering option buttons from them, and the admin
+    # editor would re-open the whole variant block). With no variants left,
+    # the single quantity in the payload IS the stock - it must not be
+    # re-summed from numbers that are about to be dropped.
+    explicit_no_options = ("options" in product
+                           and not list(product.get("options") or []))
+    if explicit_no_options:
+        option_stock = {}
     if option_stock:
         # Per-variant stock is the truth for a variant product and the total
         # is the sum of its variants (the admin editor has always computed it
@@ -841,26 +836,20 @@ def normalize(product):
         "badge": sec.clean(product.get("badge"), 20),
         "featured": bool(product.get("featured", False)),
         "online": product.get("online", True) is not False,
-        "colors": list(product.get("colors") or []) if not drop_variants else [],
-        "options": options_list,
+        "colors": list(product.get("colors") or []),
+        "options": list(product.get("options") or []),
         "optionStock": option_stock,
-        # Per-variant prices/compare-at/supplier URLs/SKUs/costs: forced to
-        # `{}` with no options, so a converted product cannot keep serving a
-        # price override or a supplier link for a variant that no longer
-        # exists (and the storefront renders zero option buttons).
         "optionPrices": _clean_option_prices(
             product.get("optionPrices") or product.get("option_prices")
             or product.get("variantPrices") or product.get("variant_prices")
-            or product.get("priceOverrides") or product.get("price_overrides"))
-            if not drop_variants else {},
+            or product.get("priceOverrides") or product.get("price_overrides")),
         # Per-option "was" (strike-through) prices, mirroring optionPrices.
         # A variant with an entry here shows the original price crossed out
         # next to its override; a blank entry inherits the product compareNgn.
         "optionCompareAt": _clean_option_prices(
             product.get("optionCompareAt") or product.get("option_compare_at")
             or product.get("variantCompareAt") or product.get("variant_compare_at")
-            or product.get("variantComparePrices") or product.get("variant_compare_prices"))
-            if not drop_variants else {},
+            or product.get("variantComparePrices") or product.get("variant_compare_prices")),
         # Optional per-product bulk discount: order MORE than bulkQty units of
         # this product and bulkPercent is taken off its unit price at
         # checkout. Both values or neither - a lone percentage with no
@@ -893,14 +882,12 @@ def normalize(product):
         "optionSupplierSku": _clean_option_supplier_sku(
             product.get("optionSupplierSku") or product.get("option_supplier_sku")
             or product.get("optionSupplierUrls") or product.get("option_supplier_urls")
-            or product.get("variantSupplierUrls") or product.get("variant_supplier_urls"))
-            if not drop_variants else {},
+            or product.get("variantSupplierUrls") or product.get("variant_supplier_urls")),
         "optionSku": _clean_option_sku(
             product.get("optionSku") or product.get("option_sku")
             or product.get("optionSkus") or product.get("option_skus")
             or product.get("variantSku") or product.get("variant_sku")
-            or product.get("variantSkus") or product.get("variant_skus"))
-            if not drop_variants else {},
+            or product.get("variantSkus") or product.get("variant_skus")),
         # Per-option supplier COSTS (what the owner pays the supplier for one
         # variant, in Naira) - e.g. {"Small: pink": 1200, "Big: pink": 2100}.
         # Distinct from optionPrices (what the SHOPPER pays) and never shown
@@ -911,11 +898,25 @@ def normalize(product):
             or product.get("option_supplier_cost") or product.get("options_supplier_cost")
             or product.get("optionSupplierCosts") or product.get("option_supplier_costs")
             or product.get("variantSupplierCosts") or product.get("variant_supplier_costs")
-            or product.get("optionCosts") or product.get("option_costs"))
-            if not drop_variants else {},
+            or product.get("optionCosts") or product.get("option_costs")),
         "reviews": _clean_admin_reviews(product.get("reviews") or product.get("customerReviews") or product.get("customer_reviews")),
         "updated_at": datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z",
     }
+    if explicit_no_options:
+        # Belt and braces for the conversion above: whatever the payload
+        # carried (or the three-way merge handed back), a product with no
+        # options stores NO variant data - no per-variant stock, no
+        # per-variant supplier URLs, no per-variant prices / compare-at
+        # prices / SKUs / supplier costs, no colour list to re-hydrate the
+        # option UI from. The single stock quantity, single supplier URL and
+        # single base price are then the only figures on the row.
+        out["optionStock"] = {}
+        out["optionPrices"] = {}
+        out["optionCompareAt"] = {}
+        out["optionSupplierSku"] = {}
+        out["optionSku"] = {}
+        out["optionSupplierCost"] = {}
+        out["colors"] = []
     return out
 
 
@@ -3759,19 +3760,6 @@ def _settle_manual_stock_lock(raw, clean, actor=None):
         print(f"[catalog] stock lock update skipped for {pid}: {exc}")
 
 
-# The fields that exist ONLY because a product has options. They are written
-# together with `options` whenever a fast (column-patching) admin save turns a
-# variant product into a simple one - see the widening in upsert() - because
-# the patch set normally contains only the columns this admin happened to
-# touch, and tapping "Remove" fires no input event that could report them.
-SIMPLE_PRODUCT_VARIANT_FIELDS = frozenset((
-    "options", "colors", "optionStock", "optionPrices", "optionCompareAt",
-    "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
-    "optionSku", "optionSkus", "option_sku", "variantSku",
-    "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
-))
-
-
 def upsert(product, actor=None):
     """Save (create or edit) one product. Returns (product, action, mirrored).
 
@@ -3787,17 +3775,6 @@ def upsert(product, actor=None):
     clean = normalize(product)
     if clean is None:
         return None, "rejected", True
-    if fast_requested and "options" in product and not clean.get("options"):
-        # The save says there are no options left, so every variant column
-        # must be patched with its empty value in THIS save. Without the
-        # widening, a save whose dirty set holds (say) only the typed stock
-        # writes the new total and leaves `options` / `optionStock` /
-        # `optionPrices` / the per-variant supplier URLs behind in the table,
-        # so the removed variants come straight back on the next open.
-        # normalize() has already emptied them; this only makes sure those
-        # columns are actually written.
-        save_dirty_fields = set(save_dirty_fields or ()) | set(
-            SIMPLE_PRODUCT_VARIANT_FIELDS)
     # A test-fixture product may not be created or re-saved on a live shop:
     # doing so cleared its durable tombstone (below) and put it back on the
     # storefront - the "stock test products came back" complaint. Deleting one

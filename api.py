@@ -6068,6 +6068,50 @@ def _publication_check(pid):
                 "reason": f"{exc.__class__.__name__}"}
 
 
+# Every field that can still hold variant data on a product saved with NO
+# options. The dirty-column (fast) write persists only the columns named in
+# mergeFields, so a conversion back to a simple single-stock product must name
+# ALL of them: otherwise optionStock, the per-variant supplier URLs and the
+# per-variant prices quietly stay behind in the database while the editor
+# shows a clean, optionless form - and the next open re-hydrates the whole
+# variant block from those leftovers.
+_SIMPLE_VARIANT_FIELDS = (
+    "options", "colors",
+    "optionStock", "optionPrices", "optionCompareAt",
+    "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
+    "optionSku", "optionSkus", "option_sku",
+    "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
+    "stock", "stock_quantity", "stockStatus",
+)
+
+
+def _force_simple_product_fields(payload):
+    """Force-clear every variant field on an explicit no-options save.
+
+    The admin editor sends ``options: []`` when the owner removes the last
+    option (or taps "Remove all options"). The three-way merge may hand a
+    stored variant map back - it is designed to preserve rows it believes the
+    admin did not touch - so the conversion is applied AFTER the merge: no
+    options means no per-variant stock, no per-variant supplier URLs, no
+    per-variant prices, and no colour list to rebuild the option UI from.
+    """
+    payload = dict(payload or {})
+    payload["options"] = []
+    payload["colors"] = []
+    payload["optionStock"] = {}
+    payload["optionPrices"] = {}
+    payload["optionCompareAt"] = {}
+    payload["optionSupplierSku"] = {}
+    payload["optionSupplierUrls"] = {}
+    payload["option_supplier_urls"] = {}
+    payload["optionSku"] = {}
+    payload["optionSkus"] = {}
+    payload["optionSupplierCost"] = {}
+    payload["optionSupplierCosts"] = {}
+    payload["option_supplier_cost"] = {}
+    return payload
+
+
 def _product_save_response(payload, stored_row_hint=None):
     """Save a product without losing untouched concurrent fields.
 
@@ -6084,6 +6128,11 @@ def _product_save_response(payload, stored_row_hint=None):
     # dirty fields are applied, so a later supplier/other-admin write cannot
     # be silently reverted by a stale full-row editor copy.
     payload = dict(payload or {})
+    # The owner's intent, captured BEFORE the three-way merge can hand a
+    # stored variant map back: a save that explicitly carries an empty
+    # options list converts the row into a simple single-stock product.
+    explicit_no_options = ("options" in payload
+                           and not list(payload.get("options") or []))
     base_updated_at = str(payload.pop("baseUpdatedAt", "") or "").strip()
     pid = str(payload.get("id") or "").strip()
     overwrote_updated_at = ""
@@ -6136,6 +6185,17 @@ def _product_save_response(payload, stored_row_hint=None):
         except Exception as exc:        # a broken merge is never a failed save
             print(f"[merge] per-field merge skipped: {exc}")
             merge_kept = []
+    if explicit_no_options:
+        # Apply the conversion AFTER the merge (which is designed to keep
+        # stored values it believes the admin never touched) and make sure
+        # the dirty-column write persists it: a row with no options stores no
+        # variant data at all, and the storefront must then render zero
+        # option buttons and sell from the single general stock count.
+        payload = _force_simple_product_fields(payload)
+        if isinstance(payload.get("_saveDirtyFields"), list):
+            payload["_saveDirtyFields"] = sorted(
+                set(str(field) for field in payload["_saveDirtyFields"])
+                | set(_SIMPLE_VARIANT_FIELDS))
     pid_probe = str((payload or {}).get("id") or "")[:80]
     name_probe = str((payload or {}).get("name") or "")[:120]
     try:

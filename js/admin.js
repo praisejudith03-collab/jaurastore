@@ -440,13 +440,6 @@ function productSku(typed, existing) {
   const saved = String((existing && existing.sku) || "").trim();
   return saved || generatedSku();
 }
-/* The "nothing here yet" line under Options. ONE string, used when the form
- * opens without options, when the last option row is removed and when
- * "Remove all options" wipes the list - so the three states can never drift
- * into three slightly different sentences. */
-function optionEmptyNoteHTML() {
-  return `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
-}
 function optionRowHTML(o, i) {
   const vals = (o && o.values) || [];
   return `
@@ -462,7 +455,7 @@ function optionRowHTML(o, i) {
 }
 function optionBlockHTML(opts) {
   const list = opts || [];
-  if (!list.length) return optionEmptyNoteHTML();
+  if (!list.length) return `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
   return list.map((o, i) => optionRowHTML(o, i)).join("");
 }
 function collectOptions(root) {
@@ -486,14 +479,8 @@ function refreshOptionChips() {
     const chips = row.querySelector(".au-chips");
     if (chips) chips.innerHTML = vals.map((v) => `<em>${JA.escape(v)}</em>`).join("");
   });
-  const rowCount = document.querySelectorAll("[data-opt-row]").length;
   const count = document.getElementById("opt-count");
-  if (count) count.textContent = `${rowCount}/20`;
-  // "Remove all options" only means something while there IS an option to
-  // remove: it hides itself the moment the list is empty, so the owner can
-  // never tap a button with nothing left to wipe.
-  const removeAll = document.getElementById("remove-all-options");
-  if (removeAll) removeAll.hidden = rowCount === 0;
+  if (count) count.textContent = `${document.querySelectorAll("[data-opt-row]").length}/20`;
   const existing = editingId && editingId !== "new" ? (JA.product(editingId) || {}) : {};
   const options = collectOptions(box || document);
   const typedStock = keepActiveOptionMap(currentOptionStock(), options);
@@ -523,18 +510,15 @@ function refreshOptionChips() {
     optionCompareAt, optionSupplierSku, optionSku, optionSupplierCost };
   const varBox = document.getElementById("var-box");
   if (varBox) {
-    if (options.length) {
-      varBox.innerHTML = optionPricesHTML(fake) + optionStockHTML(fake) + optionSupplierLinksHTML(fake) + optionSkuHTML(fake) + optionSupplierCostsHTML(fake);
-    } else {
-      // ZERO options left = a simple, single-stock product. Every per-variant
-      // box below the option rows - the "Stock by option" matrix, the
-      // per-variant supplier URLs, the selling/compare-at prices, the SKUs
-      // and the supplier costs - is dropped in the same tick, and the edit is
-      // reported so the save really clears those columns instead of leaving
-      // them behind for the next open to render again.
-      varBox.innerHTML = "";
-      markVariantFieldsEdited();
-    }
+    // Zero options left = a SIMPLE product: drop every variant section on
+    // the spot (Stock by option matrix, per-variant Supplier URLs, per-
+    // variant selling prices / compare-at prices / SKUs / supplier costs)
+    // instead of repainting them from the row's leftover variant data.
+    // With no variant inputs left, syncOptionStockTotals() below unlocks
+    // the single Product quantity box.
+    varBox.innerHTML = options.length
+      ? optionPricesHTML(fake) + optionStockHTML(fake) + optionSupplierLinksHTML(fake) + optionSkuHTML(fake) + optionSupplierCostsHTML(fake)
+      : "";
   }
   syncOptionStockTotals();
   refreshPriceOptionality();
@@ -550,17 +534,35 @@ function addOptionRow(title, values) {
   box.appendChild(wrap.firstElementChild);
   refreshOptionChips();
 }
-/* One tap back to a simple product. Wipes every option row in one go and,
- * through refreshOptionChips(), the variant boxes with them: the stock
- * matrix, the per-variant supplier URLs, the per-variant prices/SKUs/costs
- * all disappear and the single Product quantity box unlocks - no per-row
- * tapping, and nothing left behind to render on the next open. */
+/** Record that this admin deliberately changed the variant fields.
+ *
+ * Tapping "Remove" / "Remove all options" is a CLICK, not an input or
+ * change event, so the delegated trackEditedField() never fires for it.
+ * Without this the save would ship mergeFields WITHOUT "options" and the
+ * variant maps, the server's dirty-column path would patch only the boxes
+ * the admin did happen to type in, and every variant column - options,
+ * colors, optionStock, optionPrices, optionSupplierSku (variant supplier
+ * URLs), optionSku, optionSupplierCost - would stay behind in the
+ * database. That is exactly how a removed option reappeared on the next
+ * open, with its old stock, supplier links and prices. */
+function markVariantFieldsEdited() {
+  if (!(window.__editDirty instanceof Set)) window.__editDirty = new Set();
+  ["options", "colors", "optionStock", "optionPrices", "optionCompareAt",
+   "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
+   "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
+   "optionSku", "optionSkus", "option_sku",
+   "stock", "stock_quantity", "stockStatus"].forEach((f) => window.__editDirty.add(f));
+}
+/** One tap wipes every option row and every variant field with it. */
 function removeAllOptions() {
   const box = document.getElementById("opt-box");
   if (!box) return;
-  if (!box.querySelector("[data-opt-row]")) return;   // nothing to remove
-  box.innerHTML = optionEmptyNoteHTML();
+  box.innerHTML = `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
+  markVariantFieldsEdited();
+  // Repaints #var-box as EMPTY (no stock matrix, no per-variant supplier
+  // URLs, no per-variant prices) and unlocks the single quantity box.
   refreshOptionChips();
+  JA.toast("All options removed. Variant stock, supplier links and variant prices are cleared - set the single product quantity below.");
 }
 function bindMedia() {
   const box = document.getElementById("media-box");
@@ -763,11 +765,15 @@ function bindOptions() {
       e.preventDefault();
       del.closest("[data-opt-row]")?.remove();
       if (!box.querySelector("[data-opt-row]")) {
-        box.innerHTML = optionEmptyNoteHTML();
+        box.innerHTML = `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
       }
-      // Removing the LAST option (or any of several) immediately clears the
-      // variant boxes below and unlocks the single quantity field - see
-      // refreshOptionChips - and reports the edit so the save persists it.
+      // A click is not an input event: tell the save path that the option
+      // list AND every variant map changed, or the server keeps the old
+      // variant columns and the option comes straight back.
+      markVariantFieldsEdited();
+      // Clears #var-box entirely (stock matrix, variant supplier URLs,
+      // variant prices) when the last option is gone, and unlocks the
+      // single Product quantity box either way.
       refreshOptionChips();
     });
   }
@@ -780,11 +786,7 @@ function bindOptions() {
     });
   }
   document.getElementById("add-opt")?.addEventListener("click", () => addOptionRow("", ""));
-  const removeAll = document.getElementById("remove-all-options");
-  if (removeAll && removeAll.dataset.bound !== "1") {
-    removeAll.dataset.bound = "1";
-    removeAll.addEventListener("click", () => removeAllOptions());
-  }
+  document.getElementById("del-all-opt")?.addEventListener("click", () => removeAllOptions());
   syncOptionStockTotals();
 }
 function currentOptionStock() {
@@ -963,7 +965,13 @@ function currentOptionSupplierCosts() {
 }
 function optionStockHTML(p) {
   const opt = (p.options || [])[0];
-  const vals = (opt && opt.values) || p.colors || [];
+  // ONLY the option rows this editor actually holds. The old `p.colors`
+  // fallback re-painted a "Stock by colour" matrix straight from the row's
+  // saved colours AFTER the last option had been removed - so the variant
+  // stock boxes never left the screen and syncOptionStockTotals() kept the
+  // single quantity box locked (it saw those leftover inputs) even though
+  // the product had no options any more.
+  const vals = (opt && opt.values) || [];
   if (!vals.length) return "";
   const quantities = optionStockValues(p.options, p.optionStock);
   const rows = vals.map((v) => {
@@ -988,15 +996,13 @@ function syncOptionStockTotals() {
   const inputs = [...document.querySelectorAll("[data-opt-stock]")];
   const qty = document.getElementById("stock-qty");
   if (!inputs.length) {
-    // No variant quantities on screen = the single Product quantity box is
-    // the one the owner types into. Unlock it for real: clearing the property
-    // AND the attribute, because the form renders `readonly` as an attribute
-    // and a half-cleared lock is exactly the "I cannot type a general stock
-    // number" report.
+    // No variant quantity boxes left = a simple product: the single
+    // Product quantity box must be typeable again. Drop the readonly
+    // ATTRIBUTE as well as the property - the property alone left the
+    // rendered attribute on some browsers, so the box still refused input.
     if (qty) {
-      qty.disabled = false;
       qty.readOnly = false;
-      if (typeof qty.removeAttribute === "function") qty.removeAttribute("readonly");
+      qty.removeAttribute("readonly");
     }
     return;
   }
@@ -1161,14 +1167,16 @@ const EDIT_FIELD_MAP = {
 // Media, variant stock and per-option supplier controls use data attributes.
 const EDIT_DATA_PREFIXES = [
   ["data-img-i", ["image", "image_url", "imageUrl", "images"]],
-  ["data-opt-row", ["options", "optionStock", "optionPrices", "optionCompareAt",
+  ["data-opt-row", ["options", "colors", "optionStock", "optionPrices", "optionCompareAt",
                      "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
                      "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
+                     "optionSku", "optionSkus", "option_sku",
                      "stock", "stock_quantity", "stockStatus"]],
   ["data-opt-stock", ["optionStock", "stock", "stock_quantity", "stockStatus"]],
   ["data-opt-supplier", ["optionSupplierSku", "optionSupplierUrls", "option_supplier_urls"]],
   ["data-opt-sku", ["optionSku", "optionSkus", "option_sku", "variantSku"]],
   ["data-opt-price", ["optionPrices"]],
+  ["data-opt-compareat", ["optionCompareAt"]],
   ["data-opt-cost", ["optionSupplierCost", "optionSupplierCosts", "option_supplier_cost"]],
   ["data-var-row", ["stock", "stock_quantity"]],
   ["data-var-state", ["stock", "stock_quantity"]],
@@ -1187,33 +1195,6 @@ function trackEditedField(el) {
       fields.forEach((f) => window.__editDirty.add(f));
     }
   }
-}
-
-/* Every field that exists ONLY because the product has options. Removing the
- * last option (the row's "Remove", clearing its values, or the one-tap
- * "Remove all options") is a deliberate edit of ALL of them at once, so they
- * are reported together:
- *
- *   * the server's three-way merge then knows the admin really did clear them
- *     rather than "left them alone", so a concurrent variant write cannot be
- *     merged straight back over the removal; and
- *   * the production save patches only the columns this admin touched, so the
- *     empty values actually land in `options`, `optionStock`, the per-variant
- *     supplier URLs, prices, SKUs and costs instead of the old variant rows
- *     surviving beside an option-less product.
- *
- * Ticking a box by hand is not how this gets called: the option rows are the
- * only inputs that carry these fields, and a click on "Remove" fires no input
- * event at all - which is why the clearing used to be invisible to the save.
- */
-function markVariantFieldsEdited() {
-  if (!(window.__editDirty instanceof Set)) window.__editDirty = new Set();
-  ["options", "colors",
-   "optionStock", "optionPrices", "optionCompareAt",
-   "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
-   "optionSku", "optionSkus", "option_sku", "variantSku",
-   "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
-  ].forEach((field) => window.__editDirty.add(field));
 }
 
 function productForm(p = {}) {
@@ -1302,10 +1283,8 @@ function productForm(p = {}) {
     <section class="product-variants" aria-labelledby="product-options-title">
       <h3 id="product-options-title">Options and variant supplier URLs <small id="opt-count">${opts.length}/20</small></h3>
       <div id="opt-box">${optionBlockHTML(opts)}</div>
-      <div class="au-opt-actions">
-        <button type="button" class="au-link-btn" id="add-opt">+ Add option</button>
-        <button type="button" class="au-link-btn au-danger" id="remove-all-options"${opts.length ? "" : " hidden"}>Remove all options</button>
-      </div>
+      <button type="button" class="au-link-btn" id="add-opt">+ Add option</button>
+      <button type="button" class="au-link-btn au-opt-clear" id="del-all-opt">Remove all options</button>
       <div id="var-box">${optionPricesHTML({ ...p, options: opts }) + optionStockHTML({ ...p, options: opts, optionStock: savedOptionStock }) + optionSupplierLinksHTML({ ...p, options: opts }) + optionSkuHTML({ ...p, options: opts }) + optionSupplierCostsHTML({ ...p, options: opts })}</div>
     </section>
     <div class="field"><label>Stock quantity</label>
