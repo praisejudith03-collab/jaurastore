@@ -4385,6 +4385,9 @@ body[data-page="admin"] label { color: #c8d0df; }
   padding: 6px 12px; border-radius: 999px; font-size: 13px;
 }
 .au-link-btn { background: none; border: 0; color: #7bbeff; padding: 12px 0; font-size: 15px; }
+/* The two option actions sit side by side: "+ Add option" and the one-tap
+   "Remove all options" that wipes every variant field in a single tap. */
+.au-opt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
 .au-var {
   display: flex; justify-content: space-between; align-items: center;
   padding: 14px 0; border-bottom: 1px solid #26324c;

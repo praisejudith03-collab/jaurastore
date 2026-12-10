@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=251" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=252" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -440,6 +440,13 @@ function productSku(typed, existing) {
   const saved = String((existing && existing.sku) || "").trim();
   return saved || generatedSku();
 }
+/* The "nothing here yet" line under Options. ONE string, used when the form
+ * opens without options, when the last option row is removed and when
+ * "Remove all options" wipes the list - so the three states can never drift
+ * into three slightly different sentences. */
+function optionEmptyNoteHTML() {
+  return `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
+}
 function optionRowHTML(o, i) {
   const vals = (o && o.values) || [];
   return `
@@ -455,7 +462,7 @@ function optionRowHTML(o, i) {
 }
 function optionBlockHTML(opts) {
   const list = opts || [];
-  if (!list.length) return `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
+  if (!list.length) return optionEmptyNoteHTML();
   return list.map((o, i) => optionRowHTML(o, i)).join("");
 }
 function collectOptions(root) {
@@ -479,8 +486,14 @@ function refreshOptionChips() {
     const chips = row.querySelector(".au-chips");
     if (chips) chips.innerHTML = vals.map((v) => `<em>${JA.escape(v)}</em>`).join("");
   });
+  const rowCount = document.querySelectorAll("[data-opt-row]").length;
   const count = document.getElementById("opt-count");
-  if (count) count.textContent = `${document.querySelectorAll("[data-opt-row]").length}/20`;
+  if (count) count.textContent = `${rowCount}/20`;
+  // "Remove all options" only means something while there IS an option to
+  // remove: it hides itself the moment the list is empty, so the owner can
+  // never tap a button with nothing left to wipe.
+  const removeAll = document.getElementById("remove-all-options");
+  if (removeAll) removeAll.hidden = rowCount === 0;
   const existing = editingId && editingId !== "new" ? (JA.product(editingId) || {}) : {};
   const options = collectOptions(box || document);
   const typedStock = keepActiveOptionMap(currentOptionStock(), options);
@@ -509,7 +522,20 @@ function refreshOptionChips() {
   const fake = { ...existing, options, stock, optionStock, optionPrices,
     optionCompareAt, optionSupplierSku, optionSku, optionSupplierCost };
   const varBox = document.getElementById("var-box");
-  if (varBox) varBox.innerHTML = optionPricesHTML(fake) + optionStockHTML(fake) + optionSupplierLinksHTML(fake) + optionSkuHTML(fake) + optionSupplierCostsHTML(fake);
+  if (varBox) {
+    if (options.length) {
+      varBox.innerHTML = optionPricesHTML(fake) + optionStockHTML(fake) + optionSupplierLinksHTML(fake) + optionSkuHTML(fake) + optionSupplierCostsHTML(fake);
+    } else {
+      // ZERO options left = a simple, single-stock product. Every per-variant
+      // box below the option rows - the "Stock by option" matrix, the
+      // per-variant supplier URLs, the selling/compare-at prices, the SKUs
+      // and the supplier costs - is dropped in the same tick, and the edit is
+      // reported so the save really clears those columns instead of leaving
+      // them behind for the next open to render again.
+      varBox.innerHTML = "";
+      markVariantFieldsEdited();
+    }
+  }
   syncOptionStockTotals();
   refreshPriceOptionality();
 }
@@ -522,6 +548,18 @@ function addOptionRow(title, values) {
   const wrap = document.createElement("div");
   wrap.innerHTML = optionRowHTML({ title: title || "", values: values ? String(values).split(",").map((s) => s.trim()).filter(Boolean) : [] }, n);
   box.appendChild(wrap.firstElementChild);
+  refreshOptionChips();
+}
+/* One tap back to a simple product. Wipes every option row in one go and,
+ * through refreshOptionChips(), the variant boxes with them: the stock
+ * matrix, the per-variant supplier URLs, the per-variant prices/SKUs/costs
+ * all disappear and the single Product quantity box unlocks - no per-row
+ * tapping, and nothing left behind to render on the next open. */
+function removeAllOptions() {
+  const box = document.getElementById("opt-box");
+  if (!box) return;
+  if (!box.querySelector("[data-opt-row]")) return;   // nothing to remove
+  box.innerHTML = optionEmptyNoteHTML();
   refreshOptionChips();
 }
 function bindMedia() {
@@ -725,8 +763,11 @@ function bindOptions() {
       e.preventDefault();
       del.closest("[data-opt-row]")?.remove();
       if (!box.querySelector("[data-opt-row]")) {
-        box.innerHTML = `<p class="admin-note" data-opt-empty>Optional: add a colour, size or other choice to manage stock and supplier links per variant.</p>`;
+        box.innerHTML = optionEmptyNoteHTML();
       }
+      // Removing the LAST option (or any of several) immediately clears the
+      // variant boxes below and unlocks the single quantity field - see
+      // refreshOptionChips - and reports the edit so the save persists it.
       refreshOptionChips();
     });
   }
@@ -739,6 +780,11 @@ function bindOptions() {
     });
   }
   document.getElementById("add-opt")?.addEventListener("click", () => addOptionRow("", ""));
+  const removeAll = document.getElementById("remove-all-options");
+  if (removeAll && removeAll.dataset.bound !== "1") {
+    removeAll.dataset.bound = "1";
+    removeAll.addEventListener("click", () => removeAllOptions());
+  }
   syncOptionStockTotals();
 }
 function currentOptionStock() {
@@ -942,7 +988,16 @@ function syncOptionStockTotals() {
   const inputs = [...document.querySelectorAll("[data-opt-stock]")];
   const qty = document.getElementById("stock-qty");
   if (!inputs.length) {
-    if (qty) qty.readOnly = false;
+    // No variant quantities on screen = the single Product quantity box is
+    // the one the owner types into. Unlock it for real: clearing the property
+    // AND the attribute, because the form renders `readonly` as an attribute
+    // and a half-cleared lock is exactly the "I cannot type a general stock
+    // number" report.
+    if (qty) {
+      qty.disabled = false;
+      qty.readOnly = false;
+      if (typeof qty.removeAttribute === "function") qty.removeAttribute("readonly");
+    }
     return;
   }
   let total = 0;
@@ -1134,6 +1189,33 @@ function trackEditedField(el) {
   }
 }
 
+/* Every field that exists ONLY because the product has options. Removing the
+ * last option (the row's "Remove", clearing its values, or the one-tap
+ * "Remove all options") is a deliberate edit of ALL of them at once, so they
+ * are reported together:
+ *
+ *   * the server's three-way merge then knows the admin really did clear them
+ *     rather than "left them alone", so a concurrent variant write cannot be
+ *     merged straight back over the removal; and
+ *   * the production save patches only the columns this admin touched, so the
+ *     empty values actually land in `options`, `optionStock`, the per-variant
+ *     supplier URLs, prices, SKUs and costs instead of the old variant rows
+ *     surviving beside an option-less product.
+ *
+ * Ticking a box by hand is not how this gets called: the option rows are the
+ * only inputs that carry these fields, and a click on "Remove" fires no input
+ * event at all - which is why the clearing used to be invisible to the save.
+ */
+function markVariantFieldsEdited() {
+  if (!(window.__editDirty instanceof Set)) window.__editDirty = new Set();
+  ["options", "colors",
+   "optionStock", "optionPrices", "optionCompareAt",
+   "optionSupplierSku", "optionSupplierUrls", "option_supplier_urls",
+   "optionSku", "optionSkus", "option_sku", "variantSku",
+   "optionSupplierCost", "optionSupplierCosts", "option_supplier_cost",
+  ].forEach((field) => window.__editDirty.add(field));
+}
+
 function productForm(p = {}) {
   const allCats = (JA.categories ? JA.categories() : JA.CATEGORIES) || [];
   // Preserve current filter category when adding new product
@@ -1220,7 +1302,10 @@ function productForm(p = {}) {
     <section class="product-variants" aria-labelledby="product-options-title">
       <h3 id="product-options-title">Options and variant supplier URLs <small id="opt-count">${opts.length}/20</small></h3>
       <div id="opt-box">${optionBlockHTML(opts)}</div>
-      <button type="button" class="au-link-btn" id="add-opt">+ Add option</button>
+      <div class="au-opt-actions">
+        <button type="button" class="au-link-btn" id="add-opt">+ Add option</button>
+        <button type="button" class="au-link-btn au-danger" id="remove-all-options"${opts.length ? "" : " hidden"}>Remove all options</button>
+      </div>
       <div id="var-box">${optionPricesHTML({ ...p, options: opts }) + optionStockHTML({ ...p, options: opts, optionStock: savedOptionStock }) + optionSupplierLinksHTML({ ...p, options: opts }) + optionSkuHTML({ ...p, options: opts }) + optionSupplierCostsHTML({ ...p, options: opts })}</div>
     </section>
     <div class="field"><label>Stock quantity</label>
@@ -6198,7 +6283,7 @@ function paintDesk(tab = "analytics") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=251" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=252" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("analytics")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -6609,7 +6694,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=251", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=252", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
