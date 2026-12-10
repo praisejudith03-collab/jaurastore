@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=249" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=250" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -1028,7 +1028,7 @@ function bulkPreview(p) {
   const qty = Math.round(Number(row.bulkQty) || 0);
   const pct = Math.round(Number(row.bulkPercent) || 0);
   if (!(qty > 0) || !(pct > 0)) {
-    return "No bulk discount on this product — the shop-wide volume tiers apply.";
+    return "No bulk discount on this product — this product always sells at its normal price.";
   }
   return `Buyers pay ${pct}% less per unit from ${qty + 1} units of this product upwards.`;
 }
@@ -1235,10 +1235,10 @@ function productForm(p = {}) {
       </div>
       <div class="field"><label>Bulk Discount Percentage (%)</label>
         <input name="bulkPercent" type="number" min="1" max="90" step="1" inputmode="numeric" value="${bulkPercentValue}" placeholder="e.g. 15" />
-        <p class="admin-note">1–90. Applies on top of nothing else: when a product has its own percentage it replaces the shop-wide volume tiers for that product.</p>
+        <p class="admin-note">1–90. Taken off this product's own unit price at checkout, on top of any running store-wide flash sale.</p>
       </div>
       <p class="admin-note" id="bulk-preview">${JA.escape(bulkPreview(p))}</p>
-      <p class="admin-note">Both boxes are needed — a threshold with no percentage (or the other way round) is discarded on save, and the product then falls back to the shop-wide tiers in <strong>Growth → bulk tiers</strong>.</p>
+      <p class="admin-note">Both boxes are needed. A threshold with no percentage (or the other way round) is discarded on save, and the product simply sells at its normal price — there is no shop-wide bulk discount any more.</p>
     </section>
     <section class="product-custom-note" aria-labelledby="custom-note-title">
       <h3 id="custom-note-title">Custom order note</h3>
@@ -2390,6 +2390,33 @@ function applyProductFilter(e) {
 }
 
 function esc(v) { return JA.escape(String(v == null ? "" : v)); }
+
+/* ---- Store-Wide Flash Sale datetime helpers (Admin -> Marketing) ----
+ *
+ * The owner types the start/end in HER OWN clock (datetime-local). The
+ * setting is stored as UTC ISO-8601 so the server's window check is
+ * unambiguous for every visitor, and read back into the owner's local
+ * clock. A blank box means "no gate on that side". */
+function localInputValue(iso) {
+  const raw = String(iso == null ? "" : iso).trim();
+  if (!raw) return "";
+  const d = new Date(/([zZ]|[+-]\d\d:?\d\d)$/.test(raw) ? raw : raw + "Z");
+  if (!Number.isFinite(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function isoFromLocal(local) {
+  const raw = String(local == null ? "" : local).trim();
+  if (!raw) return "";
+  const d = new Date(raw);
+  return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 19) : "";
+}
+function dtValue(local) {
+  const raw = String(local == null ? "" : local).trim();
+  if (!raw) return null;
+  const t = new Date(raw).getTime();
+  return Number.isFinite(t) ? t : null;
+}
 
 /** A fetch that can never hang a dashboard poll.
  *
@@ -5121,23 +5148,58 @@ async function fillMarketing() {
   try {
     const d = await api("api/admin/growth/settings"); const s = d.settings || {}; mkGrowthSettings = s; const card = $("#mk-settings-card");
     if (card) {
-      const tierRows = (s.bulkDiscountTiers || []).map((tier) => `<div class="mk-tier-row" data-bulk-tier><label>Minimum quantity<input type="number" min="2" name="bulkMin" value="${num(tier.minQuantity)}" required /></label><label>Discount %<input type="number" min="1" max="90" name="bulkPercent" value="${num(tier.percent)}" required /></label><button type="button" class="btn btn-line" data-remove-tier>Remove</button></div>`).join("");
-      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and volume discounts are live at checkout</label><p class="admin-note">Master switch for every discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no bulk discount is applied — your coupons and tiers are kept intact and come back the moment you switch it back ON.</p><h4>Flexible bulk / volume discounts</h4><p class="admin-note">Create quantity tiers such as 10 units = 5%, 15 units = 10%, or 30 units = 20%. With no tiers, no automatic volume discount is applied.</p><div id="mk-bulk-tiers">${tierRows || `<p class="admin-note" data-no-tiers>No volume discount tiers configured.</p>`}</div><button class="btn btn-line" type="button" id="mk-add-tier">+ Add discount tier</button><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
+      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
       const cfaNote = () => { const f = $("#mk-set-form"); const note = $("#mk-cfa-note"); if (!f || !note) return; const spend = Number(f.minSpendNgn.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = rate > 0 ? `CFA shoppers qualify from ${Math.round(spend * rate).toLocaleString()} CFA (₦${spend.toLocaleString()} × ${rate}).` : ""; };
       const minNote = () => { const f = $("#mk-set-form"); const note = $("#mk-min-note"); if (!f || !note) return; const minCfa = Number(f.minOrderCfa.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = minCfa <= 0 ? "the rule is OFF — any basket total is accepted." : rate > 0 ? `${Math.round(minCfa).toLocaleString()} CFA ≈ ₦${Math.round(minCfa / rate).toLocaleString()}.` : ""; };
       cfaNote(); minNote(); ["minSpendNgn"].forEach((n) => { const el = $("#mk-set-form") && $("#mk-set-form")[n]; if (el) el.addEventListener("input", cfaNote); });
       ["minOrderCfa"].forEach((n) => { const el = $("#mk-set-form") && $("#mk-set-form")[n]; if (el) el.addEventListener("input", minNote); });
-      const tiersBox = $("#mk-bulk-tiers");
-      const addTier = (min = "", percent = "") => {
-        tiersBox?.querySelector("[data-no-tiers]")?.remove();
-        tiersBox?.insertAdjacentHTML("beforeend", `<div class="mk-tier-row" data-bulk-tier><label>Minimum quantity<input type="number" min="2" name="bulkMin" value="${min}" required /></label><label>Discount %<input type="number" min="1" max="90" name="bulkPercent" value="${percent}" required /></label><button type="button" class="btn btn-line" data-remove-tier>Remove</button></div>`);
+      // ---- Store-Wide Flash Sale: a live summary under the controls ----
+      const flashNote = () => {
+        const f = $("#mk-set-form"); const note = $("#mk-flash-note"); if (!f || !note) return;
+        const on = !!f.flashSaleEnabled?.checked;
+        const pct = Math.max(0, Math.min(90, Math.round(Number(f.flashSalePercent?.value) || 0)));
+        const start = dtValue(f.flashSaleStart?.value);
+        const end = dtValue(f.flashSaleEnd?.value);
+        const now = Date.now();
+        let state;
+        if (!on) state = "the sale is switched OFF — prices are normal.";
+        else if (pct <= 0) state = "set a discount percentage above 0 to start the sale.";
+        else if (start && now < start) state = `scheduled: ${pct}% off everything starts ${new Date(start).toLocaleString()}.`;
+        else if (end && now >= end) state = `expired: the sale ended ${new Date(end).toLocaleString()} — prices are normal again.`;
+        else state = `LIVE now: ${pct}% off everything${end ? " until " + new Date(end).toLocaleString() : ""}.`;
+        note.textContent = state;
       };
-      $("#mk-add-tier")?.addEventListener("click", () => addTier());
-      tiersBox?.addEventListener("click", (event) => { if (event.target.closest("[data-remove-tier]")) event.target.closest("[data-bulk-tier]")?.remove(); });
+      flashNote();
+      ["flashSaleEnabled", "flashSalePercent", "flashSaleStart", "flashSaleEnd"].forEach((n) => {
+        const el = $("#mk-set-form") && $("#mk-set-form")[n];
+        if (el) { el.addEventListener("input", flashNote); el.addEventListener("change", flashNote); }
+      });
       $("#mk-set-form").onsubmit = async (e) => {
         e.preventDefault(); const fd = new FormData(e.target);
-        const bulkDiscountTiers = [...e.target.querySelectorAll("[data-bulk-tier]")].map((row) => ({ minQuantity: Number(row.querySelector('[name="bulkMin"]')?.value), percent: Number(row.querySelector('[name="bulkPercent"]')?.value) }));
-        const patch = { referralEnabled: e.target.referralEnabled.checked, promosEnabled: e.target.promosEnabled.checked, minimumOrderEnabled: e.target.minimumOrderEnabled.checked, minOrderCfa: Math.max(0, Math.round(Number(fd.get("minOrderCfa")) || 0)), minSpendNgn: Number(fd.get("minSpendNgn")), buyerPercent: Number(fd.get("buyerPercent")), referrerPercent: Number(fd.get("referrerPercent")), milestone: Number(fd.get("milestone")), bulkDiscountTiers };
+        const pct = Math.max(0, Math.min(90, Math.round(Number(fd.get("flashSalePercent")) || 0)));
+        const start = isoFromLocal(fd.get("flashSaleStart"));
+        const end = isoFromLocal(fd.get("flashSaleEnd"));
+        if (fd.get("flashSaleEnabled") && pct > 0 && start && end && end <= start) {
+          JA.toast("The end time must be after the start time.");
+          return;
+        }
+        const patch = {
+          referralEnabled: e.target.referralEnabled.checked,
+          promosEnabled: e.target.promosEnabled.checked,
+          minimumOrderEnabled: e.target.minimumOrderEnabled.checked,
+          minOrderCfa: Math.max(0, Math.round(Number(fd.get("minOrderCfa")) || 0)),
+          minSpendNgn: Number(fd.get("minSpendNgn")),
+          buyerPercent: Number(fd.get("buyerPercent")),
+          referrerPercent: Number(fd.get("referrerPercent")),
+          milestone: Number(fd.get("milestone")),
+          // The store-wide Flash Sale. Independent of promosEnabled: it has
+          // its own toggle and its own window.
+          flashSaleEnabled: !!e.target.flashSaleEnabled.checked,
+          flashSalePercent: pct,
+          flashSaleStart: start,
+          flashSaleEnd: end,
+          flashSaleBanner: String(fd.get("flashSaleBanner") || "").trim(),
+        };
         try { await api("api/admin/growth/settings", { method: "POST", json: patch }); JA.success("Marketing settings saved."); fillMarketing(); } catch (err) { JA.toast(err.message || "Could not save."); }
       };
     }
@@ -5666,7 +5728,7 @@ function paintDesk(tab = "analytics") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=249" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=250" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("analytics")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -6077,7 +6139,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=249", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=250", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");

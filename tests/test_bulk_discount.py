@@ -3,10 +3,11 @@
 An optional bulkQty + bulkPercent on each product (admin editor, Inventory
 section) takes that product's unit price down automatically at checkout when
 the customer orders MORE than bulkQty units of that one product - all its
-variants combined. Shop-wide tiers (growth settings) still apply to products
-without their own discount. The customer must SEE that the discount applied:
-the checkout summary, the order-complete screen and the stored order payload
-all carry the lines.
+variants combined. This is a STRICT per-product rule (owner directive
+2026-12-10): there is no shop-wide / global volume tier any more, so a
+product without its own pair NEVER earns a quantity discount anywhere. The
+customer must SEE that the discount applied: the checkout summary, the
+order-complete screen and the stored order payload all carry the lines.
 
 Run with:  python3 -m pytest tests/test_bulk_discount.py -q
 """
@@ -170,7 +171,11 @@ def test_variants_combined_cross_the_threshold_together(client):
     assert body["bulkDiscount"][0]["qty"] == 12
 
 
-def test_per_product_discount_overrides_the_shop_wide_tiers(client):
+def test_global_bulk_tiers_never_price_a_product(client):
+    """Owner directive 2026-12-10: global/store-wide volume discounts are
+    DISABLED. Even with tiers written into the growth settings, a product
+    that has no bulkQty/bulkPercent of its own bills at full price - and a
+    product that DOES have its own pair bills only its own percentage."""
     _set_global_tiers([{"minQuantity": 5, "percent": 10}])
     try:
         make_product("jau-blk-own", price=1000, bulk_qty=10, bulk_percent=15)
@@ -184,8 +189,11 @@ def test_per_product_discount_overrides_the_shop_wide_tiers(client):
         glob = place(client, "JA-BLK005", [{"id": "jau-blk-global", "name": "X", "qty": 6,
                                             "price": 1000}])
         assert glob.status_code == 200
-        assert glob.get_json()["items"][0]["price"] == 900 * 6    # shop-wide 10%
-        assert glob.get_json()["bulkDiscount"][0]["percent"] == 10
+        # 6 units is above the stale tier's 5 - and still full price, because
+        # a shop-wide tier can no longer price anything.
+        assert glob.get_json()["items"][0]["price"] == 1000 * 6
+        assert glob.get_json()["items"][0].get("bulkPercent") in (None, 0)
+        assert not glob.get_json().get("bulkDiscount")
     finally:
         _set_global_tiers([])
 
@@ -255,9 +263,9 @@ def test_product_editor_exposes_per_product_bulk_discount_fields():
     any more - while catalog.bulk_discount_for and store.bulkPercentFor both
     still READ one. The backend was never removed; only the inputs were.
 
-    The shop-wide tiers stay a separate Growth setting - a product with its
-    own percentage simply overrides them (see
-    test_per_product_discount_overrides_the_shop_wide_tiers).
+    There is no shop-wide tier to override any more: a product without its
+    own pair simply never earns a quantity discount (see
+    test_global_bulk_tiers_never_price_a_product).
     """
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     src = open(os.path.join(root, "js", "admin.js"), encoding="utf-8").read()
@@ -272,8 +280,10 @@ def test_product_editor_exposes_per_product_bulk_discount_fields():
     submit = src[end:src.index("if (saveBtn) { saveBtn.disabled = false;", end)]
     assert "bulkQty," in submit and "bulkPercent," in submit
     assert 'num("bulkQty")' in submit and 'num("bulkPercent")' in submit
-    # Shop-wide bulk tiers remain a separate Growth setting.
-    assert 'name="bulkMin"' in src and 'name="bulkPercent"' in src
+    # There is NO shop-wide / global volume-tier editor any more: that is
+    # the store-wide Flash Sale's job now (Admin -> Marketing).
+    assert 'name="bulkMin"' not in src
+    assert "Store-Wide Flash Sale" in src
 
 
 def test_typed_bulk_values_survive_an_ordinary_edit_elsewhere(client):
@@ -332,4 +342,14 @@ def test_customer_screens_show_the_applied_discount():
     # Both dictionaries, or a French shopper reads raw English.
     assert i18n.count('"pdp.bulkNext"') == 2 and i18n.count('"pdp.bulkReady"') == 2
     store = open(os.path.join(root, "js", "store.js"), encoding="utf-8").read()
-    assert "bulkDiscountTiers" in store                          # tiers still read live
+    # The global tiers are gone for good: the reader is a stub that always
+    # answers [] (kept only so a cached bundle cannot resurrect the old
+    # hardcoded fallback) and nothing prices from it.
+    assert "function bulkDiscountTiers() {" in store
+    assert "return [];" in store.split("function bulkDiscountTiers() {")[1][:80]
+    # ...and no live code still spells a hardcoded tier (comments explaining
+    # the removal are stripped first).
+    import re as _re
+    live = _re.sub(r"/\*.*?\*/", "", store, flags=_re.S)
+    live = _re.sub(r"(^|\s)//[^\n]*", " ", live)
+    assert "minQuantity" not in live, "a hardcoded shop-wide tier is back"

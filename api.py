@@ -1730,7 +1730,8 @@ def _checkout_items(clean_items, currency):
     the admin confirm/decline moves always hit the row that exists. A
     per-product bulk discount (bulkQty + bulkPercent) applies automatically
     when the customer orders more than bulkQty units of that one product;
-    with no per-product discount the shop-wide volume tiers apply.
+    there is NO shop-wide bulk tier fallback. When the scheduled store-wide
+    Flash Sale is active, its percentage is taken off every line on top.
     """
     try:
         live = catalog_mod.merged(include_hidden=True)
@@ -1769,14 +1770,27 @@ def _checkout_items(clean_items, currency):
     items = []
     subtotal = 0
     # The promotions master switch, read once for the whole cart: OFF means
-    # NO bulk discount lands on a server total - not the per-product rule,
-    # not the shop-wide tiers. The tiers and per-product settings are kept,
-    # never deleted, so switching the programme back on restores them.
+    # NO per-product bulk discount lands on a server total. The per-product
+    # settings are kept, never deleted, so switching the programme back on
+    # restores them. (There are no shop-wide bulk tiers any more: a product
+    # is only ever discounted from its OWN bulkQty + bulkPercent.)
     try:
         import growth as _growth_mod
         _promos_on = bool(_growth_mod.settings().get("promosEnabled", 1))
     except Exception:
         _promos_on = True                     # a hiccup must not gouge pricing
+    # ---- the scheduled STORE-WIDE FLASH SALE (no coupon code) ----
+    # Read once for the whole cart and applied to EVERY line on top of any
+    # per-product bulk discount. It has its own toggle and its own start/end
+    # window, so it is independent of the promotions switch. When the window
+    # has not opened yet, or has passed, or the toggle is off, this is 0 and
+    # every line prices exactly as before - prices return to normal on their
+    # own with no leftover badge.
+    try:
+        _flash = _growth_mod.flash_sale_state()
+    except Exception:
+        _flash = {"active": False, "percent": 0}
+    _flash_pct = int(_flash.get("percent") or 0) if _flash.get("active") else 0
     total_quantity_by_product = {}
     inventory_request_totals = {}
     inventory_pool_by_group = {}
@@ -1830,6 +1844,16 @@ def _checkout_items(clean_items, currency):
             # in the raw maths but 1,950 on the receipt. Naira is the exact
             # base currency and keeps ordinary rounding.
             pay_unit = currency_mod.round_cfa(pay_unit)
+        # The store-wide flash sale stacks ON TOP of the per-product bulk
+        # discount, priced exactly like the storefront (js/store.js
+        # flashUnit: percentage off, ordinary rounding for Naira, ceiling to
+        # the next 50 step for CFA) so the receipt can never disagree with
+        # the card the shopper clicked.
+        flash_percent = _flash_pct if _flash_pct > 0 else 0
+        if flash_percent:
+            pay_unit = round(pay_unit * (100 - flash_percent) / 100)
+            if currency == "CFA":
+                pay_unit = currency_mod.round_cfa(pay_unit)
         line_price = pay_unit * g["qty"]
         subtotal += line_price
         items.append({
@@ -1837,6 +1861,9 @@ def _checkout_items(clean_items, currency):
             "name": prod.get("name") or g["name"],
             "qty": g["qty"],
             "price": line_price,
+            # The undiscounted unit price, so a receipt can show the
+            # struck-through "was" beside what was actually charged.
+            "listPrice": unit,
             "color": g["variant"],
             # The product photo, resolved SERVER-side from the live catalogue
             # row (never taken from the cart payload): it is what the admin
@@ -1846,6 +1873,7 @@ def _checkout_items(clean_items, currency):
             "image": catalog_mod.primary_image(prod),
             **({"note": g["note"]} if g["note"] else {}),
             **({"bulkPercent": bulk_percent} if bulk_percent else {}),
+            **({"flashPercent": flash_percent} if flash_percent else {}),
         })
     return items, subtotal, None
 
@@ -2223,6 +2251,19 @@ def create_order():
         entry["qty"] += i["qty"]
     bulk_discount_lines = list(_bulk_by_id.values())
 
+    # Which lines the store-wide Flash Sale reduced, recorded once per order
+    # (it is the same percentage for every line) so the admin order view and
+    # the customer's receipt can label it as a Store-Wide Sale, never as a
+    # per-product bulk deal.
+    _flash_lines = [i for i in clean_items if i.get("flashPercent")]
+    flash_sale_record = None
+    if _flash_lines:
+        import growth as _growth_mod
+        _state = _growth_mod.flash_sale_state()
+        flash_sale_record = {"percent": int(_flash_lines[0]["flashPercent"]),
+                             "label": _state.get("banner") or
+                                      f"Store-Wide Flash Sale — {int(_flash_lines[0]['flashPercent'])}% off"}
+
     oid = sec.clean(d.get("id"), 24).upper()
     if not ORDER_ID.match(oid or ""):
         oid = "JA-" + secrets.token_hex(3).upper()
@@ -2303,6 +2344,8 @@ def create_order():
         order["cartToken"] = cart_token
     if bulk_discount_lines:
         order["bulkDiscount"] = bulk_discount_lines
+    if flash_sale_record:
+        order["flashSale"] = flash_sale_record
     if promo:
         order["promo"] = promo
 
@@ -2591,6 +2634,7 @@ def create_order():
                                  referralCode=referral_code,
                                  promo=promo or None,
                                  bulkDiscount=bulk_discount_lines or None,
+                                 flashSale=flash_sale_record or None,
                                  subtotal=subtotal, discount=discount, total=total,
                                  # The fare range this checkout quoted, so the
                                  # confirmation page can restate it instead of
@@ -5161,6 +5205,10 @@ def _order_row(r):
     # order view can show why a line is cheaper than the list price.
     if payload.get("bulkDiscount"):
         out["bulkDiscount"] = payload["bulkDiscount"]
+    # ...and the store-wide Flash Sale it was bought inside, so the admin
+    # order view can label it as a Store-Wide Sale rather than a bulk deal.
+    if payload.get("flashSale"):
+        out["flashSale"] = payload["flashSale"]
     out["proofUrl"] = r["proof_url"] or payload.get("proofUrl") or ""
     # Payment-review metadata is intentionally visible to the admin list; it
     # lives in payload so no schema migration is needed for existing orders.
@@ -7630,13 +7678,32 @@ def site_config():
         # never mint, and the checkout kept offering a referral field that
         # could only ever answer "not recognised".
         site["referralEnabled"] = bool(_growth.get("referralEnabled"))
-        # The promotions master switch (promo codes, coupons, volume/bulk
-        # discounts). OFF must look identical to "no tiers configured": the
-        # storefront never quotes a bulk discount the server would not apply.
+        # The promotions master switch (promo codes, coupons and per-product
+        # bulk discounts).
         promos_on = bool(_growth.get("promosEnabled", 1))
         site["promosEnabled"] = promos_on
-        site["bulkDiscountTiers"] = \
-            (_growth.get("bulkDiscountTiers") or []) if promos_on else []
+        # Global / store-wide BULK TIERS ARE GONE (owner directive
+        # 2026-12-10): a product is discounted for quantity ONLY from its own
+        # bulkQty + bulkPercent. The key is still served as an empty list so
+        # an old cached storefront bundle cannot fall back to a hardcoded
+        # tier, but it can never carry a shop-wide percentage again.
+        site["bulkDiscountTiers"] = []
+        # The scheduled STORE-WIDE FLASH SALE. Served in full (toggle, the
+        # admin's configured percent, the window and the effective percent)
+        # so the storefront can price and label it, and re-evaluate the
+        # window against the SERVER clock on every page load: an expired
+        # sale stops painting prices and badges immediately.
+        _flash = growth.flash_sale_state(_growth)
+        site["flashSale"] = {
+            "enabled": bool(_flash["enabled"]),
+            "active": bool(_flash["active"]),
+            "percent": int(_flash["percent"]),
+            "configuredPercent": int(_flash["configuredPercent"]),
+            "start": _flash["start"],
+            "end": _flash["end"],
+            "banner": _flash["banner"],
+            "serverNow": growth._utcnow(),
+        }
         # The admin-set Benin & Togo minimum order. The storefront needs both
         # figures for its banner / checkout hint, and needs 0 to mean OFF:
         # the moving banner drops the minimum line and the checkout skips the

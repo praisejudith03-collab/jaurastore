@@ -693,9 +693,13 @@ def normalize(product):
     _bulk_pct = _clean_bulk_percent(
         product.get("bulkPercent"), product.get("bulk_percent"),
         product.get("bulkDiscountPercent"), product.get("bulk_discount_percent"))
+    # Both values or neither. Unconfigured products carry an explicit 0 / 0
+    # (owner directive 2026-12-10): a stale pair left on an old record, a
+    # half-filled form or a hand-edited import can never resurface as a live
+    # discount, and every reader sees "no offer" spelled the same way.
     if not (_bulk_qty and _bulk_pct):
-        _bulk_qty = None
-        _bulk_pct = None
+        _bulk_qty = 0
+        _bulk_pct = 0
     raw_id = sec.clean(product.get("id"), 64)
     pid = raw_id or ("jau-" + secrets.token_hex(5))
     ngn, cfa = _derive_cfa(product)
@@ -1449,11 +1453,17 @@ def _clean_bulk_percent(*raws):
 def bulk_discount_for(product, quantity):
     """The bulk-discount percentage one product earns at ``quantity``.
 
-    A per-product discount (bulkQty + bulkPercent, set in the admin editor)
-    wins when configured; otherwise the shop-wide volume tiers from the
-    growth settings apply. The per-product threshold fires when the customer
-    orders MORE than bulkQty units of that one product (all its variants
-    combined).
+    STRICT per-product rule: the product's own record must carry BOTH
+    ``bulkQty > 0`` AND ``bulkPercent > 0`` (set in the admin editor). The
+    discount fires when the customer orders MORE than bulkQty units of that
+    one product (all its variants combined).
+
+    There is NO global / shop-wide / growth-settings fallback any more:
+    ``growth.bulk_discount_percent`` returns 0 unconditionally and the
+    storefront's ``bulkDiscountTiers()`` is empty. A product that was never
+    given its own pair sells at its normal price, always. The scheduled
+    store-wide Flash Sale is a separate mechanism (growth.flash_sale_state)
+    and is applied on top by the checkout.
     """
     try:
         qty = int(quantity or 0)

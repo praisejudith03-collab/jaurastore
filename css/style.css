@@ -8866,3 +8866,40 @@ body[data-page="accounting"] button:disabled { cursor: not-allowed; opacity: .5;
   .aa-sourcing-totals div { min-width: 82px; }
 }
 .sales-cost-locked { color: #6d6579; font-size: 10.5px; line-height: 1.5; }
+
+/* ------------------------------------------------ Store-Wide Flash Sale
+   Owner request 2026-12-10. The sale is priced into every price, and these
+   styles are what LABEL it: a small ribbon under the price on cards and a
+   line on the product page. Both are removed from the DOM entirely (see
+   js/store.js paintFlashBadges) when the sale is switched off or its end
+   time passes, so no stale discount badge can ever be left behind.
+
+   Deliberately NOT the bulk-discount styling: a quantity discount belongs
+   to one product, this one is the whole shop. */
+.flash-badge,
+.flash-tag {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #7a1f2b;
+  color: #fff;
+  font: 700 10px/1.5 var(--sans, inherit);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.flash-tag { margin: 0 0 0 4px; text-transform: none; letter-spacing: 0; font-size: 11px; }
+.line-tags .flash-tag, .line-tags .bulk-tag { display: inline-block; margin: 2px 4px 0 0; }
+.price[data-flash="1"] s { color: #a8232f; text-decoration-color: #a8232f; }
+.price[data-flash="1"] .now { color: #7a1f2b; font-weight: 700; }
+.pdp-flash {
+  font-size: 13px;
+  color: #7a1f2b;
+  font-weight: 700;
+  margin: 6px 0 0;
+}
+.pdp-flash.is-on { color: #7a1f2b; }
+.pdp-flash[hidden] { display: none !important; }
+.flash-banner-line { color: inherit; }
+body.flash-sale-on .conv-bar { background: #3d1218; color: #ffe9d6; }

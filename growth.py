@@ -14,10 +14,15 @@ from config import Config
 
 DEFAULTS = {
     "referralEnabled": 1,
-    # Promotions master switch: promo codes, coupons and volume/bulk
-    # discounts. When it is off the checkout refuses every code and no bulk
-    # discount is applied anywhere - while the OFF position never deletes a
-    # single coupon or tier (switching back on restores everything).
+    # Promotions master switch: promo codes, coupons and per-product bulk
+    # discounts. When it is off the checkout refuses every code and no
+    # per-product bulk discount is applied anywhere - while the OFF position
+    # never deletes a single coupon (switching back on restores everything).
+    # NOTE: there is intentionally NO global/store-wide bulk discount here
+    # any more. The old ``bulkDiscountTiers`` volume tiers were removed:
+    # a product only ever gets a bulk discount from its OWN bulkQty +
+    # bulkPercent (see catalog.bulk_discount_for). The scheduled store-wide
+    # Flash Sale below is a separate, explicitly labelled mechanism.
     "promosEnabled": 1,
     # The Benin & Togo delivery minimum in F CFA. The Naira floor is derived
     # from it at the live cfaRate (api.benin_togo_min_ngn). 0 disables the
@@ -31,13 +36,28 @@ DEFAULTS = {
     "buyerPercent": 5,         # discount for the referred buyer
     "referrerPercent": 10,     # reward coupon, hard-capped at 10
     "milestone": 2,            # successful purchases that trigger the reward
-    "bulkDiscountTiers": [],    # [{minQuantity, percent}], no static discount
+    # Scheduled store-wide Flash Sale (auto-applied, NO coupon code).
+    # Independent of promosEnabled: its own toggle controls it. When
+    # enabled, flashSalePercent > 0 and the current time is inside the
+    # [flashSaleStart, flashSaleEnd] window (empty start/end = no gate on
+    # that side), EVERY product price is reduced by that percentage on
+    # cards, PDP, cart and checkout. Toggling off or passing the end time
+    # returns prices to normal automatically. Times are stored as ISO-8601
+    # UTC strings (the admin form converts the owner's local pick to UTC).
+    "flashSaleEnabled": 0,
+    "flashSalePercent": 0,     # 0-90; 0 means no sale even when enabled
+    "flashSaleStart": "",      # ISO datetime or "" (no start gate)
+    "flashSaleEnd": "",        # ISO datetime or "" (no end gate)
+    "flashSaleBanner": "",     # storefront banner text; "" = generated default
 }
 
 INT_KEYS = ("referralEnabled", "promosEnabled", "minimumOrderEnabled", "minOrderCfa", "minSpendNgn",
-            "buyerPercent", "referrerPercent", "milestone")
+            "buyerPercent", "referrerPercent", "milestone", "flashSaleEnabled", "flashSalePercent")
 FLOAT_KEYS = ("cfaRate",)
-JSON_KEYS = ("bulkDiscountTiers",)
+JSON_KEYS = ()
+# String keys are handled by the generic branch in save_settings(); listed
+# here for documentation / validation.
+STR_KEYS = ("flashSaleStart", "flashSaleEnd", "flashSaleBanner")
 
 
 def _utcnow():
@@ -86,34 +106,134 @@ def _cap(s):
         s["cfaRate"] = DEFAULTS["cfaRate"]
     if not (0.01 <= s["cfaRate"] <= 100):
         s["cfaRate"] = DEFAULTS["cfaRate"]
-    tiers = {}
-    for item in (s.get("bulkDiscountTiers") or [])[:20]:
-        if not isinstance(item, dict):
-            continue
-        try:
-            qty = max(2, min(int(item.get("minQuantity")), 100000))
-            pct = max(1, min(int(item.get("percent")), 90))
-        except (TypeError, ValueError):
-            continue
-        tiers[qty] = pct
-    s["bulkDiscountTiers"] = [
-        {"minQuantity": qty, "percent": tiers[qty]} for qty in sorted(tiers)]
+    # Global/store-wide bulk tiers are DISABLED. Any stale bulkDiscountTiers
+    # value restored from an old database row is dropped here so it can
+    # never leak into pricing again.
+    s.pop("bulkDiscountTiers", None)
+    # Flash Sale: keep every field sane. Percent 0 is a valid OFF value.
+    try:
+        s["flashSaleEnabled"] = 1 if int(s.get("flashSaleEnabled", 0)) else 0
+    except (TypeError, ValueError):
+        s["flashSaleEnabled"] = 0
+    try:
+        s["flashSalePercent"] = max(0, min(int(s.get("flashSalePercent", 0)), 90))
+    except (TypeError, ValueError):
+        s["flashSalePercent"] = 0
+    s["flashSaleStart"] = _clean_flash_dt(s.get("flashSaleStart"))
+    s["flashSaleEnd"] = _clean_flash_dt(s.get("flashSaleEnd"))
+    try:
+        s["flashSaleBanner"] = str(s.get("flashSaleBanner") or "").strip()[:200]
+    except Exception:
+        s["flashSaleBanner"] = ""
     return s
 
 
-def bulk_discount_percent(quantity, tiers=None):
-    """Highest configured volume tier reached by one product quantity."""
-    if tiers is None:
-        tiers = settings().get("bulkDiscountTiers") or []
-    if not tiers:
-        return 0
+def _clean_flash_dt(raw):
+    """Normalise a flash-sale datetime to an ISO string or "".
+
+    Accepts ISO-8601 with or without timezone, a trailing Z, and the
+    "YYYY-MM-DD HH:MM:SS" shape. Unparseable input becomes "" (no gate)
+    rather than a date that silently never matches.
+    """
+    if raw is None:
+        return ""
+    text = str(raw).strip()
+    if not text:
+        return ""
     try:
-        quantity = int(quantity)
+        dt = _parse_flash_dt(text)
+    except Exception:
+        return ""
+    if dt is None:
+        return ""
+    return dt.isoformat(timespec="seconds")
+
+
+def _parse_flash_dt(raw):
+    """Parse a flash-sale datetime to a naive UTC datetime, or None."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def flash_sale_state(settings_dict=None, now=None):
+    """The effective Flash Sale state right now.
+
+    Returns {active, enabled, percent, banner, start, end}. ``active`` is
+    True only when the toggle is ON, percent > 0, and ``now`` is inside the
+    [start, end) window (empty start/end means no gate on that side).
+    ``percent`` is the EFFECTIVE percent (0 when inactive) so callers can
+    price with it directly. ``banner`` is the resolved storefront text when
+    active (the admin's text, or the generated default), else "".
+    """
+    s = settings_dict if isinstance(settings_dict, dict) else settings()
+    # Re-cap so a caller passing a raw row still gets sane values.
+    try:
+        enabled = bool(int(s.get("flashSaleEnabled", 0)))
     except (TypeError, ValueError):
-        return 0
-    reached = [int(t["percent"]) for t in tiers
-               if quantity >= int(t["minQuantity"])]
-    return reached[-1] if reached else 0
+        enabled = False
+    try:
+        configured = max(0, min(int(s.get("flashSalePercent", 0)), 90))
+    except (TypeError, ValueError):
+        configured = 0
+    start_raw = str(s.get("flashSaleStart") or "")
+    end_raw = str(s.get("flashSaleEnd") or "")
+    banner_raw = str(s.get("flashSaleBanner") or "").strip()
+    if now is None:
+        now_dt = datetime.datetime.utcnow()
+    elif isinstance(now, datetime.datetime):
+        now_dt = now.replace(tzinfo=None) if now.tzinfo else now
+    else:
+        now_dt = _parse_flash_dt(now) or datetime.datetime.utcnow()
+    active = enabled and configured > 0
+    if active:
+        start_dt = _parse_flash_dt(start_raw)
+        end_dt = _parse_flash_dt(end_raw)
+        if start_dt is not None and now_dt < start_dt:
+            active = False
+        if end_dt is not None and now_dt >= end_dt:
+            active = False
+    percent = configured if active else 0
+    banner = ""
+    if active:
+        banner = banner_raw or f"Flash Sale — {percent}% Off Everything!"
+    return {
+        "active": bool(active),
+        "enabled": bool(enabled),
+        "percent": int(percent),
+        "configuredPercent": int(configured),
+        "banner": banner,
+        "start": start_raw,
+        "end": end_raw,
+    }
+
+
+def flash_sale_percent(settings_dict=None, now=None):
+    """Effective flash-sale percent right now (0 when inactive)."""
+    return flash_sale_state(settings_dict, now)["percent"]
+
+
+def bulk_discount_percent(quantity, tiers=None):
+    """DEPRECATED: global bulk discounts are disabled - always 0.
+
+    Kept only so any stale caller/import cannot crash and, crucially,
+    cannot leak a discount. Per-product bulk discounts are priced by
+    catalog.bulk_discount_for(product, quantity) from the product's own
+    bulkQty + bulkPercent. The scheduled store-wide Flash Sale is priced
+    by flash_sale_percent().
+    """
+    return 0
 
 
 def save_settings(patch, actor=""):

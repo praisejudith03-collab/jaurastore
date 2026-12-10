@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=249";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=249";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=250";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=250";
 }
 
 function renderCategories() {
@@ -866,9 +866,10 @@ function reviewCardsHTML(list) {
  * "MORE than bulkQty", so a buyer who types 10 against a threshold of 10 gets
  * no discount and deserves to be told before checkout, not after.
  *
- * A product with its own bulkQty/bulkPercent quotes that; anything else quotes
- * the shop-wide tier it has not reached yet. When promotions are switched off
- * JA.bulkDiscountTiers() answers [] and the line stays hidden. */
+ * A product with its own bulkQty/bulkPercent quotes that; anything else gets
+ * NO line at all. There are no shop-wide quantity tiers any more (owner
+ * directive 2026-12-10), so a product that was never given a bulk rule must
+ * never be told a discount is one order away. */
 function pdpBulkText(p, qty) {
   if (typeof JA !== "undefined" && JA.promosEnabled && !JA.promosEnabled()) return null;
   const row = p || {};
@@ -1087,6 +1088,7 @@ function paintProduct(root, p) {
         <button type="button" data-q="+">+</button>
       </div>
       <p class="stock-line is-low" data-qty-stock-error role="alert" aria-live="assertive" hidden></p>
+      <p class="pdp-flash" data-flash-hint role="status" aria-live="polite" hidden></p>
       <p class="pdp-bulk" data-bulk-hint role="status" aria-live="polite" hidden></p>
       <div class="pdp-actions">
         <button class="btn" data-buy ${p.stock <= 0 ? "disabled" : ""}>${p.stock <= 0 ? t("pdp.oos") : t("pdp.add")}</button>
@@ -1232,6 +1234,16 @@ function paintProduct(root, p) {
     // The savings prompt follows the quantity, so it is repainted from the
     // same place the stock line is: every qty keystroke, +/- press and
     // stock-limit event already lands here.
+    // The store-wide Flash Sale label, kept separate from the per-product
+    // bulk prompt so the two are never confused. Hidden the moment the sale
+    // is OFF or its window has closed.
+    const flashHint = root.querySelector("[data-flash-hint]");
+    if (flashHint) {
+      const sale = JA.flashSaleState ? JA.flashSaleState() : { active: false };
+      flashHint.textContent = sale.active ? (sale.banner || t("flash.label", { p: sale.percent })) : "";
+      flashHint.hidden = !sale.active;
+      flashHint.classList.toggle("is-on", !!sale.active);
+    }
     const bulkHint = root.querySelector("[data-bulk-hint]");
     if (bulkHint) {
       const offer = pdpBulkText(p, qty ? qty.value : 1);
@@ -1427,7 +1439,7 @@ function renderCart() {
           ${i.color ? `<div class="card-cat">${JA.escape(variantLabel(i.product, i.color))}</div>` : ""}
           ${i.note ? `<div class="cart-item-note"><strong>${t("pdp.productNote")}:</strong> ${JA.escape(i.note)}</div>` : ""}
         </td>
-        <td>${i.bulk ? `<s>${JA.money(i.unit, i.cur)}</s> ${JA.money(i.payUnit, i.cur)}` : JA.priceHTML(i.product)}${i.bulk ? `<div class="bulk-tag">${t("bulk.label")} ${i.bulkPercent}%</div>` : ""}</td>
+        <td>${(i.bulk || i.flashPercent) ? `<s>${JA.money(i.unit, i.cur)}</s> ${JA.money(i.payUnit, i.cur)}` : JA.priceHTML(i.product)}${(i.bulk || i.flashPercent) ? `<div class="line-tags">${JA.lineTags ? JA.lineTags(i, t) : ""}</div>` : ""}</td>
         <td>
           <div class="qty">
             <button type="button" data-set="${i.id}" data-color="${JA.escape(i.color)}" data-note="${JA.escape(i.note || "")}" data-n="${i.qty - 1}"${atMin ? " disabled" : ""}>−</button>
@@ -1764,10 +1776,10 @@ function paintCheckoutTotals(form) {
         <td>
           <div class="ck-line">
             <img src="${JA.asset(i.product.image)}" alt="" onerror="fallbackImg(event)" />
-            <span>${JA.escape(JA.displayName(i.product))}${i.color ? " — " + JA.escape(variantLabel(i.product, i.color)) : ""} <b>× ${i.qty}</b>${i.note ? `<small class="ck-line-note">${t("pdp.productNote")}: ${JA.escape(i.note)}</small>` : ""}${i.bulk ? ` <em class="bulk-tag">${t("bulk.label")} ${i.bulkPercent}%</em>` : ""}</span>
+            <span>${JA.escape(JA.displayName(i.product))}${i.color ? " — " + JA.escape(variantLabel(i.product, i.color)) : ""} <b>× ${i.qty}</b>${i.note ? `<small class="ck-line-note">${t("pdp.productNote")}: ${JA.escape(i.note)}</small>` : ""}${JA.lineTags ? JA.lineTags(i, t) : ""}</span>
           </div>
         </td>
-        <td>${i.bulk ? `<s>${JA.money(i.unit * i.qty, cur)}</s> ` : ""}${JA.money(i.payUnit * i.qty, cur)}</td>
+        <td>${(i.bulk || i.flashPercent) ? `<s>${JA.money(i.unit * i.qty, cur)}</s> ` : ""}${JA.money(i.payUnit * i.qty, cur)}</td>
       </tr>`).join("");
   }
   const sub = document.querySelector("[data-ck-sub]");
