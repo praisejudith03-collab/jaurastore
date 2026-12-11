@@ -316,17 +316,24 @@ def _supplier_watchdog(logger=None):
 
 
 def _supplier_stock_alerts(logger=None):
-    """Email queued supplier low/out alerts to the owner (one batch).
+    """Email queued supplier stock CHANGES to the owner (one batch).
 
-    The watchdog itself runs in GitHub Actions and only *queues* alerts
-    in Supabase; this tick is the guaranteed sender because Render holds
-    the live mail credentials. It runs even with
-    SUPPLIER_WATCHDOG_ENABLED=0 — that flag stops supplier *polling* on
-    the web CPU, never owner notification. One small state read per
-    tick, and nothing at all when the queue is empty.
+    The watchdog itself runs in GitHub Actions (and can be triggered by the
+    authenticated /api/admin/watchdog/run endpoint) and only *queues* alerts
+    in Supabase; this tick is the guaranteed sender because Render holds the
+    live mail credentials. It runs even with SUPPLIER_WATCHDOG_ENABLED=0 —
+    that flag stops supplier *polling* on the web CPU, never owner
+    notification. One small state read per tick, and nothing at all when the
+    queue is empty.
+
+    The sender is the three-way change pipeline (out of stock / reduced /
+    back in stock), which is a superset of the older low/out mail. The old
+    ``supplier_alerts`` ledger is still maintained for the Admin "seen" state,
+    but it is no longer drained here: doing both would email the same drop
+    twice.
     """
-    import supplier_alerts
-    result = supplier_alerts.drain_pending_alerts()
+    import supplier_stock_alerts
+    result = supplier_stock_alerts.send_pending_email()
     _health["supplierAlertsLastRun"] = _utc_now()
     _health["supplierAlertsPending"] = int(result.get("pending") or 0)
     if result.get("sent"):

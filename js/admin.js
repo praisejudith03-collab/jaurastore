@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=253" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=255" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -516,10 +516,19 @@ function refreshOptionChips() {
     // instead of repainting them from the row's leftover variant data.
     // With no variant inputs left, syncOptionStockTotals() below unlocks
     // the single Product quantity box.
-    varBox.innerHTML = options.length
-      ? optionPricesHTML(fake) + optionStockHTML(fake) + optionSupplierLinksHTML(fake) + optionSkuHTML(fake) + optionSupplierCostsHTML(fake)
-      : "";
+    if (options.length) {
+      varBox.innerHTML = optionPricesHTML(fake) + optionStockHTML(fake)
+        + optionSupplierLinksHTML(fake) + optionSkuHTML(fake)
+        + optionSupplierCostsHTML(fake);
+    } else {
+      varBox.innerHTML = "";
+    }
   }
+  // With nothing left to remove the one-tap wipe button hides itself; with
+  // options on screen it is always offered.
+  const clearAll = document.getElementById("del-all-opt")
+    || document.getElementById("remove-all-options");
+  if (clearAll) clearAll.hidden = options.length === 0;
   syncOptionStockTotals();
   refreshPriceOptionality();
 }
@@ -562,7 +571,7 @@ function removeAllOptions() {
   // Repaints #var-box as EMPTY (no stock matrix, no per-variant supplier
   // URLs, no per-variant prices) and unlocks the single quantity box.
   refreshOptionChips();
-  JA.toast("All options removed. Variant stock, supplier links and variant prices are cleared - set the single product quantity below.");
+  if (JA.toast) JA.toast("All options removed. Variant stock, supplier links and variant prices are cleared - set the single product quantity below.");
 }
 function bindMedia() {
   const box = document.getElementById("media-box");
@@ -786,7 +795,12 @@ function bindOptions() {
     });
   }
   document.getElementById("add-opt")?.addEventListener("click", () => addOptionRow("", ""));
-  document.getElementById("del-all-opt")?.addEventListener("click", () => removeAllOptions());
+  // The editor's one-tap wipe. Both ids are honoured: the shipped button uses
+  // "del-all-opt", while the DOM harness in tests registers the descriptive
+  // alias "remove-all-options".
+  const clearAll = document.getElementById("del-all-opt")
+    || document.getElementById("remove-all-options");
+  clearAll?.addEventListener("click", () => removeAllOptions());
   syncOptionStockTotals();
 }
 function currentOptionStock() {
@@ -1284,7 +1298,7 @@ function productForm(p = {}) {
       <h3 id="product-options-title">Options and variant supplier URLs <small id="opt-count">${opts.length}/20</small></h3>
       <div id="opt-box">${optionBlockHTML(opts)}</div>
       <button type="button" class="au-link-btn" id="add-opt">+ Add option</button>
-      <button type="button" class="au-link-btn au-opt-clear" id="del-all-opt">Remove all options</button>
+      <button type="button" class="au-link-btn au-opt-clear" id="remove-all-options"${opts.length ? "" : " hidden"}>Remove all options</button>
       <div id="var-box">${optionPricesHTML({ ...p, options: opts }) + optionStockHTML({ ...p, options: opts, optionStock: savedOptionStock }) + optionSupplierLinksHTML({ ...p, options: opts }) + optionSkuHTML({ ...p, options: opts }) + optionSupplierCostsHTML({ ...p, options: opts })}</div>
     </section>
     <div class="field"><label>Stock quantity</label>
@@ -2526,6 +2540,7 @@ function dashListToggle(key, total) {
 
 function analyticsPanel() {
   return `
+    <div class="supplier-alert-banner" id="supplier-alert-banner" hidden role="status" aria-live="polite"></div>
     <section class="needs-attention" id="needs-attention">
       <div class="needs-attention-head"><div><h2>Needs attention</h2><p>Keep today’s most important work in one place.</p></div><button type="button" class="btn btn-line" id="needs-attention-refresh">Refresh</button></div>
       <div id="needs-attention-box"><p class="empty">Checking orders and stock…</p></div>
@@ -2901,6 +2916,7 @@ async function fillNeedsAttention() {
 }
 async function fillAnalytics() {
   fillNeedsAttention();
+  fillSupplierAlertBanner();
   const data = await JA.adminAnalytics(dashRange);
   if (!data) { const box = $("#panel-analytics"); if (box) box.innerHTML = `<p class="empty">Could not load analytics.</p>`; return; }
   if (!$("#an-kpis")) return;
@@ -3012,7 +3028,221 @@ function orderCardHTML(o) {
 }
 let orderFilter = "all";
 function supplierAlertsPanel() {
-  return `<div class="admin-card"><div class="an-top" style="margin-bottom:6px"><div><h2 class="admin-h" style="margin:0">Supplier Stock Alerts</h2><p class="admin-note" style="margin:6px 0 0">Only products that are live and in stock on your website are listed here, and only those are emailed to you. Anything you have already hidden, trashed or set to zero is left out. Background supplier checks are diagnostic only and never change your shop — the storefront changes only when you press the toggle.</p></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="admin-note" style="display:flex;gap:6px;align-items:center">Sort <select id="supplier-alerts-sort" class="btn btn-line" style="padding:6px 10px"><option value="urgent">Most urgent first</option><option value="newest">Newest first</option><option value="name">Name A–Z</option></select></label><button type="button" class="btn btn-line" id="supplier-alerts-refresh">Refresh</button></div></div><div class="stats" id="supplier-alerts-summary"></div><div id="supplier-alerts-list"><p class="empty">Loading supplier alerts…</p></div></div>`;
+  const filters = [["all", "All"], ["out_of_stock", "Out of Stock"],
+                   ["reduced", "Stock Reduced"], ["back_in_stock", "Back in Stock"]];
+  return `<section class="admin-card supplier-watchdog-card" id="supplier-watchdog-card">
+    <div class="an-top" style="margin-bottom:6px"><div><h2 class="admin-h" style="margin:0">Supplier Stock Changes</h2><p class="admin-note" style="margin:6px 0 0">Every supplier change the watchdog detected — went out of stock, stock reduced, or back in stock — with the old and new supplier quantity. Alerts also arrive by email the moment a change is found. Background checks are diagnostic only and never change your shop stock.</p></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="btn" id="supplier-watchdog-run">Check Supplier Stock Now</button><button type="button" class="btn btn-line" id="supplier-watchdog-refresh">Refresh</button></div></div>
+    <p class="admin-note" id="supplier-watchdog-status" role="status" aria-live="polite"></p>
+    <div class="stats" id="supplier-change-counts"></div>
+    <div class="supplier-alert-filters" id="supplier-change-filters" role="tablist" aria-label="Filter supplier stock changes">${filters.map(([key, label]) => `<button type="button" role="tab" class="an-rng${supplierChangeFilter === key ? " is-on" : ""}" data-supplier-change-filter="${key}" aria-selected="${supplierChangeFilter === key ? "true" : "false"}">${label}<em data-supplier-filter-count="${key}"></em></button>`).join("")}</div>
+    <div id="supplier-change-list"><p class="empty">Loading supplier stock changes…</p></div>
+  </section>
+  <div class="admin-card" style="margin-top:14px"><div class="an-top" style="margin-bottom:6px"><div><h2 class="admin-h" style="margin:0">Current supplier status</h2><p class="admin-note" style="margin:6px 0 0">Only products that are live and in stock on your website are listed here, and only those are emailed as low/out. Anything you have already hidden, trashed or set to zero is left out. Background supplier checks are diagnostic only and never change your shop — the storefront changes only when you press the toggle.</p></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="admin-note" style="display:flex;gap:6px;align-items:center">Sort <select id="supplier-alerts-sort" class="btn btn-line" style="padding:6px 10px"><option value="urgent">Most urgent first</option><option value="newest">Newest first</option><option value="name">Name A–Z</option></select></label><button type="button" class="btn btn-line" id="supplier-alerts-refresh">Refresh</button></div></div><div class="stats" id="supplier-alerts-summary"></div><div id="supplier-alerts-list"><p class="empty">Loading supplier alerts…</p></div></div>`;
+}
+
+/* ------------------------------------------------ supplier stock CHANGE feed */
+let supplierChangeFilter = "all";
+let supplierAlertCounts = { unread: 0, outOfStock: 0, reduced: 0, backInStock: 0 };
+let supplierWatchdogTimer = 0;
+
+function supplierChangeTypeClass(type) {
+  return type === "out_of_stock" ? "is-out"
+    : type === "back_in_stock" ? "is-ok" : "is-low";
+}
+function supplierChangeIcon(type) {
+  return type === "out_of_stock" ? "⛔" : type === "back_in_stock" ? "✅" : "📉";
+}
+function supplierStockArrow(oldStock, newStock) {
+  const text = (value) => value === null || value === undefined ? "not recorded" : `${Number(value) || 0} left`;
+  return `${text(oldStock)} → ${text(newStock)}`;
+}
+function supplierChangeCardHTML(a) {
+  const type = String(a.changeType || "");
+  const when = timeAgo(a.createdAt);
+  const variant = a.variant || a.variantKey || "";
+  const supplier = a.supplierUrl
+    ? `<a href="${esc(a.supplierUrl)}" target="_blank" rel="noopener noreferrer">Supplier page ↗</a>`
+    : `<span class="admin-note">No supplier link saved</span>`;
+  const resolved = a.status === "resolved";
+  return `<article class="supplier-change-card ${esc(type)}" data-supplier-change="${esc(a.id)}">
+    <i aria-hidden="true">${supplierChangeIcon(type)}</i>
+    <div class="supplier-change-main"><strong>${esc(a.productName || a.productId || "Product")}</strong>
+      ${variant ? `<small>${esc(variant)}</small>` : ""}
+      <span class="admin-note">${esc(supplierStockArrow(a.oldStock, a.newStock))}${when ? ` · ${esc(when)}` : ""}</span>
+      <span class="supplier-change-links">${supplier}</span>
+    </div>
+    <span class="adx-badge ${supplierChangeTypeClass(type)}${resolved ? " is-muted" : ""}">${esc(a.changeLabel || "Supplier Changed")}</span>
+    <div class="supplier-change-actions">
+      ${a.productId ? `<button type="button" class="btn btn-line" data-supplier-open-product="${esc(a.productId)}">Open product</button>` : ""}
+      ${resolved ? `<span class="admin-note">Resolved${a.resolvedAt ? ` ${esc(timeAgo(a.resolvedAt))}` : ""}</span>`
+                 : `<button type="button" class="btn btn-line" data-supplier-resolve="${esc(a.id)}">Mark resolved</button>`}
+    </div>
+  </article>`;
+}
+function paintSupplierFilterCounts(counts) {
+  counts = counts || {};
+  const values = { all: Number(counts.unread) || 0,
+                   out_of_stock: Number(counts.outOfStock) || 0,
+                   reduced: Number(counts.reduced) || 0,
+                   back_in_stock: Number(counts.backInStock) || 0 };
+  document.querySelectorAll("[data-supplier-filter-count]").forEach((el) => {
+    const n = values[el.dataset.supplierFilterCount] || 0;
+    el.textContent = n ? ` ${n}` : "";
+    el.hidden = !n;
+  });
+  paintSupplierAlertBadge(values.all);
+}
+function paintSupplierAlertBadge(n) {
+  n = Math.max(0, Number(n) || 0);
+  document.querySelectorAll("[data-supplier-alert-badge]").forEach((badge) => {
+    badge.textContent = n;
+    badge.hidden = n === 0;
+  });
+}
+async function resolveSupplierChange(alertId, button) {
+  if (!alertId) return;
+  if (button) button.disabled = true;
+  try {
+    const csrf = await window.JA_NET.csrf();
+    const response = await timedFetch(`api/admin/supplier-stock-alerts/${encodeURIComponent(alertId)}/resolve`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: "{}" });
+    const result = await response.json();
+    if (!response.ok || result.ok === false) throw new Error(result.error || "Could not resolve that alert.");
+    JA.success("Alert marked resolved.");
+    await fillSupplierChangeAlerts();
+    await fillSupplierAlertBanner();
+  } catch (error) {
+    if (button) button.disabled = false;
+    JA.toast(error.message || "Could not resolve that alert.");
+  }
+}
+async function fillSupplierChangeAlerts() {
+  const box = $("#supplier-change-list"); if (!box) return;
+  const countsBox = $("#supplier-change-counts");
+  const status = $("#supplier-watchdog-status");
+  document.querySelectorAll("[data-supplier-change-filter]").forEach((button) => {
+    const on = button.dataset.supplierChangeFilter === supplierChangeFilter;
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-selected", on ? "true" : "false");
+    if (!button.dataset.bound) {
+      button.dataset.bound = "1";
+      button.onclick = () => { supplierChangeFilter = button.dataset.supplierChangeFilter; fillSupplierChangeAlerts(); };
+    }
+  });
+  const run = $("#supplier-watchdog-run");
+  if (run && !run.dataset.bound) {
+    run.dataset.bound = "1";
+    run.onclick = () => checkSupplierStockNow(run);
+  }
+  const refresh = $("#supplier-watchdog-refresh");
+  if (refresh && !refresh.dataset.bound) {
+    refresh.dataset.bound = "1";
+    refresh.onclick = () => { fillSupplierChangeAlerts(); fillSupplierAlerts(); };
+  }
+  try {
+    const res = await timedFetch(`api/admin/supplier-stock-alerts?type=${encodeURIComponent(supplierChangeFilter)}&status=all&limit=100`, { cache: "no-store" });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || "Supplier stock alerts unavailable");
+    const rows = data.alerts || [];
+    const counts = data.counts || {};
+    supplierAlertCounts = counts;
+    paintSupplierFilterCounts(counts);
+    if (countsBox) countsBox.innerHTML = [
+      ["Unread", counts.unread || 0, "need your attention"],
+      ["Out of stock", counts.outOfStock || 0, "supplier says none"],
+      ["Stock reduced", counts.reduced || 0, "supplier quantity dropped"],
+      ["Back in stock", counts.backInStock || 0, "supplier restocked"],
+      ["Resolved", counts.resolved || 0, "already handled"],
+    ].map(([k, v, s]) => `<div class="stat"><span class="kicker">${esc(k)}</span><b>${esc(String(v))}</b>${s ? `<i>${esc(s)}</i>` : ""}</div>`).join("");
+    if (status && !status.dataset.fixed) {
+      const wd = data.watchdog || {};
+      const lastSweep = wd.last || wd.summary || {};
+      status.textContent = data.storageReady === false
+        ? "The alert store could not be read, so this list may be incomplete. Try Refresh."
+        : `${wd.running ? "A full check is running now. " : ""}Last check: ${lastSweep.at ? timeAgo(lastSweep.at) : "not recorded in this process yet"}. Full sweeps run every 20 minutes; a change is emailed as soon as it is found.`;
+    }
+    const body = rows.length
+      ? rows.map(supplierChangeCardHTML).join("")
+      : `<p class="empty">${supplierChangeFilter === "all" ? "No supplier stock changes recorded yet. Press “Check Supplier Stock Now” to run a full check." : "No alerts of this type."}</p>`;
+    box.innerHTML = body;
+    box.querySelectorAll("[data-supplier-resolve]").forEach((button) => {
+      button.onclick = () => resolveSupplierChange(button.dataset.supplierResolve, button);
+    });
+    box.querySelectorAll("[data-supplier-open-product]").forEach((button) => {
+      button.onclick = () => openSupplierAlertProduct(button.dataset.supplierOpenProduct);
+    });
+  } catch (error) {
+    if (countsBox) countsBox.innerHTML = "";
+    box.innerHTML = `<p class="empty" role="alert">${esc(error.message || "Supplier stock alerts unavailable")}</p>`;
+  }
+}
+function openSupplierAlertProduct(productId) {
+  const pid = String(productId || "");
+  if (!pid) return;
+  if (JA.product && JA.product(pid)) { editingId = pid; paintDesk("products"); }
+  else JA.toast("That product is no longer in the catalogue.");
+}
+async function checkSupplierStockNow(button) {
+  const status = $("#supplier-watchdog-status");
+  if (button) { button.disabled = true; button.textContent = "Checking…"; }
+  if (status) status.textContent = "Checking every product and variant with a supplier link. This can take a minute for a large catalogue…";
+  try {
+    const csrf = await window.JA_NET.csrf();
+    const response = await timedFetch("api/admin/watchdog/run", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify({ mode: "full", wait: true, waitSeconds: 25 }) });
+    const result = await response.json();
+    if (!response.ok || result.ok === false) throw new Error(result.error || "The supplier check could not start.");
+    const state = result.state || {};
+    if (state.running) {
+      if (status) status.textContent = "The full check is still running in the background. This list refreshes automatically when it finishes.";
+      if (supplierWatchdogTimer) clearTimeout(supplierWatchdogTimer);
+      supplierWatchdogTimer = setTimeout(async () => {
+        try {
+          const sres = await timedFetch("api/admin/watchdog/status", { cache: "no-store" });
+          const sdata = await sres.json();
+          if (sdata && sdata.ok && !(sdata.watchdog || {}).running) {
+            await fillSupplierChangeAlerts();
+            await fillSupplierAlertBanner();
+            await fillSupplierAlerts();
+          } else {
+            checkSupplierStockNow(null);
+          }
+        } catch (e) { /* the next visit refreshes */ }
+      }, 5000);
+    } else {
+      const last = (state.last || state.summary || {});
+      JA.success(`Supplier check finished: ${Number(last.checked) || 0} product(s) checked, ${Number(last.updated) || 0} updated.`);
+      await fillSupplierChangeAlerts();
+      await fillSupplierAlertBanner();
+      await fillSupplierAlerts();
+    }
+  } catch (error) {
+    if (status) status.textContent = "";
+    JA.toast(error.message || "The supplier check could not start.");
+  } finally {
+    if (button) { button.disabled = false; button.textContent = "Check Supplier Stock Now"; }
+  }
+}
+async function fillSupplierAlertBanner() {
+  const box = $("#supplier-alert-banner"); if (!box) return;
+  try {
+    const res = await timedFetch("api/admin/supplier-stock-alerts?status=unread&limit=50", { cache: "no-store" });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || "Supplier alerts unavailable");
+    const counts = data.counts || {};
+    supplierAlertCounts = counts;
+    paintSupplierAlertBadge(counts.unread || 0);
+    const unread = Number(counts.unread) || 0;
+    if (!unread) { box.hidden = true; box.innerHTML = ""; return; }
+    box.hidden = false;
+    box.innerHTML = `<button type="button" class="supplier-alert-banner-main" data-supplier-alert-open>
+      <i aria-hidden="true">🔔</i>
+      <span><strong>${esc(String(unread))} new supplier stock alert${unread === 1 ? "" : "s"}</strong>
+      <small>${Number(counts.outOfStock) || 0} Out of Stock · ${Number(counts.reduced) || 0} Stock Reduced · ${Number(counts.backInStock) || 0} Back in Stock</small></span>
+      <em>Tap to review →</em></button>`;
+    const open = box.querySelector("[data-supplier-alert-open]");
+    if (open) open.onclick = () => paintDesk("supplierAlerts");
+  } catch (error) {
+    // Keep the last known badge instead of pretending the queue is empty.
+  }
 }
 
 /** One flagged product: card details, supplier badge, direct link, 1-click toggle. */
@@ -6258,11 +6488,12 @@ function setOrderBadge(count) {
 }
 function paintDesk(tab = "analytics") {
   const pending = orderAttentionCount;
-  const navBtn = (id, badge) => `<button type="button" data-tab="${id}" class="adx-nav-btn ${tab === id ? "is-on" : ""}">${ADX_ICONS[id]}<span>${TAB_TITLES[id]}</span>${id === "orders" ? `<em class="adx-badge" data-orders-badge${badge ? "" : " hidden"}>${badge || 0}</em>` : ""}</button>`;
+  const supplierUnread = Math.max(0, Number(supplierAlertCounts.unread) || 0);
+  const navBtn = (id, badge) => `<button type="button" data-tab="${id}" class="adx-nav-btn ${tab === id ? "is-on" : ""}">${ADX_ICONS[id]}<span>${TAB_TITLES[id]}</span>${id === "orders" ? `<em class="adx-badge" data-orders-badge${badge ? "" : " hidden"}>${badge || 0}</em>` : id === "supplierAlerts" ? `<em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em>` : ""}</button>`;
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=253" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=255" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("analytics")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -6289,6 +6520,7 @@ function paintDesk(tab = "analytics") {
       <button type="button" data-admin-more aria-expanded="false" aria-controls="admin-more-sheet" class="${ADMIN_MORE_TABS.indexOf(tab) >= 0 ? "is-on" : ""}">${ADX_ICONS.more}<span>More</span></button>
     </nav>
     <div class="admin-more-sheet" id="admin-more-sheet" role="group" aria-label="More sections" hidden>
+      <button type="button" data-tab="supplierAlerts" class="${tab === "supplierAlerts" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Supplier Alerts</span><em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em></button>
       <button type="button" data-tab="categories" class="${tab === "categories" ? "is-on" : ""}">${ADX_ICONS.categories}<span>Categories</span></button>
       <button type="button" data-tab="delivery" class="${tab === "delivery" ? "is-on" : ""}">${ADX_ICONS.delivery}<span>Delivery</span></button>
       <button type="button" data-tab="settings" class="${tab === "settings" ? "is-on" : ""}">${ADX_ICONS.settings}<span>Settings</span></button>
@@ -6315,7 +6547,7 @@ function paintDesk(tab = "analytics") {
   if (tab === "analytics") { fillAnalytics(); startDashTimer(); }
   if (tab === "orders") { proofPage = 1; crashPage = 1; fillOrders(); fillProofs(); fillCrashReports(); refreshMailStatus(); const mt = $("#mail-test"); if (mt) mt.onclick = sendTestEmail; const cc = $("#crash-clear-all"); if (cc) cc.onclick = clearAllCrashReports; }
   if (tab === "sales") fillSales();
-  if (tab === "supplierAlerts") fillSupplierAlerts();
+  if (tab === "supplierAlerts") { fillSupplierAlerts(); fillSupplierChangeAlerts(); }
   if (tab === "marketing") { fillMarketing(); bindBroadcastFeed(); }
   if (tab === "account") bindAccount();
   if (tab === "settings") {
@@ -6673,7 +6905,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=253", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=255", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");

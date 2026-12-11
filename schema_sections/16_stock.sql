@@ -62,3 +62,48 @@ do $$ begin
   execute 'grant execute on function public.sync_supplier_stock(text,integer,jsonb,boolean,jsonb) to service_role';
  end if;
 end $$;
+-- Supplier stock CHANGE history (owner directive 2026-12-11).
+-- One row per observed supplier transition: went out of stock, stock reduced,
+-- or back in stock. The watchdog writes these from GitHub Actions / the
+-- authenticated /api/admin/watchdog/run endpoint, and the Admin Supplier
+-- Stock Alerts screen reads them. Additive and idempotent like every other
+-- section; the app also mirrors events into growth_settings while a project
+-- has not yet run this section, so alerts are never lost.
+create table if not exists supplier_stock_alerts (
+  id            text primary key,
+  product_id    text not null,
+  product_name  text,
+  sku           text,
+  variant       text,
+  variant_key   text,
+  change_type   text not null check (change_type in ('out_of_stock','reduced','back_in_stock')),
+  old_stock     integer,
+  new_stock     integer,
+  supplier_url  text,
+  status        text not null default 'unread' check (status in ('unread','resolved')),
+  created_at    timestamptz not null default now(),
+  emailed_at    timestamptz,
+  resolved_at   timestamptz,
+  resolved_by   text
+);
+create index if not exists idx_supplier_stock_alerts_status
+  on supplier_stock_alerts(status, change_type, created_at);
+create index if not exists idx_supplier_stock_alerts_product
+  on supplier_stock_alerts(product_id, created_at);
+
+-- ------------------------------------------------------------ supplier_watch_readings
+-- Last supplier quantity seen per product+variant. The change detector compares
+-- each fresh reading against this baseline; it lives in growth_settings too,
+-- so a fresh Actions process still knows the previous quantity.
+create table if not exists supplier_watch_readings (
+  key           text primary key,
+  product_id    text not null,
+  variant_key   text,
+  qty           integer not null,
+  checked_at    timestamptz,
+  product_name  text,
+  supplier_url  text
+);
+create index if not exists idx_supplier_watch_readings_product
+  on supplier_watch_readings(product_id);
+

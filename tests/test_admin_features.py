@@ -54,6 +54,11 @@ EXPECTED_ADMIN_ROUTES = {
     ("GET", "/api/admin/supplier-alerts"),
     ("POST", "/api/admin/supplier-alerts/<pid>/toggle-out-of-stock"),
     ("POST", "/api/admin/supplier-alerts/<pid>/mark-seen"),
+    # Supplier stock CHANGE input and its dedicated Admin screen (2026-12-11).
+    ("GET", "/api/admin/supplier-stock-alerts"),
+    ("POST", "/api/admin/supplier-stock-alerts/<aid>/resolve"),
+    ("GET", "/api/admin/watchdog/status"),
+    ("POST", "/api/admin/watchdog/run"),
     ("GET", "/api/admin/walk-in/products"),
     ("POST", "/api/admin/walk-in-sales"),
     ("GET", "/api/admin/accounting/google/ledger/<currency>"),

@@ -136,6 +136,14 @@ class Config:
     S3_SECRET_KEY = os.environ.get("S3_SECRET_KEY", "")
     S3_PUBLIC_BASE = os.environ.get("S3_PUBLIC_BASE", "")
 
+    # ----------------------------------------- supplier watchdog cron/API auth
+    # The externally-pinged supplier watchdog endpoint
+    # (/api/admin/watchdog/run) accepts a signed-in admin OR this bearer token.
+    # Keep it long and random; it lives only in the environment (Render) and
+    # the GitHub Actions secret of the same name.
+    WATCHDOG_TOKEN = (os.environ.get("WATCHDOG_TOKEN", "")
+                      or os.environ.get("SUPPLIER_WATCHDOG_TOKEN", "")).strip()
+
     # ------------------------------------------------- GitHub repo sync
     # When the shop is configured to push its product/data state back to the
     # GitHub repository (so admin edits survive a redeploy and stay in sync

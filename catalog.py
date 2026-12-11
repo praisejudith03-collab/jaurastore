@@ -3775,6 +3775,20 @@ def upsert(product, actor=None):
     clean = normalize(product)
     if clean is None:
         return None, "rejected", True
+    if fast_requested and not clean.get("options"):
+        # Removing every option fires no input event, so the editor reports
+        # only the single stock it typed - the variant columns would be
+        # skipped by the column patch and the removed variants would survive
+        # in PostgreSQL (and come back in the next editor open). A save that
+        # lands with no options is by definition a conversion to a simple
+        # product: widen the patch so every cleared map is actually written.
+        widened = list(save_dirty_fields)
+        for field in ("options", "colors", "optionStock", "optionPrices",
+                      "optionCompareAt", "optionSupplierSku", "optionSku",
+                      "optionSupplierCost"):
+            if field not in widened:
+                widened.append(field)
+        save_dirty_fields = widened
     # A test-fixture product may not be created or re-saved on a live shop:
     # doing so cleared its durable tombstone (below) and put it back on the
     # storefront - the "stock test products came back" complaint. Deleting one

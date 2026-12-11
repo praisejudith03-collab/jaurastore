@@ -7172,6 +7172,177 @@ def admin_supplier_alert_mark_seen(pid):
     return jsonify(ok=True, marked=int(result.get("marked") or 0))
 
 
+# ------------------------------------------- supplier stock CHANGE alerts
+# The owner's 2026-12-11 directive: a dedicated Supplier Stock Alerts screen
+# fed by the watchdog's three-way change history (went out of stock / stock
+# reduced / back in stock), plus an authenticated endpoint an external cron can
+# ping to force a full-catalogue check.
+
+SUPPLIER_ALERT_TYPES = ("all", "out_of_stock", "reduced", "back_in_stock")
+SUPPLIER_ALERT_STATUSES = ("all", "unread", "resolved")
+
+
+def _watchdog_token_supplied():
+    """The bearer/header credential on this request, '' when absent."""
+    auth = str(request.headers.get("Authorization", "") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return str(request.headers.get("X-Watchdog-Token", "") or "").strip()
+
+
+def _watchdog_token_ok():
+    """Constant-time check against Config.WATCHDOG_TOKEN (never logged)."""
+    want = str(getattr(Config, "WATCHDOG_TOKEN", "") or "").strip()
+    supplied = _watchdog_token_supplied()
+    if not want or not supplied:
+        return False
+    return hmac.compare_digest(supplied.encode("utf-8"), want.encode("utf-8"))
+
+
+@api.get("/admin/supplier-stock-alerts")
+@authmod.require_admin
+def admin_supplier_stock_alerts():
+    """The dedicated Supplier Stock Alerts screen feed.
+
+    ``type`` filters one of the three change types (``all`` by default) and
+    ``status`` filters ``unread`` / ``resolved`` / ``all``. The response always
+    carries ``counts`` (exact unread out-of-stock / reduced / back-in-stock
+    numbers) so the dashboard banner and the nav badge share one source.
+    """
+    import supplier_stock_alerts
+    change_type = str(request.args.get("type") or "all").strip().lower()
+    if change_type not in SUPPLIER_ALERT_TYPES:
+        change_type = "all"
+    status = str(request.args.get("status") or "all").strip().lower()
+    if status not in SUPPLIER_ALERT_STATUSES:
+        status = "all"
+    try:
+        limit = int(request.args.get("limit") or 100)
+    except (TypeError, ValueError):
+        limit = 100
+    limit = max(1, min(200, limit))
+    try:
+        offset = int(request.args.get("offset") or 0)
+    except (TypeError, ValueError):
+        offset = 0
+    alerts = supplier_stock_alerts.list_alerts(change_type=change_type,
+                                               status=status, limit=limit,
+                                               offset=max(0, offset))
+    watchdog = {}
+    try:
+        import supplier_watchdog
+        watchdog = supplier_watchdog.sweep_status()
+    except Exception:
+        watchdog = {}
+    response = jsonify(ok=alerts is not None,
+                       alerts=alerts or [],
+                       counts=supplier_stock_alerts.counts(),
+                       summary=supplier_stock_alerts.summary(),
+                       watchdog=watchdog,
+                       filter={"type": change_type, "status": status,
+                               "limit": limit, "offset": max(0, offset)},
+                       storageReady=alerts is not None,
+                       generatedAt=datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z")
+    return response
+
+
+@api.post("/admin/supplier-stock-alerts/<aid>/resolve")
+@authmod.require_admin
+@sec.require_csrf
+def admin_supplier_stock_alert_resolve(aid):
+    """Quick action: mark one supplier stock change resolved."""
+    import supplier_stock_alerts
+    alert_id = sec.clean(aid, 80, allow_newlines=False).strip()
+    if not alert_id:
+        return jsonify(ok=False, error="Alert id required."), 400
+    body = request.get_json(silent=True) or {}
+    if body.get("resolved") is False:
+        return jsonify(ok=False, error="Alerts can only be marked resolved."), 400
+    result = supplier_stock_alerts.resolve(alert_id, authmod.current_admin() or "")
+    if not result.get("resolved"):
+        return jsonify(ok=False, error="That alert could not be resolved. Try again.",
+                       detail=str(result.get("skipped") or "")[:120]), 503
+    try:
+        audit(authmod.current_admin(), "supplier_stock_alert.resolve",
+              f"alert={alert_id}", _ip())
+    except Exception:
+        pass
+    return jsonify(ok=True, resolved=True, at=result.get("at") or "",
+                   counts=supplier_stock_alerts.counts())
+
+
+@api.get("/admin/watchdog/status")
+@authmod.require_admin
+def admin_watchdog_status():
+    """Last full sweep, whether one is running, and exact alert counts."""
+    import supplier_watchdog
+    import supplier_stock_alerts
+    return jsonify(ok=True, watchdog=supplier_watchdog.sweep_status(),
+                   alerts=supplier_stock_alerts.summary())
+
+
+@api.post("/admin/watchdog/run")
+def admin_watchdog_run():
+    """Force a full-catalogue supplier check now.
+
+    Two credentials are accepted, on purpose:
+
+    * a signed-in admin session (the Admin "Check Supplier Stock Now" button,
+      with the normal CSRF header), or
+    * ``Authorization: Bearer <WATCHDOG_TOKEN>`` / ``X-Watchdog-Token`` for an
+      external cron (GitHub Actions, UptimeRobot, a phone shortcut).
+
+    The full sweep runs on a daemon thread so a cron ping never holds an HTTP
+    worker for minutes. ``wait`` (or ``wait_seconds``) lets the Admin button
+    wait a bounded time for the result; a still-running sweep answers with its
+    state and the panel polls ``/admin/watchdog/status``.
+    """
+    token_ok = _watchdog_token_ok()
+    if not token_ok:
+        if not authmod.current_admin():
+            return jsonify(ok=False, error="Please sign in as the shop admin."), 401
+        if not sec.csrf_ok():
+            return jsonify(ok=False, error="Invalid or missing CSRF token. Refresh the page."), 403
+    limited = sec.guard("watchdog-run", limit=12, window=300)
+    if limited:
+        return limited
+    body = request.get_json(silent=True) or {}
+    mode = str(body.get("mode") or request.args.get("mode") or "full").strip().lower()
+    if mode not in ("full", "light"):
+        mode = "full"
+    wait = bool(body.get("wait")) or str(request.args.get("wait") or "") in ("1", "true", "yes")
+    try:
+        wait_seconds = float(body.get("waitSeconds") or request.args.get("waitSeconds")
+                             or 20)
+    except (TypeError, ValueError):
+        wait_seconds = 20.0
+    import supplier_watchdog
+    if mode == "light":
+        result = supplier_watchdog.tick(limit=supplier_watchdog.DEFAULT_BATCH_SIZE,
+                                        min_interval_seconds=0, link_limit=2)
+        try:
+            import supplier_stock_alerts
+            emailed = supplier_stock_alerts.send_pending_email()
+            result = {**result, "alertsEmailed": int(emailed.get("count") or 0),
+                      "alertsPending": int(emailed.get("pending") or 0)}
+        except Exception:
+            pass
+        return jsonify(ok=True, started=False, mode=mode, result=result,
+                       state=supplier_watchdog.sweep_status())
+    started = supplier_watchdog.start_full_sweep(force=True)
+    state = started.get("state") or supplier_watchdog.sweep_status()
+    if started.get("started") and wait:
+        state = supplier_watchdog.wait_for_sweep(wait_seconds)
+    try:
+        audit(authmod.current_admin() or "watchdog-token", "watchdog.run",
+              f"mode={mode} started={bool(started.get('started'))} "
+              f"checked={(state.get('last') or {}).get('checked')}", _ip())
+    except Exception:
+        pass
+    return jsonify(ok=True, started=bool(started.get("started")),
+                   reason=started.get("reason") or "", mode=mode, state=state)
+
+
 @api.post("/admin/supplier-alerts/<pid>/toggle-out-of-stock")
 @authmod.require_admin
 @sec.require_csrf

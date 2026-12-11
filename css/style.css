@@ -8949,3 +8949,58 @@ body.flash-sale-on .conv-bar { background: #3d1218; color: #ffe9d6; }
   .mk-picker-filters > select,
   .mk-bc-segment > select { flex: 1 1 100%; }
 }
+
+/* ---- Supplier Stock Change alerts (owner directive 2026-12-11) ---------- */
+.supplier-alert-banner { margin: 0 0 16px; }
+.supplier-alert-banner-main {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  border: 1px solid #e2b34a; border-radius: 14px;
+  background: linear-gradient(100deg, #fff6df, #fffaf1);
+  color: #5a4212; padding: 14px 16px; text-align: left;
+  font: inherit; cursor: pointer;
+  box-shadow: 0 8px 22px rgba(130, 91, 10, .10);
+}
+.supplier-alert-banner-main:hover { border-color: #c9942a; background: #fff3d5; }
+.supplier-alert-banner-main > i { font-size: 26px; line-height: 1; }
+.supplier-alert-banner-main > span { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.supplier-alert-banner-main strong { font-size: 15px; }
+.supplier-alert-banner-main small { font-size: 12.5px; color: #7a5a1c; }
+.supplier-alert-banner-main em { font-style: normal; font-weight: 700; font-size: 13px; white-space: nowrap; }
+.adx-badge.is-supplier { background: #b07a12; color: #fff; }
+.adx-badge.is-muted { background: #e9e2d8; color: #6c6157; }
+.supplier-alert-filters {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  margin: 12px 0; padding: 0;
+}
+.supplier-alert-filters .an-rng { min-height: 38px; }
+.supplier-alert-filters .an-rng em { font-style: normal; opacity: .8; }
+.supplier-change-card {
+  display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; margin: 10px 0;
+  border: 1px solid #eadfd6; border-radius: 12px; background: #fffdfb;
+}
+.supplier-change-card > i { font-size: 22px; line-height: 1.2; }
+.supplier-change-card.out_of_stock { border-left: 4px solid #b3261e; }
+.supplier-change-card.reduced { border-left: 4px solid #b8861b; }
+.supplier-change-card.back_in_stock { border-left: 4px solid #1b7a3d; }
+.supplier-change-main { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; }
+.supplier-change-main strong { font-size: 14.5px; }
+.supplier-change-main small { color: #6d5a4c; font-size: 12.5px; }
+.supplier-change-links a { font-size: 12.5px; color: #a97e48; }
+.supplier-change-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.supplier-change-actions .btn { padding: 8px 12px; font-size: 12.5px; }
+@media (max-width: 560px) {
+  .supplier-alert-banner-main { align-items: flex-start; padding: 12px; }
+  .supplier-alert-banner-main em { display: none; }
+  .supplier-alert-filters { display: grid; grid-template-columns: 1fr 1fr; }
+  .supplier-alert-filters .an-rng { width: 100%; }
+  .supplier-change-card { padding: 10px; }
+  .supplier-change-actions { width: 100%; }
+  .supplier-change-actions .btn { flex: 1 1 45%; }
+}
+
+/* One-tap "Remove all options" in the product editor. It sits beside
+   "+ Add option" and is the destructive twin, so it reads quieter until
+   hovered/focused. */
+.au-opt-clear { color: #9a3b2c; }
+.au-opt-clear:hover, .au-opt-clear:focus-visible { color: #7c2417; text-decoration: underline; }

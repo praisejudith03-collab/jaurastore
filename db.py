@@ -189,6 +189,48 @@ CREATE TABLE IF NOT EXISTS inventory_alerts (
 CREATE INDEX IF NOT EXISTS idx_inventory_alerts_product ON inventory_alerts(product_id);
 CREATE INDEX IF NOT EXISTS idx_inventory_alerts_pending ON inventory_alerts(pending, level);
 
+-- Supplier stock CHANGE history. One row per observed supplier transition:
+-- went out of stock, stock reduced, or back in stock. Unlike the diagnostic
+-- supplier_status badge this keeps the old and new supplier quantity, so the
+-- Admin Supplier Stock Alerts screen (and its filters) can show exactly what
+-- changed, when, and for which variant. Mirrored to Supabase's
+-- public.supplier_stock_alerts table; this local copy is the offline/boot
+-- fallback, never the source of truth in production.
+CREATE TABLE IF NOT EXISTS supplier_stock_alerts (
+  id           TEXT PRIMARY KEY,
+  product_id   TEXT NOT NULL,
+  product_name TEXT,
+  sku          TEXT,
+  variant      TEXT,
+  variant_key  TEXT,
+  change_type  TEXT NOT NULL,
+  old_stock    INTEGER,
+  new_stock    INTEGER,
+  supplier_url TEXT,
+  status       TEXT NOT NULL DEFAULT 'unread',
+  created_at   TEXT NOT NULL,
+  emailed_at   TEXT,
+  resolved_at  TEXT,
+  resolved_by  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_stock_alerts_status
+  ON supplier_stock_alerts(status, change_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_supplier_stock_alerts_product
+  ON supplier_stock_alerts(product_id, created_at);
+
+-- Last supplier quantity seen per product+variant. The watchdog compares each
+-- fresh reading against this ledger; without it a sweep could only report the
+-- current level, never the three changes the owner asked to be told about.
+CREATE TABLE IF NOT EXISTS supplier_watch_readings (
+  key          TEXT PRIMARY KEY,
+  product_id   TEXT NOT NULL,
+  variant_key  TEXT,
+  qty          INTEGER NOT NULL,
+  checked_at   TEXT,
+  product_name TEXT,
+  supplier_url TEXT
+);
+
 CREATE TABLE IF NOT EXISTS marketing_suppressions (
   email       TEXT PRIMARY KEY COLLATE NOCASE,
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))

@@ -948,6 +948,104 @@ def send_supplier_stock_alert(alerts):
     return send_mail(subject, supplier_stock_alert_email_html(rows))
 
 
+# ---------------------------------------- supplier stock CHANGE alerts (3-way)
+_CHANGE_LABEL = {
+    "out_of_stock": ("WENT OUT OF STOCK", "#b3261e"),
+    "reduced": ("STOCK REDUCED", "#9a6a00"),
+    "back_in_stock": ("BACK IN STOCK", "#1b7a3d"),
+}
+
+
+def _stock_arrow(old, new):
+    """``old → new`` in the owner's language, including a first reading."""
+    def text(value):
+        if value is None:
+            return "not recorded"
+        try:
+            return f"{int(value)} left"
+        except (TypeError, ValueError):
+            return "?"
+    return f"{text(old)} → {text(new)}"
+
+
+def supplier_stock_change_email_html(alerts):
+    """The owner email for the three supplier stock transitions.
+
+    Distinct from the older low/out email: this one names the exact change
+    (went out of stock / stock reduced / back in stock), the old and new
+    supplier quantity, the variant, and links to the dedicated Admin screen.
+    It also repeats that the shop's own stock was NOT changed automatically.
+    """
+    rows = [a for a in (alerts or []) if isinstance(a, dict)]
+    counts = {key: sum(1 for a in rows if str(a.get("changeType") or "") == key)
+              for key in _CHANGE_LABEL}
+    admin_url = _email_origin() + "/admin.html?tab=supplierAlerts"
+    lines = []
+    for a in rows:
+        change = str(a.get("changeType") or "")
+        label, color = _CHANGE_LABEL.get(change, ("SUPPLIER CHANGED", "#555"))
+        name = _esc(str(a.get("productName") or a.get("product_name")
+                        or a.get("productId") or "Product"))
+        sku = _esc(str(a.get("sku") or ""))
+        variant = _esc(str(a.get("variant") or a.get("variantKey") or ""))
+        arrow = _stock_arrow(a.get("oldStock", a.get("old_stock")),
+                             a.get("newStock", a.get("new_stock")))
+        url = str(a.get("supplierUrl") or a.get("supplier_url") or "").strip()
+        link = (f'<br><a href="{_esc(url, quote=True)}" '
+                'style="color:#a97e48;font-size:12px">Open supplier page</a>'
+                if url.startswith("http") else "")
+        detail = " · ".join(x for x in (sku, variant, arrow) if x)
+        lines.append(
+            f'<tr><td style="padding:8px 10px;border-bottom:1px solid #eee">'
+            f"<b>{name}</b>"
+            + (f'<br><span style="color:#777;font-size:12px">{_esc(detail)}</span>' if detail else "")
+            + link
+            + f'</td><td style="padding:8px 10px;border-bottom:1px solid #eee;'
+              f'white-space:nowrap;color:{color}"><b>{label}</b></td></tr>')
+    bits = []
+    if counts["out_of_stock"]:
+        bits.append(f"{counts['out_of_stock']} out of stock")
+    if counts["reduced"]:
+        bits.append(f"{counts['reduced']} reduced")
+    if counts["back_in_stock"]:
+        bits.append(f"{counts['back_in_stock']} back in stock")
+    body = (
+        '<p style="margin:0 0 10px">Your linked supplier(s) just changed:</p>'
+        '<p style="margin:0 0 12px"><b>' + _esc(", ".join(bits) or "supplier stock")
+        + "</b></p>"
+        '<table role="presentation" cellpadding="0" cellspacing="0" '
+        'style="border-collapse:collapse;width:100%;font-size:14px">'
+        + "".join(lines) + "</table>"
+        '<p style="margin:14px 0 0"><b>Your store stock was NOT changed '
+        "automatically.</b> Review the item when you are free and update shop "
+        "stock yourself if needed.</p>"
+        f'<p style="margin:10px 0 0"><a href="{_esc(admin_url, quote=True)}" '
+        'style="color:#a97e48">Open Admin → Supplier Stock Alerts</a></p>'
+        '<p style="margin:12px 0 0;color:#777;font-size:12px">One email is sent '
+        "when the watchdog first observes a change; a level that stays the same "
+        "does not repeat.</p>")
+    return _shell("Supplier stock change", "", body)
+
+
+def send_supplier_stock_change_alert(alerts):
+    """Email the owner the three-way supplier change batch. Never raises."""
+    rows = [a for a in (alerts or []) if isinstance(a, dict)]
+    if not rows:
+        return False, "no supplier stock changes to send"
+    out = sum(1 for a in rows if str(a.get("changeType") or "") == "out_of_stock")
+    reduced = sum(1 for a in rows if str(a.get("changeType") or "") == "reduced")
+    back = sum(1 for a in rows if str(a.get("changeType") or "") == "back_in_stock")
+    bits = []
+    if out:
+        bits.append(f"{out} out of stock")
+    if reduced:
+        bits.append(f"{reduced} reduced")
+    if back:
+        bits.append(f"{back} back in stock")
+    subject = "Supplier stock change — " + (", ".join(bits) or "an item changed")
+    return send_mail(subject, supplier_stock_change_email_html(rows))
+
+
 # ------------------------------------------------- shop inventory alerts
 def inventory_stock_alert_email_html(alerts):
     """The owner email for a VARIANT running out in the shop's own stock.
