@@ -3428,6 +3428,181 @@ def save_supplier_stock_alert_state(state):
         return False
 
 
+# ------------------------------------- supplier stock CHANGE alerts / baseline
+# The event table is the production source of truth. The growth_settings rows
+# below are a belt-and-braces mirror: they keep the Admin screen and the email
+# queue alive on a project where the SQL migration has not run yet, exactly
+# like the SQLite copy in supplier_stock_alerts.py.
+SUPPLIER_STOCK_ALERT_EVENTS_KEY = "supplier_stock_alert_events_json"
+SUPPLIER_WATCH_STATE_KEY = "supplier_watch_state_json"
+SUPPLIER_STOCK_ALERTS_TABLE = "supplier_stock_alerts"
+MAX_SUPPLIER_ALERT_EVENTS = 500
+
+_supplier_alert_table_missing_until = 0.0
+
+
+def _load_growth_json(key):
+    """One growth_settings JSON value (dict/list), {} when absent, None on error."""
+    c = client()
+    if c is None:
+        return None
+    try:
+        rows = _res_data(c.table("growth_settings").select("value")
+                         .eq("key", key).limit(1).execute()) or []
+        if not rows:
+            return {}
+        raw = rows[0].get("value")
+        value = json.loads(raw) if isinstance(raw, str) and raw else raw
+        return value
+    except Exception as exc:
+        print(f"[supabase] {key} read failed: {exc}")
+        return None
+
+
+def _save_growth_json(key, value):
+    c = client()
+    if c is None:
+        return False
+    try:
+        c.table("growth_settings").upsert({
+            "key": key,
+            "value": json.dumps(value, ensure_ascii=False, separators=(",", ":")),
+        }).execute()
+        return True
+    except Exception as exc:
+        print(f"[supabase] {key} save failed: {exc}")
+        return False
+
+
+def load_supplier_watch_state():
+    """The last supplier quantity per product+variant, None when unreadable."""
+    value = _load_growth_json(SUPPLIER_WATCH_STATE_KEY)
+    if value is None:
+        return None
+    return value if isinstance(value, dict) else {}
+
+
+def save_supplier_watch_state(state):
+    return _save_growth_json(SUPPLIER_WATCH_STATE_KEY, dict(state or {}))
+
+
+def load_supplier_stock_alert_events():
+    """The mirrored event list, newest-first, None when unreadable."""
+    value = _load_growth_json(SUPPLIER_STOCK_ALERT_EVENTS_KEY)
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        value = value.get("events")
+    return value if isinstance(value, list) else []
+
+
+def append_supplier_stock_alert_events(events):
+    """Merge new events into the bounded mirror; newest first. Best effort."""
+    rows = [dict(e) for e in (events or []) if isinstance(e, dict) and e.get("id")]
+    if not rows:
+        return True
+    existing = load_supplier_stock_alert_events()
+    if existing is None:
+        # An unreadable mirror must not be silently overwritten with a partial
+        # window: skip this write and let the table/local copy carry the event.
+        return False
+    merged = {str(e.get("id")): e for e in existing if isinstance(e, dict) and e.get("id")}
+    for row in rows:
+        merged[str(row["id"])] = row
+    ordered = sorted(merged.values(), key=lambda e: str(e.get("created_at") or ""),
+                     reverse=True)[:MAX_SUPPLIER_ALERT_EVENTS]
+    return _save_growth_json(SUPPLIER_STOCK_ALERT_EVENTS_KEY,
+                             {"version": 1, "events": ordered})
+
+
+def insert_supplier_stock_alerts(events):
+    """Insert change alerts into the table, and always mirror them.
+
+    Returns True when at least one durable store accepted the rows. A missing
+    table is remembered for ten minutes so a run does not pay (and log) a
+    failed PostgREST call for every product.
+    """
+    global _supplier_alert_table_missing_until
+    rows = [dict(e) for e in (events or []) if isinstance(e, dict) and e.get("id")]
+    if not rows:
+        return True
+    mirrored = append_supplier_stock_alert_events(rows)
+    c = client()
+    if c is None:
+        return bool(mirrored)
+    if _supplier_alert_table_missing_until > _time.time():
+        return bool(mirrored)
+    try:
+        c.table(SUPPLIER_STOCK_ALERTS_TABLE).insert(rows).execute()
+        return True
+    except Exception as exc:
+        message = str(exc)
+        print(f"[supabase] supplier stock alert insert failed: {message[:240]}")
+        if ("does not exist" in message or "PGRST204" in message
+                or "42P01" in message or "schema cache" in message.lower()):
+            _supplier_alert_table_missing_until = _time.time() + 600
+        return bool(mirrored)
+
+
+def list_supplier_stock_alerts(status="", change_type="", limit=200, offset=0):
+    """PostgREST rows for the Admin screen, None when the table is unreachable.
+
+    An empty list is a real answer (the table exists and has no rows), so the
+    caller can distinguish it from a failed read.
+    """
+    c = client()
+    if c is None or _supplier_alert_table_missing_until > _time.time():
+        return None
+    try:
+        query = c.table(SUPPLIER_STOCK_ALERTS_TABLE).select("*")
+        if status:
+            query = query.eq("status", str(status))
+        if change_type:
+            query = query.eq("change_type", str(change_type))
+        query = query.order("created_at", desc=True)
+        return _res_data(_page(query, max(1, int(limit or 200)),
+                               max(0, int(offset or 0))).execute()) or []
+    except Exception as exc:
+        print(f"[supabase] supplier stock alert read failed: {str(exc)[:240]}")
+        return None
+
+
+def mark_supplier_stock_alerts_emailed(ids, at):
+    """Stamp emailed_at on the given alert ids. Best effort."""
+    ids = [str(i) for i in (ids or []) if i]
+    if not ids:
+        return False
+    c = client()
+    if c is None or _supplier_alert_table_missing_until > _time.time():
+        return False
+    try:
+        c.table(SUPPLIER_STOCK_ALERTS_TABLE).update({"emailed_at": at}) \
+            .in_("id", ids).execute()
+        return True
+    except Exception as exc:
+        print(f"[supabase] supplier alert emailed stamp failed: {str(exc)[:240]}")
+        return False
+
+
+def resolve_supplier_stock_alert(alert_id, resolved_by="", at=""):
+    """Mark one alert resolved. Best effort."""
+    alert_id = str(alert_id or "").strip()
+    if not alert_id:
+        return False
+    c = client()
+    if c is None or _supplier_alert_table_missing_until > _time.time():
+        return False
+    try:
+        c.table(SUPPLIER_STOCK_ALERTS_TABLE).update({
+            "status": "resolved", "resolved_at": at,
+            "resolved_by": str(resolved_by or "")[:240],
+        }).eq("id", alert_id).execute()
+        return True
+    except Exception as exc:
+        print(f"[supabase] supplier alert resolve failed: {str(exc)[:240]}")
+        return False
+
+
 INVENTORY_ALERT_STATE_KEY = "inventory_alert_state_json"
 
 

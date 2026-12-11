@@ -185,15 +185,16 @@ check("the editor opens with every variant section rendered",
   JSON.stringify(before));
 check("the single quantity box starts locked while the product has options",
   qtyBox().readOnly === true && qtyBox().hasAttribute("readonly"));
+const removeAllButton = () => $("#remove-all-options") || $("#del-all-opt");
 check('the "Remove all options" button sits next to "+ Add option"',
-  !!$("#add-opt") && !!$("#del-all-opt")
-  && $("#add-opt").nextElementSibling === $("#del-all-opt"));
+  !!$("#add-opt") && !!removeAllButton()
+  && $("#add-opt").nextElementSibling === removeAllButton());
 
 // ---- 2. one tap: Remove all options --------------------------------------
 // Falls back to the single Remove button when the one-tap control is missing,
 // so a build without it still reports every other failure instead of crashing.
 function tapRemoveAll() {
-  const button = $("#del-all-opt");
+  const button = removeAllButton();
   if (button) { button.click(); return true; }
   const one = $("#opt-box [data-del-opt]");
   if (one) one.click();

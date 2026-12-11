@@ -201,6 +201,33 @@ _product_last_attempt = 0.0
 RETRY_SECONDS = 300.0
 
 
+# The supplier watchdog's three-way CHANGE history. This table is new, so an
+# older project simply does not have it; the watchdog mirrors events into
+# growth_settings and the local SQLite file meanwhile, but the table is the
+# production source of truth the Admin screen reads first.
+SUPPLIER_ALERT_TABLE_STATEMENT = """create table if not exists public.supplier_stock_alerts (
+  id text primary key,
+  product_id text not null,
+  product_name text,
+  sku text,
+  variant text,
+  variant_key text,
+  change_type text not null,
+  old_stock integer,
+  new_stock integer,
+  supplier_url text,
+  status text not null default 'unread',
+  created_at timestamptz not null default now(),
+  emailed_at timestamptz,
+  resolved_at timestamptz,
+  resolved_by text
+);
+create index if not exists idx_supplier_stock_alerts_status
+  on public.supplier_stock_alerts(status, change_type, created_at);
+create index if not exists idx_supplier_stock_alerts_product
+  on public.supplier_stock_alerts(product_id, created_at)"""
+
+
 def _quote_pg_ident(column):
     col = str(column or "").strip().strip('"')
     if any(ch.isupper() for ch in col):
@@ -242,11 +269,14 @@ def statements(columns=None):
         ddl = SITE_SETTINGS_COLUMNS.get(column)
         if ddl:
             out.append(f"alter table site_settings add column if not exists {column} {ddl}")
-    # A full boot pass also heals the products columns. A targeted heal (an
-    # Admin save naming the one column it needs) does not: it must stay a
-    # single-statement, minimal intervention.
+    # A full boot pass also heals the products columns and creates the
+    # supplier-alert history table. A targeted heal (an Admin save naming the
+    # one column it needs) does not: it must stay a single-statement, minimal
+    # intervention.
     if columns is None:
         out.append(PRODUCT_SCHEMA_STATEMENT)
+        out.append(SUPPLIER_ALERT_TABLE_STATEMENT)
+        out.append("notify pgrst, 'reload schema'")
     return out
 
 

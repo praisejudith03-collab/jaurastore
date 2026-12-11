@@ -4,11 +4,13 @@
 The Render web service owns the storefront, not a background worker. This
 script is the *live update* and *nightly deep audit* host:
 
-  * live mode (default) runs every 20 minutes from
-    `.github/workflows/supplier-watchdog.yml`; it checks at most two unique
-    supplier URLs and honours the one-hour per-URL cooldown;
+  * --full (the 20-minute scheduled run) checks the WHOLE linked catalogue
+    (``mainSupplierUrl`` plus every ``variantSupplierUrls`` entry) in bounded
+    concurrent batches, with no per-URL cooldown;
+  * live mode (default, without --full) keeps the historical two-link paced
+    batch for deployments that prefer it;
   * --nightly runs once at 02:00 local server time (01:00 UTC for the shop's
-    UTC+1 clock) and re-checks the whole linked catalogue with no cooldown.
+    UTC+1 clock) and is an alias for a full sweep.
 
 State (which URL was fetched when) is carried between the fresh Actions
 processes through SUPPLIER_WATCHDOG_STATE, so the rotation does not restart at
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 
@@ -37,17 +40,24 @@ os.environ.setdefault("KEEP_ALIVE", "0")
 
 
 def _summary_line(result):
-    return ("supplier watchdog: links={links} checked={checked} updated={updated} "
-            "warnings={warnings} locked={locked} at={at}".format(
+    return ("supplier watchdog[{mode}]: links={links} checked={checked} "
+            "updated={updated} warnings={warnings} locked={locked} "
+            "failed={failed} at={at}".format(
+                mode=result.get("mode", "live"),
                 links=result.get("links", 0), checked=result.get("checked", 0),
                 updated=result.get("updated", 0), warnings=result.get("warnings", 0),
-                locked=result.get("locked", 0), at=result.get("at", "")))
+                locked=result.get("locked", 0), failed=result.get("failed", 0),
+                at=result.get("at", "")))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run the supplier stock watchdog")
+    parser.add_argument("--full", action="store_true",
+                        help="check the ENTIRE linked catalogue in concurrent batches")
     parser.add_argument("--nightly", action="store_true",
-                        help="deep audit: re-check every due link (02:00 local)")
+                        help="deep audit: alias for a full catalogue sweep")
+    parser.add_argument("--workers", type=int, default=0,
+                        help="concurrent supplier workers for --full (default 6)")
     parser.add_argument("--no-state", action="store_true",
                         help="do not read/write the per-URL cooldown state file")
     args = parser.parse_args(argv)
@@ -66,17 +76,13 @@ def main(argv=None):
         state_used = supplier_watchdog.load_state()
 
     try:
-        if args.nightly:
+        if args.full or args.nightly:
             try:
-                max_products = int(os.environ.get("SUPPLIER_WATCHDOG_NIGHTLY_MAX", "400") or 400)
+                workers = int(args.workers or os.environ.get("SUPPLIER_WATCHDOG_WORKERS", "6") or 6)
             except (TypeError, ValueError):
-                max_products = 400
-            try:
-                links = int(os.environ.get("SUPPLIER_WATCHDOG_NIGHTLY_LINKS", "200") or 200)
-            except (TypeError, ValueError):
-                links = 200
-            result = supplier_watchdog.nightly_sweep(
-                max_products=max_products, min_interval_seconds=0, link_limit=links)
+                workers = 6
+            result = supplier_watchdog.full_catalogue_sweep(
+                workers=workers, max_products=None, logger=logging.getLogger("supplier"))
         else:
             try:
                 batch = int(os.environ.get("SUPPLIER_WATCHDOG_BATCH", "4") or 4)
@@ -102,8 +108,8 @@ def main(argv=None):
     # and the Render scheduler sends them within its five-minute tick —
     # the claim stamp in supplier_alerts keeps the two from double-sending.
     try:
-        import supplier_alerts
-        alerts = supplier_alerts.drain_pending_alerts()
+        import supplier_stock_alerts
+        alerts = supplier_stock_alerts.send_pending_email()
         result = {**result, "alertsEmailed": int(alerts.get("count") or 0),
                   "alertsPending": int(alerts.get("pending") or 0)}
         print("supplier stock alerts: emailed={} pending={} ({})".format(
@@ -123,7 +129,9 @@ def main(argv=None):
     if summary_path:
         try:
             with open(summary_path, "a", encoding="utf-8") as fh:
-                fh.write("### " + ("Nightly deep audit" if args.nightly else "Live update") + "\n\n")
+                label = ("Full catalogue sweep" if (args.full or args.nightly)
+                         else "Live update")
+                fh.write("### " + label + "\n\n")
                 fh.write("```\n" + line + "\n```\n")
         except Exception:
             pass

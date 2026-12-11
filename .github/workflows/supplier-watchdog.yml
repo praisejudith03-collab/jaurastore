@@ -1,24 +1,36 @@
-# Supplier stock watchdog: live updates every 20 minutes, deep audit nightly.
+# Supplier stock watchdog: FULL-catalogue sweep every 20 minutes.
+#
+# Owner directive 2026-12-11: timely, accurate supplier alerts. Every
+# scheduled run checks the WHOLE linked catalogue (mainSupplierUrl plus every
+# variantSupplierUrls entry) in bounded concurrent batches, and emails each
+# three-way change (went out of stock / stock reduced / back in stock)
+# immediately. Nothing waits for a once-a-day digest.
 #
 # The Render web service is kept for serving the shop and its small in-process
 # maintenance loop; this workflow is the supplier watchdog's home. GitHub
 # Actions is the scheduler, so no extra Render instance-hours or worker memory
 # are spent on supplier polling.
 #
-#   * LIVE (every 20 minutes, :05/:25/:45): at most two unique supplier URLs,
-#     one-hour per-URL cooldown. A fresh Actions process restores the cooldown
-#     state from the Actions cache so the rotation advances across the whole
-#     linked catalogue instead of re-reading the same first two products.
+#   * LIVE (every 20 minutes, :05/:25/:45): every product with a supplier URL,
+#     no per-URL cooldown. Bounded workers make a slow supplier unable to stall
+#     the catalogue behind it.
 #   * DEEP AUDIT (01:00 UTC = 02:00 Africa/Porto-Novo, the shop's UTC+1 local
-#     server clock): no cooldown, every linked product re-checked with the
-#     configured nightly budget. The catalog drift watchdog also runs at that
-#     hour from catalog-watchdog.yml, so the full catalogue is audited nightly.
+#     server clock): the same full sweep. The catalog drift watchdog also runs
+#     at that hour from catalog-watchdog.yml.
+#
+# Two ways to run it, chosen automatically:
+#   * SUPPLIER_WATCHDOG_ENDPOINT (repository variable) set -> POST the
+#     authenticated https://jaurastore.com.ng/api/admin/watchdog/run endpoint
+#     with the WATCHDOG_TOKEN secret. This is the externally-pinged path.
+#   * variable absent -> run tools/supplier_sync.py --full on the runner (the
+#     default; needs the Supabase secrets below).
 #
 # It needs the repository secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
 # (Settings -> Secrets and variables -> Actions). They are never printed.
-# Optional, for emailing supplier low/out alerts straight from this run:
+# Optional, for emailing supplier changes straight from this run:
 # RESEND_API_KEY (or BREVO_API_KEY) + MAIL_FROM secrets. Without them the
-# alerts stay queued in Supabase and the Render scheduler emails them.
+# alerts stay queued in Supabase and the Render scheduler emails them within
+# its five-minute tick.
 name: Supplier watchdog
 
 on:
@@ -31,10 +43,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "light = two links, nightly = whole linked catalogue"
+        description: "full = whole linked catalogue (recommended), light = legacy two-link batch"
         type: choice
-        default: light
-        options: [light, nightly]
+        default: full
+        options: [full, light]
 
 permissions:
   contents: read
@@ -52,19 +64,23 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       SUPPLIER_WATCHDOG_STATE: .supplier-watchdog-state.json
-      # A light run is two links; the nightly budget is bounded well below the
-      # job timeout (each URL has its own 8s fetch timeout).
+      # Full sweep concurrency: 6 supplier fetches/syncs at a time. Each URL
+      # still has its own 8s timeout and byte cap, and a URL shared by many
+      # products/variants is fetched once.
+      SUPPLIER_WATCHDOG_WORKERS: "6"
       SUPPLIER_WATCHDOG_BATCH: "4"
       SUPPLIER_WATCHDOG_MIN_INTERVAL: "3600"
-      SUPPLIER_WATCHDOG_NIGHTLY_MAX: "400"
-      SUPPLIER_WATCHDOG_NIGHTLY_LINKS: "200"
-      # Supplier low/out email alerts -> ADMIN_EMAIL (jaurastore@gmail.com
-      # unless the repo secret overrides it). Empty secrets are fine: the
-      # drain is a no-op here and Render sends instead.
+      # Supplier change emails -> ADMIN_EMAIL (jaurastore@gmail.com unless the
+      # repo secret overrides it). Empty secrets are fine: the drain is a no-op
+      # here and Render sends instead.
       ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
       MAIL_FROM: ${{ secrets.MAIL_FROM }}
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+      # Optional externally-pinged endpoint path. Leave the variable unset to
+      # run the watchdog on this runner instead.
+      WATCHDOG_ENDPOINT_URL: ${{ vars.SUPPLIER_WATCHDOG_ENDPOINT }}
+      WATCHDOG_TOKEN: ${{ secrets.WATCHDOG_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -78,29 +94,43 @@ jobs:
           path: .supplier-watchdog-state.json
           key: supplier-watchdog-state-${{ github.run_id }}
           restore-keys: supplier-watchdog-state-
-      - name: Run the supplier watchdog
+      - name: Run the supplier watchdog (full catalogue)
         id: sync
         env:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           DISPATCH_MODE: ${{ inputs.mode }}
         run: |
           set -o pipefail
-          if [ -n "$EVENT_SCHEDULE" ] && [ "$EVENT_SCHEDULE" = "0 1 * * *" ]; then
-            MODE=nightly
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            MODE="${DISPATCH_MODE:-light}"
+          if [ -n "${WATCHDOG_ENDPOINT_URL}" ]; then
+            if [ -z "${WATCHDOG_TOKEN}" ]; then
+              echo "SUPPLIER_WATCHDOG_ENDPOINT is set but the WATCHDOG_TOKEN secret is empty." | tee supplier-watchdog.log
+              exit 1
+            fi
+            echo "Triggering the authenticated watchdog endpoint (full catalogue): ${WATCHDOG_ENDPOINT_URL}"
+            HTTP=$(curl -sS --max-time 120 -o watchdog-response.json -w '%{http_code}' \
+              -X POST "${WATCHDOG_ENDPOINT_URL}" \
+              -H "Authorization: Bearer ${WATCHDOG_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d '{"mode":"full"}' 2>&1 | tee supplier-watchdog.log)
+            echo "endpoint HTTP ${HTTP}"
+            cat watchdog-response.json | tee -a supplier-watchdog.log
+            case "${HTTP}" in
+              200|202) ;;
+              *) echo "The watchdog endpoint rejected the run (HTTP ${HTTP})."; exit 1 ;;
+            esac
           else
-            MODE=light
+            MODE=full
+            if [ "${DISPATCH_MODE:-}" = "light" ]; then
+              MODE=light
+            fi
+            echo "Supplier watchdog mode: ${MODE}"
+            ARGS="--full"
+            if [ "${MODE}" = "light" ]; then
+              ARGS=""
+            fi
+            timeout --signal=TERM --kill-after=15s 45m \
+              python3 tools/supplier_sync.py ${ARGS} 2>&1 | tee supplier-watchdog.log
           fi
-          ARGS=""
-          BUDGET="20m"
-          if [ "$MODE" = "nightly" ]; then
-            ARGS="--nightly"
-            BUDGET="45m"
-          fi
-          echo "Supplier watchdog mode: $MODE"
-          timeout --signal=TERM --kill-after=15s "$BUDGET" \
-            python3 tools/supplier_sync.py $ARGS 2>&1 | tee supplier-watchdog.log
       - name: Save the supplier cooldown state
         if: always()
         uses: actions/cache/save@v4
@@ -112,7 +142,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: supplier-watchdog-log
-          path: supplier-watchdog.log
+          path: |
+            supplier-watchdog.log
+            watchdog-response.json
           if-no-files-found: ignore
           retention-days: 14
       - name: Open or update the alert issue

@@ -36,9 +36,11 @@ import json
 import math
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import catalog as catalog_mod
@@ -82,6 +84,20 @@ SUPPLIER_BUFFER_MIN_QTY = max(1, int(os.environ.get("SUPPLIER_BUFFER_MIN_QTY", "
 # additional guard for shared links used by multiple products.
 _last_checked: Dict[str, float] = {}
 _url_cache: Dict[str, Tuple[float, str]] = {}
+# A full-catalogue sweep fetches many supplier pages in parallel. The lock
+# protects the shared cache; the in-flight map ensures two workers asking for
+# the same URL trigger ONE request while the others wait for its result.
+_url_lock = threading.Lock()
+_url_inflight: Dict[str, threading.Event] = {}
+_price_lock = threading.RLock()
+_sweep_lock = threading.Lock()
+_sweep_state: Dict[str, Any] = {
+    "running": False,
+    "startedAt": "",
+    "finishedAt": "",
+    "last": {},
+    "error": "",
+}
 _last_summary: Dict[str, Any] = {
     "at": "",
     "checked": 0,
@@ -766,26 +782,54 @@ def parse_supplier_variants(text: str, jaura_labels: Iterable[str] = ()) -> List
 
 
 def fetch_url(url: str) -> str:
+    """Fetch one supplier page, cached and de-duplicated across workers.
+
+    A full-catalogue sweep sends several product workers at the same page when
+    variants share a link. The in-flight map makes that ONE network request:
+    the first worker fetches, the rest wait for its result. The cache lock is
+    never held across the network call, so unrelated suppliers still download
+    in parallel.
+    """
     url = _clean_url(url)
     if not url:
         return ""
-    cached = _url_cache.get(url)
-    if cached and cached[0] > time.time():
-        return cached[1]
-    # SSRF safeguards (security.safe_fetch_text): https only, every resolved
-    # IP must be public (no loopback/private/link-local/metadata targets - a
-    # supplier URL is owner-entered, so it is never fully trusted), with the
-    # hard timeout and size cap below. A blocked or oversized target raises
-    # UnsafeURLError (a ValueError), which callers already treat as a fetch
-    # failure and report as a warning.
-    import security
-    text = security.safe_fetch_text(
-        url, timeout=FETCH_TIMEOUT, max_bytes=MAX_BYTES,
-        headers={"User-Agent": USER_AGENT,
-                 "Accept": "text/html,application/json;q=0.9,*/*;q=0.8"})
-    if len(_url_cache) > 128:
-        _url_cache.clear()
-    _url_cache[url] = (time.time() + CACHE_TTL_SECONDS, text)
+    with _url_lock:
+        cached = _url_cache.get(url)
+        if cached and cached[0] > time.time():
+            return cached[1]
+        waiter = _url_inflight.get(url)
+        if waiter is None:
+            waiter = threading.Event()
+            _url_inflight[url] = waiter
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        # Bounded: a dead owner can never leave this worker hanging.
+        waiter.wait(timeout=FETCH_TIMEOUT + 10)
+        with _url_lock:
+            cached = _url_cache.get(url)
+        return cached[1] if cached and cached[0] > time.time() else ""
+    try:
+        # SSRF safeguards (security.safe_fetch_text): https only, every
+        # resolved IP must be public (no loopback/private/link-local/metadata
+        # targets - a supplier URL is owner-entered, so it is never fully
+        # trusted), with the hard timeout and size cap below. A blocked or
+        # oversized target raises UnsafeURLError (a ValueError), which callers
+        # already treat as a fetch failure and report as a warning.
+        import security
+        text = security.safe_fetch_text(
+            url, timeout=FETCH_TIMEOUT, max_bytes=MAX_BYTES,
+            headers={"User-Agent": USER_AGENT,
+                     "Accept": "text/html,application/json;q=0.9,*/*;q=0.8"})
+    finally:
+        with _url_lock:
+            _url_inflight.pop(url, None)
+        waiter.set()
+    with _url_lock:
+        if len(_url_cache) > 128:
+            _url_cache.clear()
+        _url_cache[url] = (time.time() + CACHE_TTL_SECONDS, text)
     return text
 
 
@@ -1161,50 +1205,98 @@ def _save_supplier_status(p: Dict[str, Any], status: str,
         return False, warnings
 
 
+def _supplier_url_for(p: Dict[str, Any], option: str = "") -> str:
+    """The supplier link that produced one reading (option URL first)."""
+    try:
+        if option:
+            own = option_supplier_urls_for(p, option)
+            if own:
+                return own[0]
+        main = main_supplier_urls(p)
+        if main:
+            return main[0]
+    except Exception:
+        pass
+    return ""
+
+
 def _record_stock_alerts(p: Dict[str, Any], readings) -> None:
-    """Queue owner email alerts for confident low/out readings. Never raises.
+    """Record supplier observations for BOTH alert pipelines. Never raises.
 
     ``readings`` is a list of ``(option, supplier_qty, flagged)`` using the
     supplier's RAW quantity — never a buffered would-be shop quantity — so
     "supplier has 3 left" in the email is the number the supplier printed.
     Shop stock is included for context only; nothing here writes it.
 
-    Only ACTIVE, IN-STOCK items are alerted on. The listing is re-read here,
-    because ``p`` was picked minutes before the supplier page was fetched and
-    the owner may have hidden or zeroed the item in the meantime. A reading
-    for an item (or variant) the shop is not selling is already handled, so
-    it is never queued for email.
+    Two ledgers are fed on purpose:
+
+    * ``supplier_alerts`` keeps the long-standing low/out badge + "seen"
+      state for the Admin Supplier Alerts page (only ACTIVE, IN-STOCK items,
+      because an item the shop is not selling is already handled);
+    * ``supplier_stock_alerts`` records the three-way CHANGE history (went out
+      of stock / reduced / back in stock) for every live product, including a
+      product the shop has run down to zero — its supplier restocking is news
+      the owner asked to hear.
+
+    The listing is re-read here because ``p`` was picked minutes before the
+    supplier page was fetched, and the owner may have hidden or zeroed the item
+    in the meantime.
     """
     try:
         import supplier_alerts
+        import supplier_stock_alerts
         pid = str(p.get("id") or "")
         listing = catalog_mod.supplier_alert_listing(pid)
         if not isinstance(listing, dict):
             return                      # deleted, or unreadable: nothing to tell
         option_stock = listing.get("optionStock") if isinstance(listing.get("optionStock"), dict) else {}
-        observations = []
+        email_observations = []
+        change_observations = []
+        live = False
+        try:
+            live = bool(catalog_mod.is_live_product(listing))
+        except Exception:
+            live = False
         for option, qty, flagged in readings or []:
-            if not catalog_mod.supplier_alert_sellable(listing, option):
-                continue
-            if option:
-                shop_stock = option_stock.get(option)
+            option_text = str(option or "")
+            if option_text:
+                shop_stock = option_stock.get(option_text)
             else:
                 shop_stock = catalog_mod.stock_of(listing)
             try:
                 shop_stock = int(float(shop_stock)) if shop_stock is not None else None
             except (TypeError, ValueError):
                 shop_stock = None
-            observations.append({
-                "product_id": pid,
-                "product_name": str(p.get("name") or ""),
-                "sku": str(p.get("sku") or ""),
-                "option": str(option or ""),
-                "supplier_qty": qty,
-                "flagged": bool(flagged),
-                "shop_stock": shop_stock,
-            })
-        if observations:
-            supplier_alerts.record_observations(observations)
+            try:
+                sellable = bool(catalog_mod.supplier_alert_sellable(listing, option_text))
+            except Exception:
+                sellable = False
+            if sellable:
+                email_observations.append({
+                    "product_id": pid,
+                    "product_name": str(p.get("name") or ""),
+                    "sku": str(p.get("sku") or ""),
+                    "option": option_text,
+                    "supplier_qty": qty,
+                    "flagged": bool(flagged),
+                    "shop_stock": shop_stock,
+                })
+            if live:
+                change_observations.append({
+                    "product_id": pid,
+                    "product_name": str(p.get("name") or ""),
+                    "sku": str(p.get("sku") or ""),
+                    "variant": option_text,
+                    "variant_key": option_text,
+                    "supplier_qty": qty,
+                    "flagged": bool(flagged),
+                    "shop_stock": shop_stock,
+                    "supplier_url": _supplier_url_for(listing or p, option_text),
+                })
+        if email_observations:
+            supplier_alerts.record_observations(email_observations)
+        if change_observations:
+            supplier_stock_alerts.record_readings(change_observations)
     except Exception:
         pass
 
@@ -1437,7 +1529,18 @@ def _watch_prices(p: Dict[str, Any], observed: Dict[str, Optional[float]],
     """Compare this run's supplier prices with the last ones we remembered.
 
     Only warns - the shop's own retail price is never rewritten by a supplier
-    page. Rises are urgent (margin squeeze); drops are worth knowing too."""
+    page. Rises are urgent (margin squeeze); drops are worth knowing too.
+
+    The price book is one shared in-process dict persisted as one JSON row, so
+    concurrent sweep workers are serialized here; otherwise two products
+    observed at the same moment would overwrite each other's last-seen price.
+    """
+    with _price_lock:
+        _watch_prices_unlocked(p, observed, warnings)
+
+
+def _watch_prices_unlocked(p: Dict[str, Any], observed: Dict[str, Optional[float]],
+                           warnings: List[Dict[str, Any]]) -> None:
     clean = {str(k): v for k, v in (observed or {}).items()
              if v is not None and float(v) > 0}
     if not clean:
@@ -1672,3 +1775,236 @@ def nightly_sweep(logger=None, max_products: Optional[int] = None,
             link_limit = 200
     return _run_scheduled_batch(cap, min_interval_seconds, link_limit,
                                 logger=logger, label="supplier nightly batch")
+
+
+# --------------------------------------------------------- full-catalogue sweep
+# The owner's 2026-12-11 directive: every scheduled run must process the WHOLE
+# linked catalogue (mainSupplierUrl + every variantSupplierUrl), in bounded
+# concurrent workers, so no product waits days for its turn. The older `tick`
+# stays for deployments that deliberately pace two links per five-minute tick;
+# `full_catalogue_sweep` is what the 20-minute GitHub Actions run, the
+# authenticated `/api/admin/watchdog/run` endpoint and the Admin
+# "Check Supplier Stock Now" button call.
+DEFAULT_FULL_WORKERS = 6
+DEFAULT_FULL_BATCH = 12
+
+
+def _chunks(items: List[Any], size: int) -> Iterable[List[Any]]:
+    size = max(1, int(size or 1))
+    for index in range(0, len(items), size):
+        yield items[index:index + size]
+
+
+def _candidate_products() -> List[Dict[str, Any]]:
+    """Every non-deleted product that has at least one supplier URL."""
+    products = catalog_mod.merged(include_hidden=True) or []
+    try:
+        dead_ids = catalog_mod.deleted_product_ids()
+    except Exception:
+        dead_ids = set()
+    out = []
+    for row in products:
+        if not isinstance(row, dict):
+            continue
+        pid = str(row.get("id") or "").strip()
+        if not pid or pid in dead_ids:
+            continue
+        try:
+            if product_supplier_urls(row):
+                out.append(row)
+        except Exception:
+            continue
+    return out
+
+
+def _prefetch_url(url: str) -> str:
+    """Fetch (or return the cached copy of) one supplier URL. Never raises."""
+    try:
+        return fetch_url(url)
+    except Exception as exc:  # a broken supplier page is reported per product
+        print(f"[supplier] prefetch skipped: {type(exc).__name__}: {str(exc)[:160]}")
+        return ""
+
+
+def _sync_one(product: Dict[str, Any]) -> Tuple[bool, List[Dict[str, Any]]]:
+    """Sync one product with its own try/except so a batch never dies."""
+    try:
+        return sync_product(product)
+    except Exception as exc:
+        return False, [_warning(product, "supplier_sync_exception",
+                                f"{type(exc).__name__}: {str(exc)[:300]}")]
+
+
+def full_catalogue_sweep(workers: int = DEFAULT_FULL_WORKERS,
+                         batch_size: int = DEFAULT_FULL_BATCH,
+                         max_products: Optional[int] = None,
+                         logger=None, force: bool = False) -> Dict[str, Any]:
+    """Check the ENTIRE linked catalogue, in bounded concurrent batches.
+
+    * every product/variant supplier URL is fetched once, even when several
+      products share it;
+    * each batch prefetches its unique URLs with ``workers`` threads, then
+      syncs its products with the same bound, so a slow supplier cannot stall
+      the products behind it;
+    * no product is silently skipped: the summary carries the candidate count,
+      checked count and any per-product exceptions.
+
+    ``max_products`` is a diagnostic cap only; the scheduled runs leave it
+    unset so the whole catalogue is covered. ``force`` lets the authenticated
+    Admin/cron endpoint run even when supplier polling is disabled on the web
+    process (the Render blueprint sets SUPPLIER_WATCHDOG_ENABLED=0 to keep the
+    five-minute scheduler from polling; the explicit endpoint must still work).
+    """
+    global _last_summary
+    started = time.time()
+    if not force and not enabled():
+        _last_summary = {**_last_summary, "at": _now(), "mode": "full",
+                         "checked": 0, "links": 0, "updated": 0,
+                         "warnings": 0, "locked": 0}
+        return dict(_last_summary)
+    try:
+        products = _candidate_products()
+    except Exception as exc:
+        _last_summary = {"at": _now(), "mode": "full", "checked": 0, "links": 0,
+                         "updated": 0, "warnings": 1, "locked": 0,
+                         "lastError": str(exc)[:200]}
+        return dict(_last_summary)
+    total_candidates = len(products)
+    if max_products:
+        try:
+            products = products[:max(1, int(max_products))]
+        except (TypeError, ValueError):
+            pass
+    try:
+        workers = max(1, min(16, int(workers or DEFAULT_FULL_WORKERS)))
+    except (TypeError, ValueError):
+        workers = DEFAULT_FULL_WORKERS
+    try:
+        batch_size = max(1, int(batch_size or DEFAULT_FULL_BATCH))
+    except (TypeError, ValueError):
+        batch_size = DEFAULT_FULL_BATCH
+
+    checked = updated = 0
+    warnings: List[Dict[str, Any]] = []
+    fetched_links = set()
+    failed_products: List[str] = []
+    batches = 0
+    for batch in _chunks(products, batch_size):
+        batches += 1
+        urls: List[str] = []
+        for product in batch:
+            for url in product_supplier_urls(product):
+                if url not in fetched_links and url not in urls:
+                    urls.append(url)
+        if urls:
+            # Prefetch concurrently: parse+sync then reads a warm cache, so the
+            # network wait (the real cost) is shared instead of serialized.
+            with ThreadPoolExecutor(max_workers=min(workers, len(urls)),
+                                    thread_name_prefix="supplier-fetch") as pool:
+                list(pool.map(_prefetch_url, urls))
+            fetched_links.update(urls)
+        # Sync concurrently too. Shared alert/price ledgers are lock-protected
+        # inside their modules, and every product writes only its own row.
+        with ThreadPoolExecutor(max_workers=min(workers, len(batch)),
+                                thread_name_prefix="supplier-sync") as pool:
+            results = list(pool.map(_sync_one, batch))
+        for product, (ok, product_warnings) in zip(batch, results):
+            checked += 1
+            if ok:
+                updated += 1
+            else:
+                failed_products.append(str(product.get("id") or ""))
+            warnings.extend(product_warnings or [])
+
+    _save_warnings(warnings)
+    try:
+        locked = sum(1 for row in products if is_locked_out(row))
+    except Exception:
+        locked = 0
+    duration = round(max(0.0, time.time() - started), 2)
+    _last_summary = {
+        "at": _now(),
+        "mode": "full",
+        "total": total_candidates,
+        "processed": len(products),
+        "checked": checked,
+        "links": len(fetched_links),
+        "updated": updated,
+        "warnings": len(warnings),
+        "locked": locked,
+        "failed": len(failed_products),
+        "failedIds": failed_products[:50],
+        "batches": batches,
+        "workers": workers,
+        "durationSeconds": duration,
+        "lastError": "",
+    }
+    if logger:
+        logger.info(
+            "supplier full sweep: products=%s/%s links=%s updated=%s warnings=%s "
+            "failed=%s batches=%s in %.1fs", checked, total_candidates,
+            len(fetched_links), updated, len(warnings), len(failed_products),
+            batches, duration)
+    return dict(_last_summary)
+
+
+def _run_full_sweep_and_email(**kwargs) -> Dict[str, Any]:
+    result = full_catalogue_sweep(**kwargs)
+    try:
+        import supplier_stock_alerts
+        emailed = supplier_stock_alerts.send_pending_email()
+        result = {**result, "alertsEmailed": int(emailed.get("count") or 0),
+                  "alertsPending": int(emailed.get("pending") or 0)}
+    except Exception as exc:                     # never fail a sweep on mail
+        result = {**result, "alertsEmailError": f"{type(exc).__name__}: {str(exc)[:200]}"}
+    return result
+
+
+def start_full_sweep(**kwargs) -> Dict[str, Any]:
+    """Start a full sweep on a daemon thread; return immediately.
+
+    The authenticated `/api/admin/watchdog/run` endpoint uses this so an
+    external cron ping never holds an HTTP worker for minutes. The Admin
+    button can pass ``wait_seconds`` to :func:`sweep_status` afterwards.
+    """
+    with _sweep_lock:
+        if _sweep_state.get("running"):
+            return {"started": False, "reason": "already running",
+                    "state": dict(_sweep_state)}
+        _sweep_state.update(running=True, startedAt=_now(), finishedAt="",
+                            error="", last={})
+    def _runner():
+        try:
+            result = _run_full_sweep_and_email(**kwargs)
+            _sweep_state.update(last=result, error="")
+        except Exception as exc:                 # pragma: no cover - defensive
+            _sweep_state.update(error=f"{type(exc).__name__}: {str(exc)[:300]}")
+        finally:
+            _sweep_state.update(running=False, finishedAt=_now())
+
+    thread = threading.Thread(target=_runner, name="supplier-full-sweep",
+                              daemon=True)
+    thread.start()
+    return {"started": True, "state": sweep_status()}
+
+
+def sweep_status() -> Dict[str, Any]:
+    """Current/last full-sweep state for the Admin panel and cron response."""
+    state = dict(_sweep_state)
+    state["summary"] = dict(_last_summary)
+    try:
+        import supplier_stock_alerts
+        state["alertCounts"] = supplier_stock_alerts.counts()
+    except Exception:
+        state["alertCounts"] = {}
+    return state
+
+
+def wait_for_sweep(seconds: float = 20.0) -> Dict[str, Any]:
+    """Wait (bounded) for the running sweep, then return :func:`sweep_status`."""
+    deadline = time.time() + max(0.0, min(45.0, float(seconds or 0)))
+    while time.time() < deadline:
+        if not _sweep_state.get("running"):
+            break
+        time.sleep(0.25)
+    return sweep_status()
