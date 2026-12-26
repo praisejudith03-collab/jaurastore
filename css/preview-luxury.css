@@ -1,0 +1,619 @@
+/* ============================================================================
+   Jaura Store — WARM LUXURY PREVIEW (prototype layer, branch-only)
+   ----------------------------------------------------------------------------
+   Loaded AFTER css/style.css on index.html + shop.html only. Every rule is
+   scoped to body.ja-lux-preview, so removing the two <link>/<script> tags
+   (see PREVIEW_LUXURY_NOTES.md) reverts the storefront byte-for-byte.
+   No core JS is changed: cart/bag, NGN/CFA toggle, search, wishlist,
+   account and routing all stay exactly as js/store.js / js/app.js ship them.
+   Butterflies, the welcome popup and review widgets are hidden here (and
+   stripped by js/preview-luxury.js) rather than deleted from core files.
+   ============================================================================ */
+
+/* ---------- 1. Palette: mocha-espresso page, taupe cards, ivory + gold ---- */
+body.ja-lux-preview {
+  --ja-bg: #231e1b;
+  --ja-card: #2f2824;
+  --ja-cocoa: #3b2a22;
+  --ja-gold: #d4af6a;
+  --ja-gold-deep: #b9975b;
+  --ja-ivory: #f9f5ee;
+  --ja-line: rgba(212, 175, 106, 0.28);
+  --purple: #b9975b;          /* legacy var()s that painted purple now read gold */
+  --mauve: #d4af6a;
+  --gold: #d4af6a;
+  --champagne: #d4af6a;
+  color: var(--ja-ivory);
+  background:
+    radial-gradient(1100px 620px at 12% -6%, rgba(212, 175, 106, 0.16), transparent 62%),
+    radial-gradient(900px 560px at 92% 8%, rgba(150, 102, 62, 0.22), transparent 58%),
+    radial-gradient(760px 620px at 50% 112%, rgba(212, 175, 106, 0.08), transparent 62%),
+    #231e1b;
+  background-attachment: fixed;
+}
+/* (shop page uses the same body rule above — no separate override) */
+
+/* Headings / body copy on the dark ground */
+body.ja-lux-preview h1,
+body.ja-lux-preview h2,
+body.ja-lux-preview h3,
+body.ja-lux-preview .section-head h2,
+body.ja-lux-preview .serif-title { color: var(--ja-ivory); }
+body.ja-lux-preview p,
+body.ja-lux-preview li { color: inherit; }
+body.ja-lux-preview .kicker { color: var(--ja-gold); }
+body.ja-lux-preview .crumbs,
+body.ja-lux-preview .crumbs a { color: #cbbfa9; }
+body.ja-lux-preview .shop-title { color: var(--ja-ivory); }
+body.ja-lux-preview a:hover { color: var(--ja-gold); }
+body.ja-lux-preview ::selection { background: #d4af6a; color: #1a1512; }
+
+/* Header: dark mocha glass, gold hairline. The logo JPG is cream-backed, so
+   it sits on an intentional ivory chip instead of a floating pale rectangle. */
+body.ja-lux-preview .header {
+  background: rgba(35, 30, 27, 0.94) !important;
+  border-bottom: 1px solid var(--ja-line) !important;
+  backdrop-filter: blur(16px);
+}
+body.ja-lux-preview .logo img {
+  background: #f9f5ee;
+  border-radius: 12px;
+  padding: 4px 10px;
+  box-sizing: content-box;
+}
+body.ja-lux-preview .icon-btn { color: var(--ja-ivory); }
+body.ja-lux-preview .icon-btn:hover { color: var(--ja-gold); }
+body.ja-lux-preview .icon-btn svg { stroke: currentColor; }
+body.ja-lux-preview .badge-count {
+  background: var(--ja-gold) !important;
+  color: #1a1512 !important;
+  border-color: var(--ja-gold) !important;
+}
+body.ja-lux-preview .nav-left a,
+body.ja-lux-preview .au-link { color: var(--ja-ivory); }
+body.ja-lux-preview .au-menu { background: #231e1b !important; color: var(--ja-ivory); }
+body.ja-lux-preview .au-menu .au-link { color: var(--ja-ivory); border-bottom-color: var(--ja-line); }
+
+/* One clean, static Benin delivery strip (the live conv-bar line from
+   store.js, parked in the centre instead of marqueeing duplicates). */
+body.ja-lux-preview .conv-bar {
+  background: linear-gradient(90deg, #241c17, #3b2a22 50%, #241c17) !important;
+  color: var(--ja-ivory) !important;
+  height: auto !important;
+  min-height: 36px;
+  border-bottom: 1px solid var(--ja-line) !important;
+}
+body.ja-lux-preview .conv-track {
+  animation: none !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 36px;
+  justify-content: center;
+  align-items: center;
+  padding: 7px 14px;
+  box-sizing: border-box;
+}
+body.ja-lux-preview .conv-track span {
+  display: none !important;              /* JS paints the line 4x for the marquee */
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ja-ivory) !important;
+  font-size: 12px;
+}
+body.ja-lux-preview .conv-track span:first-child { display: block !important; }
+
+/* ---------- 4. Tactile cocoa & gold buttons (sinking press) --------------- */
+body.ja-lux-preview .btn,
+body.ja-lux-preview .btn-pill,
+body.ja-lux-preview .btn-line,
+body.ja-lux-preview .btn-ghost,
+body.ja-lux-preview .cat-pill,
+body.ja-lux-preview .filter-link,
+body.ja-lux-preview .tabs button,
+body.ja-lux-preview .shop-filter-btn {
+  background: #3b2a22 !important;
+  color: #f9f5ee !important;
+  border: 1px solid rgba(212, 175, 106, 0.45) !important;
+  border-radius: 999px !important;
+  box-shadow: 0 4px 0 #17100c, 0 12px 24px rgba(0, 0, 0, 0.35) !important;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.18s ease, color 0.18s ease !important;
+}
+body.ja-lux-preview .btn:hover,
+body.ja-lux-preview .btn-pill:hover,
+body.ja-lux-preview .cat-pill:hover,
+body.ja-lux-preview .filter-link:hover {
+  background: #4a3529 !important;
+  color: #f9f5ee !important;
+}
+body.ja-lux-preview .btn:active,
+body.ja-lux-preview .btn-pill:active,
+body.ja-lux-preview .cat-pill:active,
+body.ja-lux-preview .filter-link:active,
+body.ja-lux-preview .tabs button:active,
+body.ja-lux-preview .shop-filter-btn:active,
+body.ja-lux-preview .add-mini:not(:disabled):active,
+body.ja-lux-preview .ja-lux-btn-gold:active {
+  transform: translateY(2px) !important;
+  box-shadow: 0 2px 0 #17100c, 0 6px 14px rgba(0, 0, 0, 0.35) !important;
+}
+body.ja-lux-preview .btn-gold,
+body.ja-lux-preview .btn-purple,
+body.ja-lux-preview .btn-dark-pill,
+body.ja-lux-preview .ja-lux-btn-gold,
+body.ja-lux-preview .cat-pill.is-on,
+body.ja-lux-preview .filter-link.is-on,
+body.ja-lux-preview .tabs button.is-on {
+  background: #d4af6a !important;
+  color: #1a1512 !important;
+  border-color: #b9975b !important;
+  font-weight: 700;
+  box-shadow: 0 4px 0 #8a6d3b, 0 12px 24px rgba(0, 0, 0, 0.35) !important;
+}
+body.ja-lux-preview .btn-gold:hover,
+body.ja-lux-preview .btn-purple:hover,
+body.ja-lux-preview .btn-dark-pill:hover,
+body.ja-lux-preview .ja-lux-btn-gold:hover {
+  background: #e3c078 !important;
+  color: #1a1512 !important;
+}
+body.ja-lux-preview .btn-gold:active,
+body.ja-lux-preview .btn-purple:active,
+body.ja-lux-preview .btn-dark-pill:active,
+body.ja-lux-preview .ja-lux-btn-gold:active,
+body.ja-lux-preview .cat-pill.is-on:active {
+  transform: translateY(2px) !important;
+  box-shadow: 0 2px 0 #8a6d3b, 0 6px 14px rgba(0, 0, 0, 0.35) !important;
+}
+body.ja-lux-preview .btn:focus-visible,
+body.ja-lux-preview .add-mini:focus-visible,
+body.ja-lux-preview button:focus-visible,
+body.ja-lux-preview a:focus-visible {
+  outline: 2px solid #d4af6a;
+  outline-offset: 2px;
+}
+/* Card add-to-bag: gold primary. Sold-out buttons keep the shop's red
+   OUT-OF-STOCK styling from style.css (disabled is excluded on purpose). */
+body.ja-lux-preview .add-mini:not(:disabled) {
+  background: #d4af6a !important;
+  color: #1a1512 !important;
+  border: 1px solid #b9975b !important;
+  border-radius: 999px !important;
+  font-weight: 700;
+  box-shadow: 0 4px 0 #8a6d3b, 0 10px 20px rgba(0, 0, 0, 0.35) !important;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.18s ease !important;
+}
+body.ja-lux-preview .add-mini:not(:disabled):hover { background: #e3c078 !important; color: #1a1512 !important; }
+
+/* ---------- 3. Full-bleed rounded product cards + 3D depth ---------------- */
+body.ja-lux-preview .product-grid { perspective: 1000px; }
+body.ja-lux-preview .card {
+  background: #2f2824 !important;
+  border: 1px solid rgba(212, 175, 106, 0.28) !important;
+  border-radius: 20px !important;
+  overflow: hidden !important;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 12px 28px rgba(0, 0, 0, 0.38),
+    0 30px 60px rgba(0, 0, 0, 0.26) !important;
+  transition: transform 0.35s cubic-bezier(0.22, 0.61, 0.36, 1), box-shadow 0.35s ease, opacity 0.45s ease !important;
+  will-change: transform;
+}
+@media (hover: hover) {
+  body.ja-lux-preview .card:hover {
+    transform: translateY(-4px) rotateX(1deg) !important;
+    box-shadow:
+      0 2px 4px rgba(0, 0, 0, 0.45),
+      0 18px 38px rgba(0, 0, 0, 0.42),
+      0 38px 72px rgba(0, 0, 0, 0.30) !important;
+  }
+}
+body.ja-lux-preview .card.ja-lux-reveal { opacity: 0; transform: translateY(18px); }
+body.ja-lux-preview .card.ja-lux-reveal.is-in { opacity: 1; transform: translateY(0); }
+body.ja-lux-preview .card-media {
+  width: 100% !important;
+  aspect-ratio: 4 / 5 !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  background: #241e1a !important;
+  border-radius: 20px 20px 0 0 !important;
+}
+body.ja-lux-preview .card-media picture { display: contents; }
+body.ja-lux-preview .card-media img {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+body.ja-lux-preview .card-body {
+  padding: 14px 16px 16px !important;
+  background: linear-gradient(180deg, #2f2824, #29211d) !important;
+  color: #f9f5ee;
+}
+body.ja-lux-preview .card-cat { color: #d4af6a !important; }
+body.ja-lux-preview .card h3 a { color: #f9f5ee !important; }
+body.ja-lux-preview .card h3 a:hover { color: #d4af6a !important; }
+body.ja-lux-preview .price .now { color: #f9f5ee !important; }
+body.ja-lux-preview .price s { color: #cfa58d !important; }
+body.ja-lux-preview .wish-btn {
+  background: rgba(35, 30, 27, 0.78) !important;
+  color: #f9f5ee !important;
+  border: 1px solid rgba(212, 175, 106, 0.5) !important;
+  backdrop-filter: blur(6px);
+}
+body.ja-lux-preview .wish-btn.is-on { color: #d4af6a !important; }
+body.ja-lux-preview .pill.bestseller,
+body.ja-lux-preview .pill.new { background: #d4af6a !important; color: #1a1512 !important; }
+/* First-paint skeletons in the same dark key */
+body.ja-lux-preview .product-grid > i.ja-sk {
+  background: linear-gradient(90deg, #2f2824 25%, #3d332c 37%, #2f2824 63%) !important;
+  background-size: 400% 100% !important;
+  border-radius: 20px !important;
+}
+
+/* Category tiles + how-to-order strip in the same elevated key */
+body.ja-lux-preview .home-cat {
+  background: #2f2824 !important;
+  border: 1px solid rgba(212, 175, 106, 0.28) !important;
+  border-radius: 20px !important;
+  overflow: hidden;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35) !important;
+  color: #f9f5ee !important;
+}
+body.ja-lux-preview .how-bar { background: rgba(47, 40, 36, 0.55) !important; border-block: 1px solid rgba(212, 175, 106, 0.28); }
+body.ja-lux-preview .how-row b { color: #d4af6a !important; }
+body.ja-lux-preview .how-row span { color: #f9f5ee; }
+body.ja-lux-preview .just-arrow { color: #d4af6a !important; }
+body.ja-lux-preview .shop-banner {
+  border: 1px solid rgba(212, 175, 106, 0.28) !important;
+  border-radius: 20px !important;
+  overflow: hidden !important;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* Forms, drawers, search, bag: dark elevated surfaces, ivory text */
+body.ja-lux-preview input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+body.ja-lux-preview select,
+body.ja-lux-preview textarea {
+  background: #231e1b !important;
+  color: #f9f5ee !important;
+  border-color: rgba(212, 175, 106, 0.4) !important;
+}
+body.ja-lux-preview .search-box,
+body.ja-lux-preview .mini-cart,
+body.ja-lux-preview .filt-draw {
+  background: #2f2824 !important;
+  color: #f9f5ee !important;
+  border-color: rgba(212, 175, 106, 0.28) !important;
+}
+body.ja-lux-preview .search-hit { color: #f9f5ee !important; border-bottom-color: rgba(212, 175, 106, 0.2) !important; }
+body.ja-lux-preview .mini-row { border-bottom-color: rgba(212, 175, 106, 0.2) !important; }
+body.ja-lux-preview .mini-price,
+body.ja-lux-preview .mini-sub strong { color: #d4af6a !important; }
+body.ja-lux-preview .pager button,
+body.ja-lux-preview .pager a {
+  background: #3b2a22 !important;
+  color: #f9f5ee !important;
+  border-color: rgba(212, 175, 106, 0.4) !important;
+}
+body.ja-lux-preview .pager button.is-on,
+body.ja-lux-preview .pager a.is-on { background: #d4af6a !important; color: #1a1512 !important; }
+body.ja-lux-preview .toast {
+  background: #3b2a22 !important;
+  color: #f9f5ee !important;
+  border: 1px solid rgba(212, 175, 106, 0.5) !important;
+}
+
+/* Dock + footer */
+body.ja-lux-preview .dock {
+  background: rgba(35, 30, 27, 0.97) !important;
+  border-top: 1px solid rgba(212, 175, 106, 0.28) !important;
+}
+body.ja-lux-preview .dock a,
+body.ja-lux-preview .dock button { color: #f9f5ee !important; }
+body.ja-lux-preview .dock svg { stroke: #d4af6a !important; }
+body.ja-lux-preview .dock-badge { background: #d4af6a !important; color: #1a1512 !important; }
+body.ja-lux-preview .footer.au-footer {
+  background: #1b1613 !important;
+  color: #f9f5ee !important;
+  border-top: 1px solid rgba(212, 175, 106, 0.28) !important;
+}
+body.ja-lux-preview .footer.au-footer p,
+body.ja-lux-preview .footer.au-footer a { color: #d8cbb4 !important; }
+body.ja-lux-preview .au-footer h4 { color: #d4af6a !important; }
+body.ja-lux-preview .foot-copy { color: #a8977c !important; border-top-color: rgba(212, 175, 106, 0.28) !important; }
+body.ja-lux-preview .foot-wavez { opacity: 0.16; }
+body.ja-lux-preview .foot-logo img { background: #f9f5ee; border-radius: 12px; padding: 4px 10px; box-sizing: content-box; }
+
+/* ---------- 5. Clutter removed in the preview ------------------------------ */
+body.ja-lux-preview .header-flies,
+body.ja-lux-preview .hfly,
+body.ja-lux-preview .foot-flies,
+body.ja-lux-preview .ffly,
+body.ja-lux-preview .welcome-fly,
+body.ja-lux-preview .welcome-pop,
+body.ja-lux-preview .pdp-reviews,
+body.ja-lux-preview .card-rating,
+body.ja-lux-preview .rev-list,
+body.ja-lux-preview .rev-avg { display: none !important; }
+/* Belt-and-braces before preview JS strips the nodes: no video flash, no
+   duplicate best-seller rail under the new hero. */
+body.ja-lux-preview .home-promo-wrap,
+body.ja-lux-preview section.section-tight:has(.best-slide) { display: none !important; }
+
+/* Floating controls: smaller WhatsApp bubble parked above the dock, with the
+   currency pill re-spaced directly above it so neither covers card footers,
+   prices or filter pills. Both still hide behind the bag (style.css
+   body.mini-open rules are untouched). */
+body.ja-lux-preview .wa-float,
+body.ja-lux-preview[data-page="home"] .wa-float,
+body.ja-lux-preview[data-page="shop"] .wa-float {
+  width: 44px !important;
+  height: 44px !important;
+  right: 14px !important;
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important;
+  animation: none !important;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(41, 217, 107, 0.35) !important;
+}
+body.ja-lux-preview .wa-float::before,
+body.ja-lux-preview .wa-float::after { display: none !important; animation: none !important; }
+body.ja-lux-preview .wa-float svg { width: 24px !important; height: 24px !important; }
+body.ja-lux-preview .cur-float,
+body.ja-lux-preview[data-page="home"] .cur-float,
+body.ja-lux-preview[data-page="shop"] .cur-float {
+  right: 14px !important;
+  bottom: calc(140px + env(safe-area-inset-bottom, 0px)) !important;
+  background: #3b2a22 !important;
+  border-color: rgba(212, 175, 106, 0.5) !important;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.4) !important;
+}
+body.ja-lux-preview .cur-float button { color: #f9f5ee !important; }
+body.ja-lux-preview .cur-float button:hover:not(.is-on) { background: #4a3529 !important; }
+body.ja-lux-preview .cur-float button.is-on { background: #d4af6a !important; color: #1a1512 !important; }
+
+/* ---------- 2. Hero copy + swipeable 3D best-seller stack ------------------ */
+body.ja-lux-preview .home-hero-static {
+  background:
+    radial-gradient(760px 420px at 50% 0%, rgba(212, 175, 106, 0.14), transparent 65%),
+    transparent !important;
+}
+body.ja-lux-preview .home-hero-static h1 {
+  color: #f9f5ee !important;
+  animation: none !important;
+}
+body.ja-lux-preview .ja-lux-sub {
+  margin: 14px auto 0;
+  max-width: 560px;
+  font-size: clamp(15px, 2.4vw, 18px);
+  color: #d8cbb4;
+}
+body.ja-lux-preview .ja-lux-chip {
+  display: inline-flex;
+  margin-top: 18px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 175, 106, 0.45);
+  background: rgba(59, 42, 34, 0.85);
+  color: #e8d5ae;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ja-stack-mount {
+  --ja-card-w: min(322px, 82vw);
+  max-width: 640px;
+  margin: 30px auto 0;
+  text-align: center;
+}
+.ja-stack {
+  position: relative;
+  height: calc(var(--ja-card-w) * 1.25 + 176px);
+  perspective: 1200px;
+  touch-action: pan-y;
+  outline-offset: 4px;
+}
+.ja-stack-pedestal {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  width: min(340px, 86vw);
+  height: 26px;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(227, 192, 120, 0.95), rgba(150, 108, 55, 0.85) 55%, rgba(60, 42, 24, 0) 78%);
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+}
+.ja-stack-pedestal::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 9px;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(249, 245, 238, 0.75), transparent);
+}
+.ja-stack-card {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: var(--ja-card-w);
+  margin: 0;
+  background: #2f2824;
+  border: 1px solid rgba(212, 175, 106, 0.28);
+  border-radius: 20px;
+  overflow: hidden;
+  text-align: left;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), 0 24px 48px rgba(0, 0, 0, 0.45), 0 44px 80px rgba(0, 0, 0, 0.3);
+  transition: transform 0.5s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.4s ease;
+  will-change: transform;
+  transform-style: preserve-3d;
+}
+.ja-stack-card.is-front { box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5), 0 30px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(212, 175, 106, 0.18), 0 18px 44px rgba(212, 175, 106, 0.14); }
+.ja-stack-card.is-dragging { transition: none !important; }
+.ja-stack-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  overflow: hidden;
+  background: #241e1a;
+}
+.ja-stack-media picture { display: contents; }
+.ja-stack-media img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  padding: 0;
+}
+.ja-stack-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #d4af6a;
+  color: #1a1512;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  z-index: 2;
+}
+.ja-stack-wish {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(35, 30, 27, 0.78);
+  border: 1px solid rgba(212, 175, 106, 0.5);
+  color: #f9f5ee;
+  z-index: 3;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+.ja-stack-wish svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.ja-stack-wish.is-on { color: #d4af6a; }
+.ja-stack-wish.is-on svg { fill: currentColor; }
+.ja-stack-body { padding: 14px 16px 16px; background: linear-gradient(180deg, #2f2824, #29211d); }
+.ja-stack-cat {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #d4af6a;
+}
+.ja-stack-body h3 {
+  margin: 5px 0 6px;
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.ja-stack-body h3 a { color: #f9f5ee; }
+.ja-stack-body h3 a:hover { color: #d4af6a; }
+.ja-stack-body .price { font-size: 15px; }
+.ja-stack-body .price .now { color: #f9f5ee; font-size: 16px; }
+.ja-stack-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 12px 18px;
+  border-radius: 999px;
+  background: #d4af6a;
+  border: 1px solid #b9975b;
+  color: #1a1512 !important;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 0 #8a6d3b, 0 12px 24px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.18s ease;
+  cursor: pointer;
+}
+.ja-stack-cta:hover { background: #e3c078; }
+.ja-stack-cta:active { transform: translateY(2px); box-shadow: 0 2px 0 #8a6d3b, 0 6px 14px rgba(0, 0, 0, 0.35); }
+.ja-stack-cta:disabled { background: #7a2b22; border-color: #7a2b22; color: #fff !important; box-shadow: none; cursor: not-allowed; }
+.ja-stack-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 22px;
+}
+.ja-stack-arrow {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #3b2a22;
+  border: 1px solid rgba(212, 175, 106, 0.45);
+  color: #f9f5ee;
+  font-size: 20px;
+  line-height: 1;
+  box-shadow: 0 4px 0 #17100c, 0 10px 20px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  cursor: pointer;
+}
+.ja-stack-arrow:active { transform: translateY(2px); box-shadow: 0 2px 0 #17100c, 0 6px 14px rgba(0, 0, 0, 0.35); }
+.ja-stack-dots { display: flex; gap: 7px; align-items: center; }
+.ja-stack-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: rgba(212, 175, 106, 0.35);
+  cursor: pointer;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+.ja-stack-dot.is-on { width: 26px; background: #d4af6a; }
+.ja-stack-count { margin-top: 8px; font-size: 12px; letter-spacing: 0.16em; color: #cbbfa9; }
+.ja-stack-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #a8977c;
+}
+.ja-stack-hint.is-done { opacity: 0; }
+.ja-stack-note { margin-top: 14px; font-size: 12px; color: #a8977c; }
+
+/* Product page: main photo full-bleed in the same key (reviews stay hidden
+   by the clutter rules above; review data/handlers are untouched). */
+body.ja-lux-preview .pdp-img {
+  background: #241e1a !important;
+  border: 1px solid rgba(212, 175, 106, 0.28) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.42) !important;
+}
+body.ja-lux-preview .pdp-img img { object-fit: cover !important; padding: 0 !important; }
+
+/* Reduced motion: GPU transforms become instant swaps, no floats/pulses. */
+@media (prefers-reduced-motion: reduce) {
+  body.ja-lux-preview .card,
+  body.ja-lux-preview .btn,
+  body.ja-lux-preview .add-mini,
+  .ja-stack-card,
+  .ja-stack-cta,
+  .ja-stack-arrow { transition: none !important; animation: none !important; }
+  body.ja-lux-preview .card.ja-lux-reveal { opacity: 1; transform: none; }
+  body.ja-lux-preview .card:hover { transform: none !important; }
+  .ja-stack-hint { transition: none; }
+}
