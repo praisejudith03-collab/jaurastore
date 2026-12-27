@@ -1,7 +1,9 @@
 """Offline tests for the Google Sheets accounting boundary and calculations."""
 import datetime as dt
+import json
 import os
 import sys
+import urllib.parse
 
 import pytest
 
@@ -182,7 +184,13 @@ def test_sheet_order_row_keeps_order_facts_and_manual_cost_fields():
     row = google_sheets._order_row(order)
     assert row[:6] == ["2026-10-06", "JA-SHEET-001", "Amina Buyer",
                        "2× Body Lotion · Vanilla", "NGN", 45_000]
-    assert row[6:11] == ["", "", "", "", ""]
+    # Supplier cost, transport, net profit and batch stay blank: those are the
+    # owner's own cells (a formula or her typing), never the app's.
+    assert row[6:8] == ["", ""]
+    assert row[8:10] == ["", ""]
+    # The Notes column now says when a row still needs a real cost, so the
+    # sheet can never look complete while Money is waiting for it.
+    assert "cost needed" in str(row[10]).lower()
 
 
 def test_order_line_sheet_preserves_each_product_price_cost_and_supplier_url():
@@ -311,3 +319,144 @@ def test_best_seller_decoration_uses_sales_volumes_and_clears_stale_badges(monke
     assert mapped["product-second"]["badge"] == "bestseller"
     assert mapped["product-none"]["bestSeller"] is False
     assert mapped["product-none"]["badge"] == ""
+
+
+def _fake_workbook(monkeypatch):
+    """An in-memory spreadsheet that behaves like the two tabs we write to.
+
+    There is no Google account in this sandbox, so a real test workbook cannot
+    be touched from here. This stand-in answers the exact calls the sync makes
+    (batched read, append, targeted update) so the duplicate-row question can be
+    answered against real sync code: push the same order twice and count rows.
+    """
+    import re
+    store = {
+        "Orders": [google_sheets._headers("NGN")],
+        google_sheets.ORDER_LINES_TAB: [list(google_sheets.ORDER_LINE_HEADERS)],
+    }
+    writes = []
+
+    def tab_of(url):
+        match = re.search(r"'([^']+)'!", urllib.parse.unquote(url))
+        return match.group(1) if match else ""
+
+    def values_batch_get(sheet_id, ranges):
+        out = []
+        for range_name in ranges:
+            tab = range_name.split("'")[1]
+            out.append([list(row) for row in store.get(tab, [])])
+        return out
+
+    def google_request(method, url, body=None):
+        writes.append((method, urllib.parse.unquote(url)))
+        tab = tab_of(url)
+        if method == "GET":
+            return {"values": [list(row) for row in store.get(tab, [])]}
+        if ":append" in url:
+            for row in (body or {}).get("values") or []:
+                store.setdefault(tab, []).append(list(row))
+            return {}
+        if method == "PUT":
+            match = re.search(r"![A-Z]+(\d+):", urllib.parse.unquote(url))
+            position = int(match.group(1)) if match else 0
+            rows = (body or {}).get("values") or []
+            if position and rows:
+                sheet = store.setdefault(tab, [])
+                while len(sheet) < position:
+                    sheet.append([])
+                sheet[position - 1] = list(rows[0])
+            return {}
+        return {}
+
+    monkeypatch.setattr(google_sheets, "_values_batch_get", values_batch_get)
+    monkeypatch.setattr(google_sheets, "_google_request", google_request)
+    monkeypatch.setattr(google_sheets, "_spreadsheet_id", lambda currency: "sheet-test")
+    return store, writes
+
+
+def test_syncing_the_same_order_twice_leaves_one_row(monkeypatch):
+    store, writes = _fake_workbook(monkeypatch)
+    order = {
+        "id": "JA-DUP-1", "status": "confirmed", "total": 12_000,
+        "currency": "NGN", "at": "2026-12-27T09:15:00Z",
+        "payload": {"customer": {"name": "Customer"},
+                    "items": [{"id": "wix-001", "name": "Power bank", "qty": 1}],
+                    "accounting": {"currency": "NGN", "saleAmount": 12_000,
+                                   "confirmedAt": "2026-12-27T09:15:00Z",
+                                   "supplierCostNgn": 7_000, "supplierQty": 1,
+                                   "exchangeRate": 0.44}},
+    }
+    assert google_sheets.sync_order(order) is True
+    first = [row for row in store["Orders"][1:] if str(row[1]) == "JA-DUP-1"]
+    assert len(first) == 1
+    assert google_sheets.sync_order(order) is True
+    second = [row for row in store["Orders"][1:] if str(row[1]) == "JA-DUP-1"]
+    assert len(second) == 1, "a re-sync must update the row, never add a second"
+    assert writes[-1][0] == "PUT"
+
+
+def test_order_line_upsert_never_duplicates_a_line(monkeypatch):
+    store, _ = _fake_workbook(monkeypatch)
+    rows = [["2026-12-27", "JA-DUP-1", "line-01", "Power bank", "", 1, 12_000,
+             7_000, "", "", "", "", ""]]
+    google_sheets._upsert_order_line_rows("sheet-test", google_sheets.ORDER_LINES_TAB, rows)
+    google_sheets._upsert_order_line_rows("sheet-test", google_sheets.ORDER_LINES_TAB, rows)
+    lines = [row for row in store[google_sheets.ORDER_LINES_TAB][1:]
+             if str(row[1]) == "JA-DUP-1" and str(row[2]) == "line-01"]
+    assert len(lines) == 1
+
+
+def _fake_connection(monkeypatch, sheets=None):
+    """A saved Google connection whose tokens are already valid."""
+    credentials = {"accessToken": "token", "refreshToken": "refresh",
+                   "expiresAt": 10 ** 12, "email": "owner@example.com",
+                   "sheets": sheets or {}}
+    monkeypatch.setattr(google_sheets, "_load_credentials",
+                        lambda: json.loads(json.dumps(credentials)))
+    return credentials
+
+
+def test_a_single_order_sync_never_creates_a_workbook(monkeypatch):
+    """Confirming an order must never add a spreadsheet to the owner's Drive.
+
+    A connection that carries no per-currency id used to fall through to
+    ``ensure_ledgers()``, which POSTs ``/spreadsheets`` and creates a brand new
+    "Jaura Store — Naira Ledger". The owner already has her own workbook
+    connected and asked for it to stay exactly as it is, so the sync now falls
+    back to that workbook and creates nothing.
+    """
+    _fake_connection(monkeypatch)
+    created = []
+    reads = []
+
+    def google_request(method, url, body=None):
+        if method == "POST" and url.rstrip("/").endswith("/spreadsheets"):
+            created.append(body)
+            raise AssertionError("the sync tried to create a workbook")
+        reads.append((method, url))
+        if method == "GET":
+            return {"valueRanges": [{"values": [google_sheets._headers("NGN")]}]}
+        return {}
+
+    monkeypatch.setattr(google_sheets, "_google_request", google_request)
+    monkeypatch.setattr(google_sheets, "ensure_ledgers",
+                        lambda: pytest.fail("the sync must not create ledgers"))
+
+    order = {"id": "JA-NOSHEET", "status": "confirmed", "total": 10_000,
+             "currency": "NGN", "at": "2026-12-27T09:00:00Z",
+             "payload": {"customer": {"name": "Ama"},
+                         "items": [{"id": "wix-001", "name": "Power bank", "qty": 1}]}}
+    assert google_sheets.sync_order(order) is True
+    assert created == []
+    target = google_sheets.active_ledger_spreadsheet_id()
+    assert any(target in url for _, url in reads), (
+        "the sync must write to the workbook the owner already uses")
+
+
+def test_the_owners_connected_workbook_wins_over_the_pinned_ledger(monkeypatch):
+    _fake_connection(monkeypatch, sheets={"NGN": {"id": "owner-own-sheet"}})
+    monkeypatch.setattr(google_sheets, "ensure_ledgers",
+                        lambda: pytest.fail("a saved id needs no ledger creation"))
+    assert google_sheets._spreadsheet_id("NGN") == "owner-own-sheet"
+    # The untouched currency falls back to her active ledger, not a new file.
+    assert google_sheets._spreadsheet_id("CFA") == google_sheets.active_ledger_spreadsheet_id()

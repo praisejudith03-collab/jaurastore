@@ -58,6 +58,7 @@ def servable(rel):
 SITEMAP_STATIC_PAGES = (
     ("/", "1.0", "daily"),
     ("/shop.html", "0.9", "daily"),
+    ("/deals.html", "0.9", "daily"),
     ("/categories.html", "0.8", "weekly"),
     ("/about.html", "0.6", "monthly"),
     ("/faq.html", "0.5", "monthly"),
@@ -807,6 +808,12 @@ def create_app():
     @app.route("/")
     def index():
         return static_for("index.html")
+
+    @app.route("/deals")
+    @app.route("/deals/")
+    def deals_page():
+        """The clean /deals link the owner shares (the page itself is flat)."""
+        return static_for("deals.html")
 
     @app.route("/product.html")
     def product_page():

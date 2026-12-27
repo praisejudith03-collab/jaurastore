@@ -299,6 +299,81 @@ def saved_supplier_defaults(items):
     return result
 
 
+def supplier_cost_source(items):
+    """Where an order's prefilled supplier cost really comes from.
+
+    ``product``  - the owner typed a cost on the product/variant (known)
+    ``watchdog`` - the supplier watchdog saw a real price (known)
+    ``ratio``    - only a percentage of the retail price (a GUESS, not a cost)
+    ``none``     - nothing is known at all
+
+    The profit engine treats ``ratio``/``none`` as "Cost needed": a guess is
+    never allowed to invent a margin the shop did not earn.
+    """
+    items = [i for i in (items or []) if isinstance(i, dict)]
+    if not items:
+        return "none"
+    try:
+        import supplier_watchdog
+        book = supplier_watchdog.saved_price_book()
+        fold = getattr(supplier_watchdog, "fold", None) \
+            or (lambda s: str(s or "").strip().casefold())
+    except Exception:
+        book, fold = {}, (lambda s: str(s or "").strip().casefold())
+    try:
+        import catalog as catalog_mod
+        index = catalog_mod.product_index() or {}
+    except Exception:
+        index = {}
+    strongest = "none"
+    rank = {"none": 0, "ratio": 1, "watchdog": 2, "product": 3}
+    for item in items:
+        pid = str(item.get("id") or item.get("productId") or "").strip()
+        variants = [item.get("variant"), item.get("color"), item.get("option")]
+        entry = book.get(pid) if pid else None
+        prices = (entry.get("prices") if isinstance(entry, dict)
+                  and isinstance(entry.get("prices"), dict) else {})
+        source = "none"
+        if prices:
+            folded = {fold(key): value for key, value in prices.items()}
+            if any(fold(raw) in folded for raw in variants if raw) or folded:
+                source = "watchdog"
+        if source == "none" and pid:
+            product = index.get(pid) or {}
+            explicit = _clean_cost_value(product.get("supplierCost"),
+                                         product.get("supplierCostNgn"),
+                                         product.get("supplier_cost"))
+            option_costs = (product.get("optionSupplierCost")
+                            or product.get("optionSupplierCosts")
+                            or product.get("option_supplier_cost") or {})
+            if isinstance(option_costs, dict):
+                for raw in variants:
+                    if raw and amount((option_costs or {}).get(str(raw))):
+                        explicit = amount((option_costs or {}).get(str(raw)))
+                        break
+            if explicit:
+                source = "product"
+            elif amount(product.get("priceNgn")):
+                source = "ratio"
+        if rank[source] > rank[strongest]:
+            strongest = source
+        if strongest == "product":
+            break
+    return strongest
+
+
+def _clean_cost_value(*values):
+    for raw in values:
+        try:
+            value = int(Decimal(str(raw or 0)).quantize(Decimal("1"),
+                                                       rounding=ROUND_HALF_UP))
+        except (InvalidOperation, ValueError, TypeError):
+            value = 0
+        if value > 0:
+            return value
+    return 0
+
+
 def apply_supplier_defaults_to_snapshot(snapshot, order):
     """Fill in supplier cost defaults when the snapshot has a blank/zero cost.
 
@@ -325,6 +400,12 @@ def apply_supplier_defaults_to_snapshot(snapshot, order):
         snapshot["supplierCostNgn"] = cost
         snapshot["supplierUnitPriceNgn"] = unit
         snapshot["supplierQty"] = qty
+        # Say where the number came from, so a percentage-of-retail guess is
+        # never mistaken for a supplier invoice.
+        source = supplier_cost_source(items)
+        snapshot["supplierCostSource"] = source
+        snapshot["costEstimated"] = source == "ratio"
+        snapshot["costSuggestedNgn"] = cost if source == "ratio" else 0
     if defaults.get("link") and not snapshot.get("supplierLink"):
         snapshot["supplierLink"] = clean_supplier_link(defaults["link"])
     return snapshot
@@ -435,6 +516,29 @@ def editable_amount(value):
     return validated_amount(value)
 
 
+def mark_typed_supplier_cost(snapshot):
+    """A supplier cost the owner typed IS a cost - say so on the snapshot.
+
+    Staging can only ever guess: ``ratio`` (a percentage of the retail price)
+    or ``none`` (nothing known). ``profit.order_record`` deliberately throws
+    those away, because a guess is not an invoice. The old code kept the stale
+    label after a real figure was typed in Money, so the engine kept discarding
+    the cost: the order sat in "Cost needed" for ever and the money actually
+    spent never reached net profit. Once a real amount exists, the origin is
+    the owner's own entry, and the guess/suggestion is cleared.
+    """
+    if not isinstance(snapshot, dict):
+        return snapshot
+    total = amount(snapshot.get("supplierCostNgn"))
+    snapshot["costEstimated"] = False
+    if total > 0:
+        snapshot["supplierCostSource"] = "invoice"
+        snapshot.pop("costSuggestedNgn", None)
+    else:
+        snapshot["supplierCostSource"] = "none"
+    return snapshot
+
+
 def apply_supplier_fields(snapshot, order, values, *, sale=None):
     """Apply an accounting edit onto a snapshot and return ``(snapshot, error)``.
 
@@ -512,6 +616,9 @@ def apply_supplier_fields(snapshot, order, values, *, sale=None):
 
     snapshot.setdefault("discount", 0)
     snapshot.setdefault("discountPercent", 0.0)
+    if any(key in values for key in ("supplierCostNgn", "supplierUnitPriceNgn",
+                                     "supplierQty")):
+        mark_typed_supplier_cost(snapshot)
     return snapshot, ""
 
 
@@ -580,7 +687,7 @@ def entry_figures(snapshot, currency="NGN", rate=LEGACY_RATE):
 
 def new_snapshot(total, currency, rate, confirmed_at, *, legacy=False,
                  supplier_cost_ngn=0, supplier_qty=0, supplier_link="",
-                 discount=0):
+                 discount=0, cost_source=""):
     """Create a once-only order accounting snapshot.
 
     New confirmations use the active admin rate. Pre-feature confirmed orders
@@ -614,6 +721,12 @@ def new_snapshot(total, currency, rate, confirmed_at, *, legacy=False,
         "supplierUnitPriceNgn": unit,
         "supplierQty": qty,
         "supplierLink": clean_supplier_link(supplier_link),
+        # Where that cost came from. A ratio guess is NOT a cost: the profit
+        # engine reads this flag and asks for the real figure instead of
+        # reporting a margin the shop never earned.
+        "supplierCostSource": str(cost_source or "product")[:20],
+        "costEstimated": str(cost_source or "") == "ratio",
+        "costSuggestedNgn": cost if str(cost_source or "") == "ratio" else 0,
         "discount": amount(discount),
         "discountPercent": float(percent_from_discount(total, discount)),
         # Absent means a legacy deliveryExpense is in the order's currency.
@@ -739,6 +852,17 @@ def line_items_for_order(order, snapshot=None):
             stored = stored if isinstance(stored, dict) else {}
             sale = amount(stored.get("saleAmount"), default_sales[index])
             cost = amount(stored.get("supplierCostNgn"), default_costs[index])
+            # A stored blank/zero cost is not a decision, it is a gap: the
+            # moment the owner gives the product a REAL cost, that cost fills
+            # the line ("Cost needed" fixer). A ratio guess never does.
+            if cost <= 0:
+                try:
+                    known = supplier_cost_source([item]) in (
+                        "product", "watchdog")
+                except Exception:
+                    known = False
+                if known and default_costs[index] > 0:
+                    cost = amount(default_costs[index])
             if "supplierCostNgn" not in stored and stored.get("supplierUnitPriceNgn") is not None:
                 cost = supplier_total(stored.get("supplierUnitPriceNgn"),
                                       stored.get("supplierQty") or qty)
@@ -849,6 +973,8 @@ def apply_line_items(snapshot, order, values):
         (line.get("supplierLink") for line in lines if line.get("supplierLink")), "")
     snapshot["discountPercent"] = float(percent_from_discount(
         snapshot["saleAmount"], snapshot.get("discount")))
+    # Per-line costs typed by the owner are invoices too, not guesses.
+    mark_typed_supplier_cost(snapshot)
     return snapshot, ""
 
 
@@ -1353,13 +1479,25 @@ def sourcing_summary(batches, entries):
 # sales), personal payouts and bank transfer / withdrawal charges here. Every
 # record is a plain dict so the same JSON row pattern that stores accounting
 # batches (growth_settings, mirrored to Supabase) stores expenses too.
-EXPENSE_KINDS = ("purchase", "payout", "fee")
+# The owner's four words first, then the three legacy kinds that already exist
+# in stored records. Old rows are never rewritten; they keep counting once.
+EXPENSE_KINDS = ("transport", "data", "ads", "other",
+                 "purchase", "payout", "fee")
 EXPENSE_MAX = 5000
 
 
 def normalize_expense_kind(value):
     text = str(value or "").strip().lower()
     aliases = {
+        # The owner's own four expense words (Money -> Add expense).
+        "transport": "transport", "delivery": "transport", "courier": "transport",
+        "fuel": "transport", "logistics": "transport", "shipping": "transport",
+        "data": "data", "airtime": "data", "internet": "data",
+        "ads": "ads", "advert": "ads", "advertising": "ads",
+        "marketing": "ads", "promo": "ads",
+        "other": "other", "misc": "other", "miscellaneous": "other",
+        "supplies": "other", "packaging": "other",
+        # Legacy kinds (kept so old records still read correctly).
         "purchase": "purchase", "stock": "purchase", "supplier": "purchase",
         "buy": "purchase", "bulk": "purchase",
         "payout": "payout", "withdrawal": "payout", "withdraw": "payout",
@@ -1371,8 +1509,10 @@ def normalize_expense_kind(value):
 
 
 def expense_kind_label(kind):
-    return {"purchase": "Stock purchase", "payout": "Payout",
-            "fee": "Bank fee"}.get(normalize_expense_kind(kind), "Expense")
+    return {"transport": "Transport", "data": "Data",
+            "ads": "Ads", "other": "Other",
+            "purchase": "Stock purchase (legacy)", "payout": "Payout (legacy)",
+            "fee": "Bank fee (legacy)"}.get(normalize_expense_kind(kind), "Expense")
 
 
 def new_expense(kind, currency, value, *, note="", at="", actor="",

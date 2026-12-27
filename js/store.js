@@ -1810,6 +1810,10 @@ const JA = (() => {
     });
     return out;
   }
+  // The ONE real stock number a card, a PDP, the cart and the deals page all
+  // read (variant-aware, database-backed). cardHTML shows it as "Only N left"
+  // while the shelf is short, so Add to Cart and the count can never disagree;
+  // sold out stays its own explicit pill rather than a vanished card.
   function stockFor(idOrProduct, variant) {
     const p = typeof idOrProduct === "string" ? product(idOrProduct) : idOrProduct;
     if (!p) return 0;
@@ -3169,8 +3173,47 @@ const JA = (() => {
   // One clean, symmetric heart used by every wishlist button (card, PDP, dock).
   // The .is-on class on the button controls the fill via CSS, so the same
   // markup works for both the off (outline) and on (filled) states.
+  /* ---------------------------------------------------------------- Deals
+   * The house's own Deals emblem: a champagne-edged hang-tag with a cut-out
+   * spark. Deliberately NOT a shopping cart/mart glyph, so the nav's Deals
+   * entry can never be mistaken for another shop's badge.
+   */
+  const DEALS_EMBLEM = '<span class="ja-deal-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M3.9 12.7 11 5.6A2 2 0 0 1 12.4 5H18a2 2 0 0 1 2 2v5.6a2 2 0 0 1-.6 1.4l-7.1 7.1a2 2 0 0 1-2.8 0l-5.6-5.6a2 2 0 0 1 0-2.8Z"/><circle cx="15.6" cy="8.4" r="1.15"/><path d="M8.6 15.4l3.4-3.4"/></svg></span>';
+
+  /** The drifting wave sheet behind every page.
+   *
+   *  A fixed, GPU-composited layer (transform-only animation) rather than a
+   *  background-position animation on <body>: it never repaints the document,
+   *  it is clipped by html/body { overflow-x: clip } so it can never add a
+   *  horizontal scrollbar, and it is removed entirely for a shopper who asked
+   *  for reduced motion. */
+  function mountWaves() {
+    if (document.querySelector(".ja-waves")) return;
+    const wave = (cls, fill, opacity, top) => {
+      const path = cls === "ja-wave-b"
+        ? "M0,150 C220,70 420,230 720,150 C1020,70 1220,230 1440,150 L1440,320 L0,320 Z"
+        : "M0,180 C240,90 480,250 720,180 C960,110 1200,250 1440,180 L1440,320 L0,320 Z";
+      return `<svg class="${cls}" style="top:${top}" viewBox="0 0 1440 320" preserveAspectRatio="none" focusable="false" aria-hidden="true"><path fill="${fill}" fill-opacity="${opacity}" d="${path}"/></svg>`;
+    };
+    const el = document.createElement("div");
+    el.className = "ja-waves";
+    el.setAttribute("aria-hidden", "true");
+    el.innerHTML =
+      wave("ja-wave-a", "#E7D3B4", "0.75", "-4%") +
+      wave("ja-wave-b", "#DDBE95", "0.55", "42%") +
+      wave("ja-wave-c", "#CE9A72", "0.32", "86%");
+    (document.body || document.documentElement).insertBefore(el, (document.body || document.documentElement).firstChild);
+  }
+
   const HEART_SVG = '<svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
 
+  // The remaining-units line a card shows while the shelf is short. A helper
+  // (not an inline const) so the card markup stays readable.
+  function stockLineHTML(p) {
+    const left = stockFor(p, "");
+    if (!(left > 0 && left <= 8)) return "";
+    return `<span class="card-stock is-low">${escape(tx("card.stockLeft", { n: left }))}</span>`;
+  }
   function cardHTML(p) {
     const sold = stockFor(p, "") <= 0;
     const showBadge = p.badge && p.badge !== "sale";
@@ -3203,6 +3246,7 @@ const JA = (() => {
         <div class="card-cat">${categoryName(p.category)}</div>
         <h3><a href="${publicUrl}">${escape(nm)}</a></h3>
         ${priceHTML(p)}
+        ${stockLineHTML(p)}
         ${ratingHTML}
         <button class="add-mini" ${sold ? "disabled" : ""} data-add="${p.id}">${sold ? tx("card.oos") : tx("card.add")}</button>
       </div>
@@ -3359,8 +3403,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=258";
-        const FLYER = "images/brand/logo-emblem.png?v=258";
+        const LOGO = "images/brand/logo-emblem.png?v=274";
+        const FLYER = "images/brand/logo-emblem.png?v=274";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3426,6 +3470,243 @@ const JA = (() => {
     if (!paused) { if (overlay) overlay.remove(); return; }
     if (!overlay) { overlay = document.createElement("div"); overlay.id = "store-maintenance-overlay"; overlay.setAttribute("role", "dialog"); overlay.setAttribute("aria-modal", "true"); overlay.innerHTML = `<div class="store-maintenance-card"><div class="store-maintenance-icon">🛍️</div><h2>Jaura Store is Temporarily Paused</h2><p>We are currently updating our catalog and stock. We will be back online shortly! For urgent inquiries or orders, reach out to us on WhatsApp.</p><a class="btn" data-maintenance-wa target="_blank" rel="noopener">Chat on WhatsApp</a></div>`; document.body.appendChild(overlay); }
     const wa = overlay.querySelector("[data-maintenance-wa]"); if (wa) wa.href = waInquiryUrl("Hello Jaura Store, I have an urgent inquiry while the store is paused.");
+  }
+
+  /* ------------------------------------------------------- seasonal décor
+   *
+   * Owner directive 2026-12-27: the holiday dressing is a PRESET, not a
+   * permanent theme. Admin -> Marketing -> "Seasonal storefront décor" holds
+   * `seasonalDecor` ("off" or "christmas_new_year"); this module paints it
+   * from GET /api/site on every page load and strips it again the moment the
+   * server says "off" - no rebuild, no cached CSS, and NO countdown timer.
+   *
+   * The pieces are drawn, not clip-art: a conifer bough built from tapered
+   * needle pairs, a brushed-brass bell on a hairline cord, and soft snow
+   * clipped inside its own container. Everything animates only while the
+   * preset is on and stands still under prefers-reduced-motion.
+   */
+  const SEASONAL_PRESET = "christmas_new_year";
+
+  /* The Season Preset Vault. Each entry is a MATERIAL treatment in the house
+   * palette (pine, brushed brass, silk, champagne hairline) - never clip-art,
+   * never a mascot. One id is stored in growth_settings.seasonalDecor, so
+   * switching seasons is a single admin click with nothing to rebuild. */
+  const SEASON_VAULT = {
+    christmas_new_year: { label: "Christmas & New Year", trim: "pine", bell: true, snow: true },
+    valentines: { label: "Valentine's Day", trim: "hearts", bell: false, snow: false },
+    easter: { label: "Easter", trim: "blossom", bell: false, snow: false },
+    mothers_day: { label: "Mother's Day", trim: "laurel", bell: false, snow: false },
+    fathers_day: { label: "Father's Day", trim: "laurel-deep", bell: false, snow: false },
+    childrens_day: { label: "Children's Day", trim: "confetti", bell: false, snow: false },
+    boyfriends_day: { label: "Boyfriend's Day / National Gifting", trim: "ribbon", bell: false, snow: false },
+    harmattan: { label: "Harmattan / Dry Season Edit", trim: "grass", bell: false, snow: false },
+    independence: { label: "Nigeria & Benin Independence", trim: "chevron", bell: false, snow: false },
+    black_friday: { label: "Black Friday / Year-End Clearance", trim: "cocoa", bell: false, snow: false },
+    custom: { label: "Custom occasion", trim: "custom", bell: false, snow: false },
+  };
+
+  function seasonalDecor() {
+    const raw = _siteConfig ? _siteConfig.seasonalDecor : "";
+    const value = String(raw == null ? "" : raw).trim().toLowerCase();
+    if (!value) return "off";
+    return value === "off" ? "off" : (SEASON_VAULT[value] ? value : "off");
+  }
+
+  function seasonCustom() {
+    const raw = _siteConfig && _siteConfig.seasonalCustom;
+    const box = raw && typeof raw === "object" ? raw : {};
+    return {
+      label: String(box.label || "").slice(0, 60),
+      accent: /^#[0-9A-Fa-f]{6}$/.test(String(box.accent || "")) ? box.accent : "#D4AF6A",
+      image: String(box.image || ""),
+    };
+  }
+
+  /* One conifer bough, mirrored per side (Christmas & New Year). Needle pairs
+   * are generated from a single spine, so the silhouette is botanical - widest
+   * in the middle, tapering to the tip - rather than a repeated sticker. */
+  function pineBoughSVG() {
+    const needles = [];
+    const steps = 13;
+    for (let i = 0; i < steps; i += 1) {
+      const t2 = i / (steps - 1);
+      const y = 10 + t2 * 300;
+      const half = 18 + Math.sin(t2 * Math.PI) * 58;
+      [-1, 1].forEach((dir) => {
+        needles.push(`<path d="M54 ${y.toFixed(1)}q${(dir * half * 0.5).toFixed(1)} ${(-half * 0.34).toFixed(1)} ${(dir * half).toFixed(1)} ${(half * 0.1).toFixed(1)}"/>`);
+        needles.push(`<path d="M54 ${y.toFixed(1)}q${(dir * half * 0.62).toFixed(1)} ${(half * 0.02).toFixed(1)} ${(dir * half * 1.02).toFixed(1)} ${(half * 0.34).toFixed(1)}"/>`);
+      });
+    }
+    return `<svg viewBox="0 0 108 330" aria-hidden="true" focusable="false">
+      <g fill="none" stroke="#2C4133" stroke-linecap="round" stroke-width="2.1" opacity=".92">${needles.join("")}</g>
+      <g fill="none" stroke="#3E5A44" stroke-linecap="round" stroke-width="1.2" opacity=".75">${needles.join("")}</g>
+      <path d="M54 4v318" stroke="#4A3A28" stroke-width="3.4" stroke-linecap="round" opacity=".55" fill="none"/>
+      <circle cx="54" cy="96" r="4.4" fill="#C9A25E"/><circle cx="54" cy="196" r="5" fill="#D4AF6A"/>
+      <circle cx="54" cy="268" r="3.6" fill="#B9924C"/>
+    </svg>`;
+  }
+
+  /* A brushed-brass bell with a clapper and a hairline cord. */
+  function brassBellSVG(id) {
+    const gid = "ja-bell-g-" + (id || "x");
+    return `<svg viewBox="0 0 64 74" aria-hidden="true" focusable="false">
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0.35" y2="1">
+        <stop offset="0" stop-color="#F4E0B0"/><stop offset=".42" stop-color="#D4AF6A"/>
+        <stop offset=".78" stop-color="#B9924C"/><stop offset="1" stop-color="#8A6B33"/>
+      </linearGradient></defs>
+      <path d="M32 10v5" stroke="#B9924C" stroke-width="1.6"/>
+      <path d="M32 15c3 0 5 2 5 5v2c7 2 11 9 11 17 0 8 2 12 4 15 1 1 0 3-2 3H14c-2 0-3-2-2-3 2-3 4-7 4-15 0-8 4-15 11-17v-2c0-3 2-5 5-5z"
+            fill="url(#${gid})" stroke="#8A6B33" stroke-width="1.1"/>
+      <path d="M25 20c-3 6-4 12-4 19" stroke="#FFF1CE" stroke-width="2" fill="none" opacity=".55" stroke-linecap="round"/>
+      <circle cx="32" cy="58" r="4.6" fill="#D4AF6A" stroke="#8A6B33" stroke-width="1"/>
+      <path d="M32 61v4" stroke="#8A6B33" stroke-width="1.6"/>
+    </svg>`;
+  }
+
+  /* The same 22-flake snow, clipped inside whatever holds it. */
+  function snowHTML(count) {
+    const n = count || 22;
+    let out = "";
+    for (let i = 0; i < n; i += 1) {
+      const lane = ((i * 37) % 97) + 1.5;
+      const size = 0.5 + ((i * 13) % 9) / 10;
+      const dur = 9 + ((i * 7) % 11);
+      const delay = -(((i * 31) % 19));
+      const sway = ((i % 5) - 2) * 6;
+      out += `<i style="--x:${lane.toFixed(1)}%;--s:${size.toFixed(2)};--d:${dur}s;--dl:${delay}s;--sway:${sway}px"></i>`;
+    }
+    return out;
+  }
+
+  /* Every non-Christmas season's side trim: a tall, slim column of line-art in
+   * the house materials. Drawn from a loop so the density is even and the
+   * silhouette stays editorial rather than decorative clutter. */
+  function seasonTrimSVG(kind, accent) {
+    const gold = accent || "#D4AF6A";
+    const terra = "#9E4728";
+    const cocoa = "#6E321D";
+    const sand = "#C9A25E";
+    let body = "";
+    if (kind === "hearts") {
+      for (let i = 0; i < 5; i += 1) {
+        const y = 40 + i * 56;
+        const s = 0.75 + (i % 3) * 0.18;
+        body += `<g transform="translate(${24 + (i % 2) * 26} ${y}) scale(${s.toFixed(2)})">
+          <path d="M0 18c-10-9-16-14-16-22a9 9 0 0 1 16-5 9 9 0 0 1 16 5c0 8-6 13-16 22z"
+                fill="none" stroke="${i % 2 ? gold : terra}" stroke-width="1.6"/>
+        </g>`;
+      }
+    } else if (kind === "blossom") {
+      body += `<path d="M28 8c8 70 2 150-6 236" fill="none" stroke="${cocoa}" stroke-width="2.6" stroke-linecap="round" opacity=".7"/>`;
+      for (let i = 0; i < 16; i += 1) {
+        const y = 24 + i * 15;
+        const x = 26 + Math.sin(i * 0.9) * 20;
+        body += `<circle cx="${x.toFixed(1)}" cy="${y}" r="${(2.4 + (i % 3)).toFixed(1)}" fill="${i % 3 ? gold : sand}" opacity=".9"/>`;
+      }
+    } else if (kind === "laurel" || kind === "laurel-deep") {
+      const leaf = kind === "laurel" ? gold : cocoa;
+      body += `<path d="M30 6c10 78 4 160-4 244" fill="none" stroke="${leaf}" stroke-width="2" opacity=".55"/>`;
+      for (let i = 0; i < 14; i += 1) {
+        const y = 18 + i * 17;
+        const dir = i % 2 ? 1 : -1;
+        body += `<path d="M${30 + dir * 2} ${y}q${dir * 26} -8 ${dir * 40} 6q${-dir * 22} 12 ${-dir * 40} -6z"
+                      fill="${leaf}" opacity="${(0.2 + (i % 4) * 0.12).toFixed(2)}"/>`;
+      }
+    } else if (kind === "confetti") {
+      for (let i = 0; i < 26; i += 1) {
+        const x = 12 + ((i * 37) % 60);
+        const y = 16 + ((i * 53) % 290);
+        const rot = (i * 47) % 180;
+        const fill = [gold, terra, sand][i % 3];
+        body += `<rect x="${x}" y="${y}" width="5" height="2.4" rx="1.2" fill="${fill}" opacity=".85"
+                        transform="rotate(${rot} ${x + 2.5} ${y + 1.2})"/>`;
+      }
+    } else if (kind === "ribbon") {
+      body += `<path d="M14 12c40 40-8 78 26 118s-6 78 30 118" fill="none" stroke="${terra}" stroke-width="7" opacity=".22"/>
+               <path d="M14 12c40 40-8 78 26 118s-6 78 30 118" fill="none" stroke="${gold}" stroke-width="1.4"/>`;
+      body += `<circle cx="26" cy="126" r="7" fill="none" stroke="${gold}" stroke-width="1.4"/>`;
+    } else if (kind === "grass") {
+      for (let i = 0; i < 18; i += 1) {
+        const x = 8 + i * 3.4;
+        const lean = ((i % 5) - 2) * 9;
+        body += `<path d="M${x.toFixed(1)} 320q${lean} -120 ${(lean * 1.6).toFixed(1)} -250" fill="none"
+                       stroke="${i % 3 ? sand : cocoa}" stroke-width="1.3" opacity="${(0.35 + (i % 4) * 0.12).toFixed(2)}"/>`;
+      }
+      body += `<path d="M6 300h52" stroke="${gold}" stroke-width="1" opacity=".7"/>`;
+    } else if (kind === "chevron") {
+      for (let i = 0; i < 9; i += 1) {
+        const y = 24 + i * 33;
+        body += `<path d="M12 ${y}l20 14 20-14" fill="none" stroke="${i % 2 ? gold : terra}" stroke-width="1.6" opacity=".85"/>`;
+      }
+    } else if (kind === "cocoa") {
+      for (let i = 0; i < 7; i += 1) {
+        const x = 14 + i * 6;
+        body += `<path d="M${x} 8v300" stroke="${i % 2 ? "#3E2418" : cocoa}" stroke-width="${i % 3 ? 1 : 2}" opacity=".55"/>`;
+      }
+      body += `<path d="M20 8v300M32 8v300" stroke="${gold}" stroke-width=".9" opacity=".8"/>`;
+    } else {
+      // custom: a champagne hairline with the owner's own accent bead
+      body += `<path d="M30 10v300" stroke="${gold}" stroke-width="1.2" opacity=".8"/>`;
+      for (let i = 0; i < 8; i += 1) {
+        body += `<circle cx="30" cy="${30 + i * 36}" r="4" fill="${accent || gold}" opacity=".85"/>`;
+      }
+    }
+    return `<svg viewBox="0 0 64 330" aria-hidden="true" focusable="false">${body}</svg>`;
+  }
+
+  function seasonInfo(preset) {
+    const spec = SEASON_VAULT[preset] || SEASON_VAULT.christmas_new_year;
+    const custom = seasonCustom();
+    return {
+      preset,
+      label: preset === "custom" && custom.label ? custom.label : spec.label,
+      accent: preset === "custom" ? custom.accent : "#D4AF6A",
+      image: preset === "custom" ? custom.image : "",
+      trim: spec.trim,
+      bell: !!spec.bell,
+      snow: !!spec.snow,
+    };
+  }
+
+  function heroDecorHTML(info) {
+    const trim = info.trim === "pine"
+      ? `<span class="ja-pine ja-pine--left">${pineBoughSVG()}</span><span class="ja-pine ja-pine--right">${pineBoughSVG()}</span>`
+      : `<span class="ja-trim ja-trim--left" style="--season-accent:${info.accent}">${seasonTrimSVG(info.trim, info.accent)}</span>`
+        + `<span class="ja-trim ja-trim--right" style="--season-accent:${info.accent}">${seasonTrimSVG(info.trim, info.accent)}</span>`;
+    return `<div class="ja-season ja-season--hero" data-ja-season data-season="${info.preset}" aria-hidden="true" style="--season-accent:${info.accent}">
+      ${info.image ? `<img class="ja-season__photo" src="${info.image}" alt="" loading="lazy" decoding="async" />` : ""}
+      ${trim}
+      ${info.bell ? `<span class="ja-bell"><span class="ja-bell__cord"></span><span class="ja-bell__swing">${brassBellSVG("hero")}</span></span>` : ""}
+      <span class="ja-season__label">${info.label}</span>
+      ${info.snow ? `<span class="ja-snow">${snowHTML(22)}</span>` : ""}
+    </div>`;
+  }
+
+  function paintSeasonalDecor() {
+    const preset = seasonalDecor();
+    const on = preset !== "off";
+    const info = on ? seasonInfo(preset) : null;
+    try {
+      document.documentElement.classList.toggle("has-season", on);
+      if (document.body) document.body.classList.toggle("has-season", on);
+      if (document.documentElement && info) {
+        document.documentElement.setAttribute("data-season", info.preset);
+        document.documentElement.style.setProperty("--season-accent", info.accent);
+      } else if (document.documentElement) {
+        document.documentElement.removeAttribute("data-season");
+        document.documentElement.style.removeProperty("--season-accent");
+      }
+    } catch (e) {}
+    // Removing a season removes its nodes rather than merely hiding them: a
+    // shopper on a slow phone must not download the previous season's art.
+    document.querySelectorAll("[data-ja-season]").forEach((node) => {
+      if (!on || node.getAttribute("data-season") !== info.preset) node.remove();
+    });
+    if (!on) return;
+    const hero = document.querySelector(".home-hero-static");
+    if (hero && !hero.querySelector("[data-ja-season]")) {
+      hero.insertAdjacentHTML("beforeend", heroDecorHTML(info));
+    }
   }
 
   function applySiteConfig(site) {
@@ -3512,6 +3793,16 @@ const JA = (() => {
     } catch (e) { /* offline cache only - never blocks the live values */ }
     paintConvBanner();
     paintSocialLinks();
+    // The vault itself, so the admin selector is server-driven: a season added
+    // to growth.SEASONAL_LABELS reaches the form with no JS edit.
+    try {
+      if (Array.isArray(site.seasonPresets) && site.seasonPresets.length) {
+        window.JA_SEASON_PRESETS = site.seasonPresets.map((row) => [row.id, row.label]);
+      }
+    } catch (e) {}
+    // Seasonal décor follows the same server row: on for the configured
+    // preset, off (and stripped) for "off".
+    try { paintSeasonalDecor(); } catch (e) {}
     applyCustomerCare();
     applySiteBranding(site);
     // The scheduled store-wide Flash Sale: paint the sale badges and the
@@ -3583,7 +3874,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=258" srcset="images/brand/logo-emblem.png?v=258 1400w" sizes="170px" alt="Jaura Store" />
+          <img src="images/brand/logo-emblem.png?v=274" srcset="images/brand/logo-emblem.png?v=274 1400w" sizes="170px" alt="Jaura Store" />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -3616,6 +3907,7 @@ const JA = (() => {
       <div class="au-menu-live" data-menu-live hidden></div>
       <div class="au-menu-scroll">
         <a class="au-link ${on("home")}" href="index.html">${tx("nav.home")}</a>
+        <a class="au-link menu-link--deals ${on("deals")}" href="deals.html">${DEALS_EMBLEM}<span>${tx("nav.deals")}</span></a>
         <a class="au-link ${on("shop")}" href="shop.html">${tx("nav.allProducts")}</a>
         <a class="au-link ${on("categories")}" href="categories.html">${tx("nav.categories")}</a>
         <a class="au-link ${on("faq")}" href="faq.html">${tx("nav.faq")}</a>
@@ -3882,7 +4174,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=258" srcset="images/brand/logo-emblem.png?v=258 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=274" srcset="images/brand/logo-emblem.png?v=274 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
           <p class="foot-waybill">${tx("footer.waybill")}</p>
         </div>
@@ -3896,6 +4188,7 @@ const JA = (() => {
         <div>
           <h4>${tx("footer.visit")}</h4>
           <p><a href="shop.html">${tx("nav.shopAll")}</a></p>
+          <p><a href="deals.html">${tx("nav.deals")}</a></p>
           <p><a href="delivery.html">${tx("nav.delivery")}</a></p>
           <p><a href="contact.html">${tx("nav.care")}</a></p>
           <p><a href="faq.html">${tx("nav.faq")}</a></p>
@@ -3912,7 +4205,7 @@ const JA = (() => {
                ONE WhatsApp icon plus the channel link below it, not three
                different WhatsApp widgets stacked in the same column. -->
           <div class="foot-social" data-social-links>${socialLinksHTML()}</div>
-          <a class="wa-channel" href="https://whatsapp.com/channel/0029Vb7qNQs4yltRRkChu01k" target="_blank" rel="noopener">${tx("footer.channel")}</a>
+          <a class="wa-channel wa-channel--pill" href="https://whatsapp.com/channel/0029Vb7qNQs4yltRRkChu01k" target="_blank" rel="noopener">${tx("footer.channel")}</a>
         </div>
       </div>
       <p class="foot-copy">${tx("footer.copy", { year: new Date().getFullYear() })}</p>
@@ -3925,7 +4218,8 @@ const JA = (() => {
       </div>
     </footer>
     <nav class="dock">
-      <a href="index.html" class="dock-home"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span>${tx("dock.home")}</span></a>
+      <a href="index.html" class="${(document.body.dataset.page || "") === "home" ? "is-on" : ""}"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span>${tx("dock.home")}</span></a>
+      <a href="deals.html" class="dock-deals ${(document.body.dataset.page || "") === "deals" ? "is-on" : ""}">${DEALS_EMBLEM}<span>${tx("nav.deals")}</span></a>
       <a href="shop.html"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span>${tx("dock.shop")}</span></a>
       <button type="button" data-open-search><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg><span>${tx("dock.search")}</span></button>
       <a href="account.html"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 19c1.2-3.2 3.6-5 7-5s5.8 1.8 7 5"/></svg><span>${tx("dock.account")}</span></a>
@@ -4012,7 +4306,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=258", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=274", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4046,7 +4340,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=258";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=274";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4090,7 +4384,7 @@ const JA = (() => {
     shop: "Shop", categories: "Categories", product: "Product", about: "Vision",
     faq: "FAQ", delivery: "Delivery", contact: "Contact", checkout: "Checkout",
     cart: "Bag", wishlist: "Wishlist", returns: "Returns", shipping: "Shipping",
-    terms: "Terms", privacy: "Privacy",
+    terms: "Terms", privacy: "Privacy", deals: "Deals",
   };
   function breadcrumbLd(page, url, title) {
     const items = [{ "@type": "ListItem", position: 1, name: "Home", item: SITE + "/" }];
@@ -4105,7 +4399,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=258");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=274");
     document.title = title;
     [
       ["name", "description", description],
@@ -4292,6 +4586,7 @@ const JA = (() => {
       checkout: { title: "Checkout · Jaura Store", description: "Jaura Store checkout — pay by UBA Naira, MTN MoMo CFA or Moov Togo, then upload your receipt." },
       "order-complete": { title: "Order Completed · Jaura Store", description: "Your Jaura Store order has been received." },
       cart: { title: "Bag · Jaura Store", description: "Your Jaura Store bag." },
+      deals: { title: "Deals · Jaura Store", description: "Every live Jaura Store deal: flash sales, midnight drops, combos, tiered bulk savings, BOGO and coupon codes." },
       wishlist: { title: "Wishlist · Jaura Store", description: "Saved pieces at Jaura Store." },
     };
     const row = map[page] || { title: "Jaura Store", description: map.home.description };
@@ -4302,6 +4597,7 @@ const JA = (() => {
   function mountChrome() {
     // These nodes live outside the footer for fixed positioning. Remove the
     // previous set before a language switch mounts and binds fresh controls.
+    try { mountWaves(); } catch (e) { /* decoration only */ }
     document.querySelectorAll("body > .dock, body > [data-search], body > .wa-float, body > .cur-float")
       .forEach((node) => node.remove());
     const top = document.getElementById("site-header");
@@ -4668,6 +4964,7 @@ const JA = (() => {
     adminAnalytics, adminOrders, setOrderStatus, deleteOrder, flushEvents,
     customer, setCustomer, logoutCustomer, ordersForEmail, getProof, dataUrlToBlob,
     cardHTML, asset, escape, mountChrome, track, logSearch, getStats, setSeo, absUrl, SITE,
+    seasonalDecor, paintSeasonalDecor,
     galleryOf, startCardPlay, reviews, addReview, removeReview, setReviews, reviewStats, starsHTML,
     waCountry, setWaCountry, waRegionFor, waNumber, waLink, waInquiryUrl,
     waInquiryText, refreshWaLinks, WA_NG, WA_BJ,

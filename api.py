@@ -17,6 +17,7 @@ import catalog as catalog_mod
 import analytics as analytics_mod
 import currency as currency_mod
 import accounting as accounting_mod
+import profit as profit_mod
 import delivery
 # Imported at module scope so routes can reference it directly (e.g. the
 # /admin/needs-attention supplier-warning queue). Historically most call
@@ -33,6 +34,8 @@ import meta_capi
 # same reason: a checkout wakes its task, and the handler must be registered on
 # the worker that will run it (see inventory_alerts.py).
 import inventory_alerts
+# The flexible Deals engine (campaign types, occasions, countdown, storage).
+import deals as deals_mod
 
 api = Blueprint("api", __name__, url_prefix="/api")
 
@@ -979,6 +982,119 @@ def admin_homepage_featured_save():
                    featured=saved,
                    featured_products=saved.get("featured_products", []),
                    groups=[_featured_group_payload(g, public=False) for g in groups])
+
+# ==================================================================== deals
+# The flexible Deals engine (deals.py) is the single source of truth for what
+# /deals shows: any occasion, any deal type, an optional countdown, and a warm
+# empty state when nothing is running. The storefront never hard-codes an
+# occasion, and the admin composer never invents a stored shape - both speak
+# the one payload deals.public_payload / deals.admin_payload produce.
+def _deals_public_products():
+    """The live catalogue the fallback shelf is drawn from (never hidden)."""
+    try:
+        return [{k: v for k, v in dict(p or {}).items()
+                 if k in ("id", "name", "online", "hidden", "featured", "badge",
+                          "bulkQty", "bulkPercent")}
+                for p in catalog_mod.merged()]
+    except Exception:
+        return []
+
+
+@api.get("/deals")
+def deals_public():
+    """Live campaigns + the empty-state copy + the fallback shelf."""
+    try:
+        payload = deals_mod.public_payload(_deals_public_products())
+    except Exception as exc:
+        print(f"[deals] public payload failed: {exc}")
+        payload = {"ok": False, "activeCount": 0, "campaigns": [],
+                   "empty": {"title": "Gift a little joy",
+                             "message": deals_mod.EMPTY_COPY,
+                             "ctaLabel": "Browse All Products",
+                             "ctaHref": "shop.html"},
+                   "fallback": {"bulk": [], "gifts": []},
+                   "presets": {"types": [], "occasions": [],
+                               "countdownModes": []}}
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    etag = 'W/"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:28] + '"'
+    return _etag_response(body, etag, sec.NO_STORE)
+
+
+@api.get("/admin/deals")
+@authmod.require_admin
+def admin_deals():
+    """Every campaign, live or not, plus the composer's presets."""
+    return jsonify(deals_mod.admin_payload(_deals_public_products()))
+
+
+@api.post("/admin/deals")
+@api.post("/admin/deals/save")
+@authmod.require_admin
+@sec.require_csrf
+def admin_deals_save():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="A campaign object is required."), 400
+    if isinstance(data.get("campaign"), dict):
+        data = data["campaign"]
+    try:
+        saved = deals_mod.save_campaign(data, authmod.current_admin())
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    except Exception as exc:
+        print(f"[deals] save failed: {exc}")
+        return jsonify(ok=False,
+                       error="The campaign could not be saved. Please try again."), 503
+    return jsonify(ok=True, campaign=saved,
+                   message="Campaign saved — it is live on /deals as configured.",
+                   **{k: v for k, v in deals_mod.admin_payload(
+                       _deals_public_products()).items() if k != "ok"})
+
+
+@api.post("/admin/deals/bulk")
+@authmod.require_admin
+@sec.require_csrf
+def admin_deals_bulk_override():
+    """Pin / exclude / relabel ONE auto-scanned bulk product.
+
+    The scan itself stays automatic: this only adjusts how the product is
+    presented on /deals. `{id: "", reset: true}` is not needed - posting a
+    row with pinned/excluded false and a blank label clears the override.
+    """
+    data = request.get_json(silent=True) or {}
+    product_id = str(data.get("id") or "").strip()
+    if not product_id:
+        return jsonify(ok=False, error="A product id is required."), 400
+    patch = {k: data[k] for k in ("pinned", "excluded", "label") if k in data}
+    try:
+        row = deals_mod.save_bulk_override(product_id, patch, authmod.current_admin())
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    except Exception as exc:                  # pragma: no cover - defensive
+        print(f"[deals] bulk override failed: {exc}")
+        return jsonify(ok=False, error="Could not save that override."), 500
+    payload = deals_mod.admin_payload(_deals_public_products())
+    return jsonify(ok=True, override=row, message="Bulk listing updated.",
+                   **{k: v for k, v in payload.items() if k != "ok"})
+
+
+@api.post("/admin/deals/delete")
+@authmod.require_admin
+@sec.require_csrf
+def admin_deals_delete():
+    data = request.get_json(silent=True) or {}
+    campaign_id = data.get("id") if isinstance(data, dict) else ""
+    try:
+        removed = deals_mod.delete_campaign(campaign_id, authmod.current_admin())
+    except Exception as exc:
+        print(f"[deals] delete failed: {exc}")
+        return jsonify(ok=False, error="The campaign could not be removed."), 503
+    if not removed:
+        return jsonify(ok=False, error="That campaign no longer exists."), 404
+    return jsonify(ok=True, message="Campaign removed.",
+                   **{k: v for k, v in deals_mod.admin_payload(
+                       _deals_public_products()).items() if k != "ok"})
+
 
 # ========================================================== public: categories
 @api.get("/categories")
@@ -4954,6 +5070,14 @@ def admin_accounting_import_historical():
 
     result = importer.import_rows(headers, rows, rate=rate,
                                   default_currency=default_currency)
+    wanted = [order for group in (result["ngn"], result["cfa"])
+              for order, _ in group]
+    dup_ids, dup_fps, dup_problem = _import_duplicates(wanted, importer)
+    duplicate_ids = dup_ids | dup_fps
+    cost_counts = {"sheet": 0, "estimated": 0, "missing": 0}
+    for _order, info in (result["ngn"] + result["cfa"]):
+        key = info.get("costSource") or "missing"
+        cost_counts[key] = cost_counts.get(key, 0) + 1
     payload = {
         "ok": True,
         "dryRun": not confirm,
@@ -4967,30 +5091,34 @@ def admin_accounting_import_historical():
                      for oid, warning in result["warnings"]][:50],
         "mapping": {field: str((result["headers"] or [""])[index:index + 1] or [""])[1:-1]
                     for field, index in (result["mapping"] or {}).items()},
-        "preview": [_preview_row(order, info) for order, info
-                    in (result["ngn"] + result["cfa"])[:12]],
+        "preview": [_preview_row(order, info, str(order.get("id")) in duplicate_ids)
+                    for order, info in (result["ngn"] + result["cfa"])[:12]],
+        # What the owner is about to bring in, by cost provenance.
+        "costs": cost_counts,
+        "duplicates": sorted(duplicate_ids),
+        "duplicateCount": len(duplicate_ids),
+        "duplicateCheck": "unavailable" if dup_problem else "ok",
+        "duplicateProblem": dup_problem,
     }
 
     if not confirm:
         payload["message"] = (
-            f"Dry run: {payload['rows']} order(s) would be staged. "
-            f"Review, then run again with confirm to write.")
+            f"Dry run: {payload['rows']} order(s) would be staged"
+            + (f", {payload['duplicateCount']} of them already in the shop "
+               f"(they will be skipped)" if payload["duplicateCount"] else "")
+            + ". Review, then run again with confirm to write.")
         return jsonify(**payload)
 
     from config import Config
     if not (Config.SUPABASE_URL and Config.SUPABASE_SERVICE_ROLE_KEY):
         return jsonify(ok=False, error=("Supabase is not configured, so "
                                         "nothing can be staged.")), 503
-    wanted = [order for group in (result["ngn"], result["cfa"])
-              for order, _ in group]
-    try:
-        already = importer.existing_ids([order["id"] for order in wanted])
-    except Exception as exc:
-        print(f"[accounting-import] existing-id check failed: {type(exc).__name__}: {str(exc)[:180]}")
+    if dup_problem:
+        # Never write rows while we cannot prove they are not already there.
         return jsonify(ok=False, error=(
-            "Could not check for duplicate order IDs, so no historical rows "
-            "were staged. Check the database connection and retry.")), 503
-    fresh = [order for order in wanted if order["id"] not in already]
+            "Could not check for duplicate historical orders, so nothing was "
+            "staged. " + dup_problem)), 503
+    fresh = [order for order in wanted if order["id"] not in duplicate_ids]
     try:
         stage_result = importer.stage_orders_resilient(fresh)
     except Exception as exc:
@@ -5023,8 +5151,14 @@ def admin_accounting_import_historical():
     return jsonify(**payload)
 
 
-def _preview_row(order, info):
-    """One compact, human-readable row for the import report."""
+def _preview_row(order, info, duplicate=False):
+    """One compact, human-readable row for the import report.
+
+    The owner reads this BEFORE anything is written, so it carries the three
+    things that decide whether the import is honest: the sale, the supplier
+    cost (and whether that cost came from the sheet or was estimated), and
+    whether the same sale is already in the shop.
+    """
     return {
         "id": order.get("id"),
         "date": str(info.get("date") or "")[:10],
@@ -5036,7 +5170,53 @@ def _preview_row(order, info):
         "supplierCostNgn": info.get("supplierCostNgn") or 0,
         "supplierCostCfa": info.get("supplierCostCfa") or 0,
         "transport": info.get("transport") or 0,
+        # "sheet" = read from the file, "estimated" = a real known cost from
+        # the catalogue used to fill a blank one, "missing" = no cost at all
+        # (the order waits in Money instead of showing a fake 100% margin).
+        "costSource": info.get("costSource") or "missing",
+        "costEstimated": bool(info.get("costEstimated")),
+        "duplicate": bool(duplicate),
+        "warnings": [str(w) for w in (info.get("warnings") or [])][:6],
     }
+
+
+def _import_duplicates(wanted, importer):
+    """Which staged orders are already in the shop, by id AND by content.
+
+    Returns ``(duplicate_ids, duplicate_fingerprints, problem)``. ``problem``
+    is a human sentence when the store could not be read - the caller must
+    say so instead of reporting "no duplicates" it cannot prove.
+    """
+    ids = sorted({str(order.get("id") or "") for order in wanted if order.get("id")})
+    if not ids:
+        return set(), set(), ""
+    from config import Config
+    if not (Config.SUPABASE_URL and Config.SUPABASE_SERVICE_ROLE_KEY):
+        # Nothing can be staged without the store, and guessing "no
+        # duplicates" from an unreachable store is exactly the false green
+        # this check exists to prevent.
+        return set(), set(), ("the orders store is not configured on this "
+                              "server, so duplicates cannot be checked")
+    problems = []
+    dup_ids, dup_fps = set(), set()
+    try:
+        dup_ids = {str(x) for x in importer.existing_ids(ids)}
+    except Exception as exc:                     # database not reachable
+        problems.append(f"order ids ({type(exc).__name__}: {str(exc)[:120]})")
+    try:
+        known_fps = importer.existing_fingerprints()
+        dup_fps = {str(order.get("id")) for order in wanted
+                   if importer.fingerprint_for_payload(
+                       json.loads(order.get("payload") or "{}")) in known_fps}
+    except Exception as exc:                     # same
+        problems.append(f"order contents ({type(exc).__name__}: {str(exc)[:120]})")
+    problem = ""
+    if problems:
+        problem = ("Duplicate check could not run for "
+                   + " and ".join(problems)
+                   + ". Nothing is claimed about duplicates; do not confirm "
+                     "until the store can be read.")
+    return dup_ids, dup_fps, problem
 
 
 @api.post("/admin/accounting/expenses")
@@ -5269,6 +5449,17 @@ def _order_row(r):
     out["customer_notice"] = payload.get("customer_notice") or None
     out["payment_review"] = payload.get("payment_review") or None
     out["decline_reason"] = payload.get("decline_reason") or ""
+    # Round 3 money facts, read straight from the payload (no schema change):
+    # whether the parcel arrived, the refunds recorded inside the order, and a
+    # cancellation that still owes money. The Orders desk paints these, so the
+    # owner never has to open Money to know what an order is worth.
+    delivered = payload.get("delivered")
+    out["delivered"] = delivered if isinstance(delivered, dict) else None
+    out["cancelled"] = (payload.get("cancelled")
+                        if isinstance(payload.get("cancelled"), dict) else None)
+    refunds = payload.get("refunds")
+    out["refunds"] = [row for row in refunds if isinstance(row, dict)] \
+        if isinstance(refunds, list) else []
     # A checkout whose payment proof could not be stored still completed; flag
     # it so the admin list can ask the customer to re-send the receipt. Read
     # from either the first-class column (when present) or the payload JSON.
@@ -5684,7 +5875,9 @@ def admin_order_update(oid):
                 supplier_cost_ngn=supplier_defaults["costNgn"],
                 supplier_qty=supplier_defaults["qty"],
                 supplier_link=supplier_defaults["link"],
-                discount=payload.get("discount", 0))
+                discount=payload.get("discount", 0),
+                cost_source=accounting_mod.supplier_cost_source(
+                    payload.get("items")))
     elif status == "pending" and old_status == "declined":
         # A deliberate reopen clears the old decline banner. A partial-payment
         # action is handled above and installs its own current notice instead.
@@ -5730,12 +5923,15 @@ def admin_order_update(oid):
                 "and retry so the status, customer notice and payment review "
                 "do not silently revert.")), 503
 
-    # Deliberately NO automatic Google Sheets write here. The owner ships
-    # orders in batches and only then pushes the selected confirmed orders
-    # from the accounting desk (POST /admin/accounting/push), after transport
-    # and shipping adjustments are known. An order confirmation must never
-    # create or update a ledger row on its own; the manual push remains the
-    # single write path and stays idempotent by order id.
+    # The owner's rule now: a confirmed order reaches her Google Sheet on its
+    # own, idempotently (one row per order id), so nothing depends on pushing a
+    # batch. Fire-and-forget and crash-safe: a Sheets outage can never roll back
+    # the confirmation, and the retry queue picks the row up later.
+    if status == "confirmed" and old_status != "confirmed":
+        try:
+            _sheets_auto_sync_order(payload, oid)
+        except Exception as exc:            # pragma: no cover - defensive
+            print(f"[sheets] auto-sync skipped for {oid}: {exc}")
 
     # Build one complete customer copy, with a fallback for legacy rows whose
     # payload predates the nested customer email field.
@@ -7967,6 +8163,22 @@ def site_config():
         # bulk discounts).
         promos_on = bool(_growth.get("promosEnabled", 1))
         site["promosEnabled"] = promos_on
+        # Seasonal décor preset (Admin -> Marketing -> Seasonal storefront
+        # décor). The storefront paints pine/bell/snow ONLY while this says
+        # "christmas_new_year"; switching it to "off" strips every piece on
+        # the next page load - nothing is baked into the HTML or the CSS.
+        site["seasonalDecor"] = str(_growth.get("seasonalDecor") or "off")
+        # The Season Preset Vault: the custom dressing plus the catalogue of
+        # presets, so the storefront can label the trim and the admin can list
+        # the vault without a second request.
+        _custom = _growth.get("seasonalCustom")
+        site["seasonalCustom"] = _custom if isinstance(_custom, dict) else {}
+        try:
+            import growth as _g
+            site["seasonPresets"] = [{"id": sid, "label": label}
+                                     for sid, label in _g.SEASONAL_LABELS.items()]
+        except Exception:
+            site["seasonPresets"] = []
         # Global / store-wide BULK TIERS ARE GONE (owner directive
         # 2026-12-10): a product is discounted for quantity ONLY from its own
         # bulkQty + bulkPercent. The key is still served as an empty list so
@@ -9911,3 +10123,622 @@ def admin_backup_now():
     if ok:
         backup.mark_backup_done()
     return jsonify(ok=bool(ok), **report)
+
+# =============================================================================
+# MONEY, REFUNDS, MANUAL ORDERS AND THE SHEET'S OWN SYNC
+#
+# Owner directive 2026-12-27: one Money page (sales, supplier cost, expenses,
+# net profit), refunds recorded inside the order, a manual order button for
+# voice/WhatsApp customers, and confirmed orders + expenses reaching her Google
+# Sheet on their own. Everything below is the server half of that.
+# =============================================================================
+
+def _no_store(resp):
+    """Attach the strict no-cache contract to an admin JSON answer.
+
+    ``sec.NO_STORE`` is a Cache-Control *value*. Returning it as the second
+    half of ``jsonify(...), sec.NO_STORE`` puts that string in the HTTP status
+    slot, which makes the response invalid on the wire (the browser's fetch
+    never resolves) - so it belongs in a header and only in a header.
+    """
+    resp.headers["Cache-Control"] = sec.NO_STORE
+    return resp
+
+
+def _money_orders():
+    """Every stored order, newest first - the profit engine's input."""
+    try:
+        rows = query("SELECT id, payload, status, total, currency, at, updated_at, "
+                     "customer_name, phone, country, city, zone, source "
+                     "FROM orders ORDER BY at DESC LIMIT 5000")
+    except Exception as exc:                # pragma: no cover - defensive
+        print(f"[money] orders read failed: {exc}")
+        return []
+    return [dict(row) for row in rows]
+
+
+def _money_expenses():
+    rows = _accounting_expenses()
+    if rows is None:
+        return []
+    return accounting_mod.clean_expenses(rows)
+
+
+def _money_batches():
+    try:
+        return _accounting_batches() or []
+    except Exception as exc:                # pragma: no cover - defensive
+        print(f"[money] legacy batches read failed: {exc}")
+        return []
+
+
+def _sheets_auto_sync_order(payload, oid=None):
+    """Push one confirmed order to the owner's ledger, without blocking her."""
+    try:
+        import google_sheets
+        if not google_sheets.configured():
+            return False
+        if not google_sheets.auto_sync_enabled():
+            return False
+        order = dict(payload or {})
+        order["id"] = order.get("id") or oid or ""
+        order["status"] = "confirmed"
+        return bool(google_sheets.sync_order_async(order))
+    except Exception as exc:                # pragma: no cover - defensive
+        print(f"[sheets] order auto-sync failed: {exc}")
+        return False
+
+
+def _sheets_auto_sync_expense(expense):
+    try:
+        import google_sheets
+        if not google_sheets.configured() or not google_sheets.auto_sync_enabled():
+            return False
+        return bool(google_sheets.sync_expense_async(expense))
+    except Exception as exc:                # pragma: no cover - defensive
+        print(f"[sheets] expense auto-sync failed: {exc}")
+        return False
+
+
+@api.get("/admin/home")
+@authmod.require_admin
+def admin_home():
+    """The four Home cards: today's sales, profit, new orders, to deliver."""
+    orders = _money_orders()
+    expenses = _money_expenses()
+    card = profit_mod.home_card(orders, expenses, _money_batches())
+    try:
+        import google_sheets
+        sheets = google_sheets.integration_status()
+    except Exception as exc:                # pragma: no cover - defensive
+        sheets = {"configured": False, "connected": False,
+                  "message": f"Google Sheets status unavailable: {exc}"}
+    return _no_store(jsonify(ok=True, home=card, sheets=sheets))
+
+
+@api.get("/admin/money")
+@authmod.require_admin
+def admin_money():
+    period = profit_mod.normalize_period(sec.clean(request.args.get("period"), 12))
+    orders = _money_orders()
+    expenses = _money_expenses()
+    batches = _money_batches()
+    report = profit_mod.report(orders, expenses, batches, period)
+    in_period = [row for row in expenses
+                 if profit_mod.in_period(profit_mod._date(row.get("at")),
+                                         *_bounds(report))]
+    in_period.sort(key=lambda row: str(row.get("at") or ""), reverse=True)
+    try:
+        import google_sheets
+        sheets = google_sheets.integration_status()
+    except Exception as exc:                # pragma: no cover - defensive
+        sheets = {"configured": False, "connected": False,
+                  "message": f"Google Sheets status unavailable: {exc}"}
+    return _no_store(jsonify(ok=True, money=report, expenses=in_period,
+                             sheets=sheets))
+
+
+def _bounds(report):
+    import datetime as _dt
+    start = _dt.date.fromisoformat(report["periodStart"])
+    end = _dt.date.fromisoformat(report["periodEnd"])
+    return start, end
+
+
+@api.get("/admin/money/archive")
+@authmod.require_admin
+def admin_money_archive():
+    """Retired batches, buying trips and legacy expenses - read-only."""
+    orders = _money_orders()
+    expenses = _money_expenses()
+    batches = _money_batches()
+    return _no_store(jsonify(
+        ok=True, archive=profit_mod.archive_summary(batches, expenses, orders),
+        batches=batches,
+        legacyExpenses=[row for row in expenses
+                        if str(row.get("kind") or "").lower()
+                        in profit_mod.LEGACY_EXPENSE_TYPES]))
+
+
+def _expense_repaint():
+    period = profit_mod.normalize_period(sec.clean(request.args.get("period"), 12))
+    report = profit_mod.report(_money_orders(), _money_expenses(),
+                               _money_batches(), period)
+    return report
+
+
+@api.post("/admin/money/expenses")
+@authmod.require_admin
+@sec.require_csrf
+def admin_money_expense_create():
+    """Add one expense: amount, currency, type (transport/data/ads/other), date."""
+    data = request.get_json(silent=True) or {}
+    kind = str(data.get("type") or data.get("kind") or "").strip().lower()
+    currency = accounting_mod.normalize_currency(data.get("currency"))
+    value = accounting_mod.validated_amount(data.get("amount"))
+    note = sec.clean(data.get("note"), 300, allow_newlines=False)
+    day = profit_mod._date(data.get("date") or data.get("at"))
+    if not accounting_mod.normalize_expense_kind(kind):
+        return jsonify(ok=False, error=(
+            "Choose an expense type: transport, data, ads or other.")), 400
+    if not currency:
+        return jsonify(ok=False, error="Choose NGN or F CFA."), 400
+    if value is None or value <= 0:
+        return jsonify(ok=False, error="Enter an amount above zero."), 400
+    expense = accounting_mod.new_expense(
+        kind, currency, value, note=note,
+        at=(day.isoformat() if day else profit_mod._date(
+            datetime.datetime.now(datetime.timezone.utc)) .isoformat()),
+        actor=authmod.current_admin())
+    if not expense:
+        return jsonify(ok=False, error="That expense could not be recorded."), 400
+    rows = _accounting_expenses()
+    if rows is None:
+        return jsonify(ok=False, error="Expenses could not be read right now."), 503
+    rows = list(rows) + [expense]
+    if not _accounting_save_expenses(rows):
+        return jsonify(ok=False, error="That expense could not be saved."), 503
+    audit(authmod.current_admin(), "money.expense.create",
+          f"{expense['id']} {currency} {value} {expense['kind']}", _ip())
+    _sheets_auto_sync_expense(expense)
+    return jsonify(ok=True, expense=expense,
+                   money=_expense_repaint()), 201
+
+
+@api.patch("/admin/money/expenses/<eid>")
+@authmod.require_admin
+@sec.require_csrf
+def admin_money_expense_update(eid):
+    eid = sec.clean(eid, 40)
+    data = request.get_json(silent=True) or {}
+    rows = _accounting_expenses()
+    if rows is None:
+        return jsonify(ok=False, error="Expenses could not be read right now."), 503
+    rows = [dict(row) for row in rows]
+    target = next((row for row in rows if str(row.get("id")) == eid), None)
+    if not target:
+        return jsonify(ok=False, error="Expense not found."), 404
+    if "amount" in data:
+        value = accounting_mod.validated_amount(data.get("amount"))
+        if value is None or value <= 0:
+            return jsonify(ok=False, error="Enter an amount above zero."), 400
+        target["amount"] = value
+    if "type" in data or "kind" in data:
+        kind = str(data.get("type") or data.get("kind") or "").strip().lower()
+        canonical = accounting_mod.normalize_expense_kind(kind)
+        if not canonical:
+            return jsonify(ok=False, error="Unknown expense type."), 400
+        target["kind"] = canonical
+    if "currency" in data:
+        currency = accounting_mod.normalize_currency(data.get("currency"))
+        if not currency:
+            return jsonify(ok=False, error="Choose NGN or F CFA."), 400
+        target["currency"] = currency
+    if "note" in data:
+        target["note"] = sec.clean(data.get("note"), 300, allow_newlines=False)
+    if "date" in data or "at" in data:
+        day = profit_mod._date(data.get("date") or data.get("at"))
+        if day:
+            target["at"] = day.isoformat()
+    target["updatedAt"] = _utcnow()
+    target["updatedBy"] = authmod.current_admin()
+    if not _accounting_save_expenses(rows):
+        return jsonify(ok=False, error="That change could not be saved."), 503
+    audit(authmod.current_admin(), "money.expense.update", eid, _ip())
+    _sheets_auto_sync_expense(target)
+    return jsonify(ok=True, expense=target, money=_expense_repaint())
+
+
+@api.delete("/admin/money/expenses/<eid>")
+@authmod.require_admin
+@sec.require_csrf
+def admin_money_expense_delete(eid):
+    eid = sec.clean(eid, 40)
+    rows = _accounting_expenses()
+    if rows is None:
+        return jsonify(ok=False, error="Expenses could not be read right now."), 503
+    kept = [row for row in rows if str(row.get("id")) != eid]
+    if len(kept) == len(rows):
+        return jsonify(ok=False, error="Expense not found."), 404
+    if not _accounting_save_expenses(kept):
+        return jsonify(ok=False, error="That expense could not be removed."), 503
+    audit(authmod.current_admin(), "money.expense.delete", eid, _ip())
+    try:
+        import google_sheets
+        google_sheets.remove_expense_async(eid)
+    except Exception:
+        pass
+    return jsonify(ok=True, money=_expense_repaint())
+
+
+@api.post("/admin/money/cost")
+@authmod.require_admin
+@sec.require_csrf
+def admin_money_set_cost():
+    """Give one product (or one variant) its supplier cost, in NGN.
+
+    This is the "Cost needed" fixer: saving a cost here immediately lets every
+    past order of that product enter net profit, because the order snapshots
+    fall back to the product's own cost when they have none.
+    """
+    data = request.get_json(silent=True) or {}
+    pid = sec.clean(data.get("id") or data.get("productId"), 60)
+    variant = sec.clean(data.get("variant"), 120, allow_newlines=False)
+    cost = accounting_mod.validated_amount(data.get("costNgn"))
+    if not pid:
+        return jsonify(ok=False, error="A product id is required."), 400
+    if cost is None or cost < 0:
+        return jsonify(ok=False, error="Enter the supplier cost in naira."), 400
+    product = next((row for row in catalog_mod.merged(include_hidden=True)
+                    if str(row.get("id")) == pid), None)
+    if not product:
+        return jsonify(ok=False, error="That product was not found."), 404
+    patch = dict(product)
+    if variant:
+        costs = dict(product.get("optionSupplierCost") or {})
+        costs[variant] = int(cost)
+        patch["optionSupplierCost"] = costs
+        patch["optionSupplierCosts"] = costs
+    else:
+        patch["supplierCost"] = int(cost)
+    saved, action, _mirrored = catalog_mod.upsert(patch, authmod.current_admin())
+    if not saved:
+        return jsonify(ok=False, error="That cost could not be saved."), 400
+    audit(authmod.current_admin(), "money.cost.set",
+          f"{pid}{'/' + variant if variant else ''} NGN {int(cost)}", _ip())
+    period = profit_mod.normalize_period(sec.clean(
+        (data or {}).get("period") or request.args.get("period"), 12))
+    report = profit_mod.report(_money_orders(), _money_expenses(),
+                               _money_batches(), period)
+    return jsonify(ok=True, product=saved, money=report)
+
+
+def _save_order_payload(oid, payload, *, status=None):
+    """Persist an order payload (and optional status) to both stores."""
+    now = _utcnow()
+    payload["updatedAt"] = now
+    payload["updatedBy"] = authmod.current_admin()
+    if status:
+        payload["status"] = status
+        execute("UPDATE orders SET status=?, payload=?, updated_at=? WHERE id=?",
+                (status, json.dumps(payload, ensure_ascii=False), now, oid))
+        if Config.SUPABASE_ENABLED:
+            try:
+                from supabase_store import update_order as _sb_update_order
+                _sb_update_order(oid, status=status, payload=payload)
+            except Exception as exc:        # pragma: no cover - defensive
+                print(f"[money] order mirror failed: {exc}")
+    else:
+        execute("UPDATE orders SET payload=?, updated_at=? WHERE id=?",
+                (json.dumps(payload, ensure_ascii=False), now, oid))
+        if Config.SUPABASE_ENABLED:
+            try:
+                from supabase_store import update_order as _sb_update_order
+                _sb_update_order(oid, payload=payload)
+            except Exception as exc:        # pragma: no cover - defensive
+                print(f"[money] order mirror failed: {exc}")
+
+
+def _load_order(oid):
+    row = one("SELECT id, payload, status, total, currency, at, customer_name, "
+              "phone FROM orders WHERE id=?", (oid,))
+    if not row:
+        return None, None
+    try:
+        payload = json.loads(row["payload"] or "{}")
+    except (TypeError, ValueError):
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    return dict(row), payload
+
+
+@api.post("/admin/orders/<oid>/refund")
+@authmod.require_admin
+@sec.require_csrf
+def admin_order_refund(oid):
+    """Record a refund INSIDE the order: amount, reason and date.
+
+    It lands in the refund date's period. Past sales are never rewritten and the
+    supplier cost stays unless the owner says the supplier refunded her or the
+    item was never bought (``reverseCost``).
+    """
+    oid = sec.clean(oid, 24).upper()
+    row, payload = _load_order(oid)
+    if not row:
+        return jsonify(ok=False, error="Order not found."), 404
+    data = request.get_json(silent=True) or {}
+    value = accounting_mod.validated_amount(data.get("amount"))
+    reason = sec.clean(data.get("reason"), 200, allow_newlines=False)
+    day = profit_mod._date(data.get("date")) or profit_mod._date(
+        datetime.datetime.now(datetime.timezone.utc))
+    if value is None or value <= 0:
+        return jsonify(ok=False, error="Enter the amount you returned."), 400
+    currency = accounting_mod.normalize_currency(
+        data.get("currency")) or accounting_mod.normalize_currency(
+            row.get("currency")) or "NGN"
+    refunds = [item for item in (payload.get("refunds") or [])
+               if isinstance(item, dict)]
+    already = sum(accounting_mod.amount(item.get("amount")) for item in refunds)
+    total = accounting_mod.amount(row.get("total") or payload.get("total"))
+    if total and already + value > total:
+        return jsonify(ok=False, error=(
+            "That is more than the order is worth. Check the amount.")), 400
+    refund = {
+        "id": "RF-" + secrets.token_hex(3).upper(),
+        "amount": value,
+        "currency": currency,
+        "at": day.isoformat(),
+        "reason": reason,
+        "reverseCost": bool(data.get("reverseCost")),
+        "by": authmod.current_admin(),
+        "createdAt": _utcnow(),
+    }
+    refunds.append(refund)
+    payload["refunds"] = refunds
+    payload.setdefault("paid", {"at": row.get("at"), "amount": total,
+                                "currency": currency})
+    _save_order_payload(oid, payload)
+    audit(authmod.current_admin(), "order.refund",
+          f"{oid} {currency} {value} reverseCost={refund['reverseCost']}", _ip())
+    return jsonify(ok=True, refund=refund, order=payload), 201
+
+
+@api.delete("/admin/orders/<oid>/refund/<rid>")
+@authmod.require_admin
+@sec.require_csrf
+def admin_order_refund_delete(oid, rid):
+    oid = sec.clean(oid, 24).upper()
+    rid = sec.clean(rid, 40)
+    row, payload = _load_order(oid)
+    if not row:
+        return jsonify(ok=False, error="Order not found."), 404
+    refunds = [item for item in (payload.get("refunds") or [])
+               if isinstance(item, dict)]
+    kept = [item for item in refunds if str(item.get("id")) != rid]
+    if len(kept) == len(refunds):
+        return jsonify(ok=False, error="Refund not found."), 404
+    payload["refunds"] = kept
+    _save_order_payload(oid, payload)
+    audit(authmod.current_admin(), "order.refund.delete", f"{oid} {rid}", _ip())
+    return jsonify(ok=True, order=payload)
+
+
+@api.post("/admin/orders/<oid>/cancel")
+@authmod.require_admin
+@sec.require_csrf
+def admin_order_cancel(oid):
+    """Cancel after payment. Only money actually returned is deducted.
+
+    Whatever is still held stays in sales and is reported as "Refund due"
+    until the owner records the refund.
+    """
+    oid = sec.clean(oid, 24).upper()
+    row, payload = _load_order(oid)
+    if not row:
+        return jsonify(ok=False, error="Order not found."), 404
+    data = request.get_json(silent=True) or {}
+    reason = sec.clean(data.get("reason"), 200, allow_newlines=False)
+    day = profit_mod._date(data.get("date")) or profit_mod._date(
+        datetime.datetime.now(datetime.timezone.utc))
+    refunded = accounting_mod.validated_amount(data.get("refunded"))
+    refunded = refunded if refunded and refunded > 0 else 0
+    total = accounting_mod.amount(row.get("total") or payload.get("total"))
+    currency = accounting_mod.normalize_currency(
+        payload.get("currency") or row.get("currency")) or "NGN"
+    if refunded > total:
+        return jsonify(ok=False, error=(
+            "You cannot have returned more than the order total.")), 400
+    payload["cancelled"] = {
+        "at": day.isoformat(),
+        "reason": reason,
+        "refunded": refunded,
+        "keepCost": bool(data.get("keepCost")),
+        "currency": currency,
+        "by": authmod.current_admin(),
+    }
+    payload.setdefault("paid", {"at": row.get("at"), "amount": total,
+                                "currency": currency})
+    _save_order_payload(oid, payload)
+    still_held = max(0, accounting_mod.amount(payload["paid"].get("amount")) - refunded)
+    audit(authmod.current_admin(), "order.cancel",
+          f"{oid} refunded={refunded} held={still_held}", _ip())
+    return jsonify(ok=True, order=payload, refundDue=still_held)
+
+
+@api.post("/admin/orders/<oid>/paid")
+@authmod.require_admin
+@sec.require_csrf
+def admin_order_paid(oid):
+    """Mark the money as received (does not double-count a confirmed order)."""
+    oid = sec.clean(oid, 24).upper()
+    row, payload = _load_order(oid)
+    if not row:
+        return jsonify(ok=False, error="Order not found."), 404
+    data = request.get_json(silent=True) or {}
+    total = accounting_mod.amount(row.get("total") or payload.get("total"))
+    value = accounting_mod.validated_amount(data.get("amount"))
+    value = value if value and value > 0 else total
+    day = profit_mod._date(data.get("date")) or profit_mod._date(
+        datetime.datetime.now(datetime.timezone.utc))
+    payload["paid"] = {
+        "at": day.isoformat(),
+        "amount": value,
+        "currency": accounting_mod.normalize_currency(
+            payload.get("currency") or row.get("currency")) or "NGN",
+        "by": authmod.current_admin(),
+    }
+    _save_order_payload(oid, payload)
+    audit(authmod.current_admin(), "order.paid", f"{oid} {value}", _ip())
+    return jsonify(ok=True, order=payload)
+
+
+@api.post("/admin/orders/<oid>/delivered")
+@authmod.require_admin
+@sec.require_csrf
+def admin_order_delivered(oid):
+    oid = sec.clean(oid, 24).upper()
+    row, payload = _load_order(oid)
+    if not row:
+        return jsonify(ok=False, error="Order not found."), 404
+    payload["delivered"] = {"at": profit_mod._date(
+        (request.get_json(silent=True) or {}).get("date"))
+        or profit_mod._date(datetime.datetime.now(datetime.timezone.utc)),
+        "by": authmod.current_admin()}
+    payload["delivered"]["at"] = payload["delivered"]["at"].isoformat()
+    _save_order_payload(oid, payload)
+    audit(authmod.current_admin(), "order.delivered", oid, _ip())
+    return jsonify(ok=True, order=payload)
+
+
+@api.post("/admin/orders/manual")
+@authmod.require_admin
+@sec.require_csrf
+def admin_order_manual():
+    """Take an order by voice or WhatsApp and record it like any other.
+
+    Prices come from the catalogue unless the owner typed a negotiated unit
+    price. Confirming here snapshots the supplier cost and the exchange rate the
+    same way checkout does, so the order reaches Money and the Sheet identically.
+    """
+    data = request.get_json(silent=True) or {}
+    customer_raw = data.get("customer") if isinstance(data.get("customer"), dict) else {}
+    name = sec.clean(customer_raw.get("name") or data.get("name"), 200,
+                     allow_newlines=False)
+    phone = sec.clean(customer_raw.get("phone") or data.get("phone"), 40,
+                      allow_newlines=False)
+    if not name:
+        return jsonify(ok=False, error="Enter the customer's name."), 400
+    if not phone:
+        return jsonify(ok=False, error="Enter the customer's phone number."), 400
+    currency = accounting_mod.normalize_currency(data.get("currency")) or "NGN"
+    raw_items = data.get("items") if isinstance(data.get("items"), list) else []
+    if not raw_items:
+        return jsonify(ok=False, error="Add at least one product."), 400
+    products = {str(row.get("id")): row
+                for row in catalog_mod.merged(include_hidden=True)}
+    items, subtotal = [], 0
+    for raw in raw_items[:50]:
+        if not isinstance(raw, dict):
+            continue
+        pid = sec.clean(raw.get("id") or raw.get("productId"), 60)
+        qty = sec.clean_int(raw.get("qty") or raw.get("quantity"), 1, 1, 999)
+        product = products.get(pid)
+        if not product:
+            return jsonify(ok=False, error=f"Product {pid or '(blank)'} was not found."), 400
+        base = accounting_mod.amount(product.get("priceNgn"))
+        typed = accounting_mod.validated_amount(raw.get("price"))
+        unit = typed if typed and typed > 0 else base
+        if currency == "CFA":
+            unit = typed if typed and typed > 0 else accounting_mod.supplier_cost_cfa(
+                base, accounting_mod.current_exchange_rate())
+        variant = sec.clean(raw.get("variant") or raw.get("color"), 120,
+                            allow_newlines=False)
+        line = {
+            "id": pid,
+            "name": str(product.get("name") or pid)[:160],
+            "qty": qty,
+            "price": int(unit) * int(qty),
+            "unitPrice": int(unit),
+            "color": variant,
+            "image": catalog_mod.primary_image(product),
+        }
+        subtotal += line["price"]
+        items.append(line)
+    if not items:
+        return jsonify(ok=False, error="Add at least one product."), 400
+    delivery_fee = accounting_mod.validated_amount(data.get("deliveryFee"))
+    delivery_fee = delivery_fee if delivery_fee and delivery_fee > 0 else 0
+    total = subtotal + delivery_fee
+    now = _utcnow()
+    oid = "JA-" + secrets.token_hex(3).upper()
+    confirm_now = bool(data.get("confirm"))
+    payload = {
+        "id": oid,
+        "at": now,
+        "status": "pending",
+        "source": "admin",
+        "channel": sec.clean(data.get("channel"), 24, allow_newlines=False) or "whatsapp",
+        "currency": currency,
+        "items": items,
+        "subtotal": subtotal,
+        "deliveryFee": delivery_fee,
+        "discount": 0,
+        "total": total,
+        "payment": sec.clean(data.get("payment"), 30, allow_newlines=False) or "whatsapp",
+        "note": sec.clean(data.get("note"), 300, allow_newlines=False),
+        "customer": {
+            "name": name,
+            "phone": phone,
+            "email": sec.clean_email(data.get("email") or ""),
+            "city": sec.clean(customer_raw.get("city"), 120, allow_newlines=False),
+            "zone": sec.clean(customer_raw.get("zone"), 120, allow_newlines=False),
+            "address": sec.clean(customer_raw.get("address"), 300,
+                                 allow_newlines=False),
+            "country": sec.clean(customer_raw.get("country"), 80,
+                                 allow_newlines=False) or "Nigeria",
+        },
+        "takenBy": authmod.current_admin(),
+    }
+    if confirm_now:
+        payload["status"] = "confirmed"
+        defaults = accounting_mod.saved_supplier_defaults(items)
+        payload["accounting"] = accounting_mod.new_snapshot(
+            subtotal, currency, accounting_mod.current_exchange_rate(), now,
+            supplier_cost_ngn=defaults["costNgn"], supplier_qty=defaults["qty"],
+            supplier_link=defaults["link"], discount=0,
+            cost_source=accounting_mod.supplier_cost_source(items))
+        payload["paid"] = {"at": now, "amount": total, "currency": currency}
+    execute(
+        "INSERT INTO orders (id, payload, email, customer_name, phone, country, city, zone, "
+        "address, note, payment, proof_url, items_count, total, currency, source, status, at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (oid, json.dumps(payload, ensure_ascii=False),
+         payload["customer"].get("email", ""), name, phone,
+         payload["customer"].get("country", ""), payload["customer"].get("city", ""),
+         payload["customer"].get("zone", ""), payload["customer"].get("address", ""),
+         payload.get("note", ""), payload.get("payment", ""), None, len(items),
+         total, currency, "admin", payload["status"], now, now))
+    if Config.SUPABASE_ENABLED:
+        try:
+            from supabase_store import upsert_orders as _sb_upsert_orders
+            _sb_upsert_orders([{
+                "id": oid, "payload": payload, "status": payload["status"],
+                "total": total, "currency": currency, "at": now,
+                "customer_name": name, "phone": phone, "source": "admin",
+            }])
+        except Exception as exc:            # pragma: no cover - defensive
+            print(f"[money] manual order mirror failed: {exc}")
+    if confirm_now:
+        try:
+            _sync_order_stock(payload, "pending", "confirmed",
+                              actor=authmod.current_admin())
+            _invalidate_confirmed_sales_cache()
+            _sheets_auto_sync_order(payload, oid)
+        except Exception as exc:            # pragma: no cover - defensive
+            print(f"[money] manual confirm follow-up failed: {exc}")
+    audit(authmod.current_admin(), "order.manual",
+          f"{oid} {currency} {total} {payload['status']} channel={payload['channel']}",
+          _ip())
+    return jsonify(ok=True, id=oid, order=payload), 201
+

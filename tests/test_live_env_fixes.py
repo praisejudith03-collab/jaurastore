@@ -93,10 +93,14 @@ def test_needs_attention_returns_unavailable_when_order_database_read_fails(clie
     assert "no all-clear result" in body["error"]
 
 
-def test_dashboard_error_ui_explicitly_says_unavailable_not_all_clear():
+def test_home_error_ui_explicitly_says_unavailable_not_all_clear():
+    """A failed read must never look like "nothing needs doing".
+
+    Round 3 moved the four numbers to Home; the same rule applies there.
+    """
     source = (Path(ROOT) / "js" / "admin.js").read_text(encoding="utf-8")
-    assert "Dashboard data unavailable." in source
-    assert "This is not an all-clear result." in source
+    assert "Today's numbers could not load." in source
+    assert "This is not an all-clear." in source
 
 
 # ------------------------------------------------- 2. checkout storage resilience

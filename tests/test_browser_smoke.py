@@ -292,10 +292,16 @@ def test_header_controls_do_not_overlap(mobile, live_shop, width):
 
 
 @pytest.mark.parametrize("width", [320, 375, 390, 414, 1440])
-def test_admin_dashboard_fits_phone_and_desktop_viewports(mobile, live_shop, width):
-    """Measure the real Admin Portal at the four requested phone widths and
-    desktop: controls stay inside the viewport, summary bars stay inside the
-    attention card, and navigation/refresh labels occupy a single line."""
+def test_admin_home_and_money_fit_phone_and_desktop_viewports(
+        mobile, live_shop, width):
+    """Measure the real Admin Portal at four phone widths and desktop.
+
+    Round 3 (owner directive 2026-12-27) replaced the five "needs attention"
+    boxes with Home (today's sales, profit, new orders, to deliver) and Money
+    (sales − supplier cost − expenses, N naira and F CFA apart). Both pages
+    have to fit a 320px phone without a sideways scroll, and every control has
+    to be reachable: this is the page the owner opens on her own phone.
+    """
     mobile.set_viewport_size({"width": width, "height": 900})
     response = mobile.request.post(
         live_shop + "/api/admin/login",
@@ -304,26 +310,15 @@ def test_admin_dashboard_fits_phone_and_desktop_viewports(mobile, live_shop, wid
     assert response.ok, response.text()
     mobile.goto(live_shop + "/admin.html")
     expect(mobile.locator(".adx-head h1")).to_be_visible()
-    expect(mobile.locator("#needs-attention")).to_be_visible()
-    mobile.wait_for_function(
-        "() => { const box = document.querySelector('#needs-attention-box'); "
-        "return box && !box.textContent.includes('Checking orders and stock'); }"
-    )
 
-    # The test database is intentionally small and may have no stock warnings.
-    # Render summaries through the same production helper so their real text,
-    # button padding, and flex sizing are measured at every viewport.
-    mobile.evaluate("""() => {
-      const box = document.querySelector('#needs-attention-box');
-      if (typeof attentionSummaryBar !== 'function') throw new Error('summary renderer missing');
-      box.querySelector('.needs-bars')?.remove();
-      const summaries = [
-        attentionSummaryBar('lowStock', 236),
-        attentionSummaryBar('outOfStock', 8),
-        attentionSummaryBar('supplierLow', 12),
-      ].join('');
-      box.insertAdjacentHTML('afterbegin', `<div class="needs-bars">${summaries}</div>`);
-    }""")
+    # -- Home -------------------------------------------------------------
+    expect(mobile.locator("#home-cards")).to_be_visible()
+    mobile.wait_for_function(
+        "() => { const b = document.querySelector('#home-cards .hm-card b');"
+        " return !!b && b.textContent.trim() !== '…'; }"
+    )
+    assert mobile.locator("#needs-attention").count() == 0, (
+        "the five attention boxes must be removed, not hidden")
 
     measurements = mobile.evaluate("""() => {
       const rect = (el) => {
@@ -333,88 +328,102 @@ def test_admin_dashboard_fits_phone_and_desktop_viewports(mobile, live_shop, wid
                  width: r.width, height: r.height };
       };
       const label = (el) => {
-        const textNode = el.querySelector('span') || el;
+        const textNode = el.querySelector("span") || el;
         const range = document.createRange();
         range.selectNodeContents(textNode);
         const lineBoxes = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
-        return { text: (textNode.innerText || textNode.textContent || '').trim(),
+        return { text: (textNode.innerText || textNode.textContent || "").trim(),
                  lines: lineBoxes.length, whiteSpace: getComputedStyle(el).whiteSpace,
                  box: rect(el) };
       };
       const visible = (el) => {
         const r = el.getBoundingClientRect();
         const s = getComputedStyle(el);
-        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+        return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
       };
-      const width = document.documentElement.clientWidth;
-      const viewportActions = width <= 920
-        ? [...document.querySelectorAll('.adx-head-actions .btn')]
-        : [...document.querySelectorAll('.adx-side-foot .adx-nav-btn')];
-      const allActions = viewportActions.filter(visible).map(label);
-      const refresh = ['#needs-attention-refresh', '#an-refresh']
-        .map(selector => document.querySelector(selector)).filter(visible).map(label);
-      const attentionCard = rect(document.querySelector('#needs-attention'));
-      const bars = [...document.querySelectorAll('#needs-attention-box .attention-bar')].map(bar => ({
-        box: rect(bar),
-        parent: attentionCard,
-        action: rect(bar.querySelector('em')),
-        actionText: (bar.querySelector('em')?.textContent || '').trim(),
-      }));
-      const selectors = [
-        '#admin-root', '.adx', '.adx-main', '.adx-head', '.adx-head-actions',
-        '.needs-attention', '.needs-bars', '.an-top', '.an-range',
-        '#needs-attention-refresh', '#an-refresh', '.admin-app-nav',
-      ];
-      const critical = selectors.flatMap(selector =>
-        [...document.querySelectorAll(selector)].filter(visible).map(el => ({ selector, box: rect(el) }))
-      );
-      return {
-        viewport: width,
-        documentWidth: document.documentElement.scrollWidth,
-        bodyWidth: document.body.scrollWidth,
-        actions: allActions,
-        refresh,
-        bars,
-        critical,
-      };
+      const viewport = document.documentElement.clientWidth;
+      const cards = [...document.querySelectorAll("#home-cards .hm-card")]
+        .filter(visible).map(el => ({ box: rect(el), text: el.innerText.trim() }));
+      const actions = [...document.querySelectorAll(".hm-actions .btn")]
+        .filter(visible).map(label);
+      const dock = [...document.querySelectorAll(".admin-app-nav button")]
+        .filter(visible).map(el => (el.innerText || "").trim());
+      const critical = ["#admin-root", ".adx", ".adx-main", ".adx-head",
+                        ".adx-head-actions", "#home-cards", ".hm-actions",
+                        ".admin-app-nav"].flatMap(selector =>
+        [...document.querySelectorAll(selector)].filter(visible)
+          .map(el => ({ selector, box: rect(el) })));
+      return { viewport, documentWidth: document.documentElement.scrollWidth,
+               bodyWidth: document.body.scrollWidth, cards, actions, dock, critical };
     }""")
 
     assert measurements["documentWidth"] <= width, measurements
     assert measurements["bodyWidth"] <= width, measurements
-    assert len(measurements["actions"]) == 2, measurements["actions"]
-    assert [action["text"].lower() for action in measurements["actions"]] == [
-        "view store", "sign out",
-    ], measurements["actions"]
-    assert len(measurements["refresh"]) == 2, measurements["refresh"]
-    assert [action["text"].lower() for action in measurements["refresh"]] == [
-        "refresh", "refresh",
-    ], measurements["refresh"]
-    for action in measurements["actions"] + measurements["refresh"]:
+    assert len(measurements["cards"]) == 4, measurements["cards"]
+    for card in measurements["cards"]:
+        assert card["box"]["left"] >= -1 and card["box"]["right"] <= width + 1, card
+        assert card["box"]["height"] >= 60, card
+    assert [a["text"].lower() for a in measurements["actions"]] == [
+        "add order", "see orders"], measurements["actions"]
+    for action in measurements["actions"]:
         assert action["lines"] == 1, f"label wraps at {width}px: {action}"
         assert action["box"]["left"] >= -1 and action["box"]["right"] <= width + 1, action
-        if width <= 920:
-            assert action["whiteSpace"] == "nowrap", action
-    assert len(measurements["bars"]) == 3, measurements["bars"]
-    for bar in measurements["bars"]:
-        assert bar["box"]["left"] >= -1 and bar["box"]["right"] <= width + 1, bar
-        assert bar["box"]["left"] >= bar["parent"]["left"] + 10, bar
-        assert bar["box"]["right"] <= bar["parent"]["right"] - 10, bar
-        assert bar["actionText"] == "Tap to view", bar
-        assert bar["box"]["right"] - bar["action"]["right"] >= 8, (
-            f"the tap hint must stay inset from the bar edge at {width}px: {bar}"
-        )
+        assert action["box"]["height"] >= 40, action
+    assert measurements["dock"] == [
+        "Home", "Orders", "Products", "Money", "More"], measurements["dock"]
     for item in measurements["critical"]:
         assert item["box"]["left"] >= -1 and item["box"]["right"] <= width + 1, (
-            f"{item['selector']} escapes the {width}px viewport: {item}"
-        )
+            f"{item['selector']} escapes the {width}px viewport: {item}")
 
-    # Exercise every primary desk, not only the default dashboard: tables get
-    # their own horizontal scroll region while cards, forms, and controls stay
-    # within the page viewport at the same widths.
+    # -- Money ------------------------------------------------------------
+    open_admin_tab(mobile, "money")
+    expect(mobile.locator("#panel-money.is-on")).to_be_visible()
+    mobile.wait_for_function(
+        "() => !!document.querySelector('#money-body .mn-block')"
+    )
+    money = mobile.evaluate("""() => {
+      const rect = (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, width: r.width, height: r.height };
+      };
+      const visible = (el) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+      };
+      const viewport = document.documentElement.clientWidth;
+      const blocks = [...document.querySelectorAll(".mn-block")].filter(visible)
+        .map(el => ({ currency: el.dataset.currency, box: rect(el),
+                      text: el.innerText.trim() }));
+      const chips = [...document.querySelectorAll(".mn-chip")].filter(visible)
+        .map(el => ({ text: el.innerText.trim(), box: rect(el) }));
+      const controls = [...document.querySelectorAll(
+        "#panel-money.is-on button, #panel-money.is-on input, #panel-money.is-on select")]
+        .filter(visible).map(el => ({ text: (el.innerText || el.getAttribute("aria-label") || "").trim(),
+                                      box: rect(el) }));
+      return { viewport, documentWidth: document.documentElement.scrollWidth,
+               blocks, chips, controls };
+    }""")
+    assert money["documentWidth"] <= width, money
+    assert [b["currency"] for b in money["blocks"]] == ["NGN", "CFA"], money["blocks"]
+    for block in money["blocks"]:
+        assert block["box"]["left"] >= -1 and block["box"]["right"] <= width + 1, block
+        text = block["text"].lower()
+        for word in ("sales", "supplier cost", "expenses", "net profit"):
+            assert word in text, (word, block["text"])
+    assert [c["text"] for c in money["chips"]] == ["Today", "Week", "Month", "Year"]
+    for control in money["controls"]:
+        assert control["box"]["left"] >= -1 and control["box"]["right"] <= width + 1, (
+            f"Money control escapes {width}px: {control}")
+
+    # Exercise every desk: tables get their own horizontal scroll region while
+    # cards, forms and controls stay within the page viewport.
     tab_titles = {
-        "analytics": "Dashboard", "products": "Products", "orders": "Orders",
-        "sales": "Sales", "marketing": "Marketing", "categories": "Categories",
-        "delivery": "Delivery", "settings": "Settings", "account": "Account",
+        "home": "Home", "orders": "Orders", "products": "Products",
+        "money": "Money", "analytics": "Traffic", "deals": "Deals",
+        "sales": "Batch sales", "marketing": "Marketing",
+        "categories": "Categories", "delivery": "Delivery",
+        "settings": "Settings", "account": "Account",
     }
     for tab, title in tab_titles.items():
         open_admin_tab(mobile, tab)
@@ -427,17 +436,17 @@ def test_admin_dashboard_fits_phone_and_desktop_viewports(mobile, live_shop, wid
           const visible = (el) => {
             const r = el.getBoundingClientRect();
             const s = getComputedStyle(el);
-            return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+            return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
           };
           const viewport = document.documentElement.clientWidth;
-          const roots = ['#admin-root', '.adx', '.adx-main', '.panel.is-on']
+          const roots = ["#admin-root", ".adx", ".adx-main", ".panel.is-on"]
             .flatMap(selector => [...document.querySelectorAll(selector)].filter(visible)
               .map(el => ({ selector, box: rect(el), scrollWidth: el.scrollWidth,
                            clientWidth: el.clientWidth })));
-          const controls = [...document.querySelectorAll('.panel.is-on button, .panel.is-on a, ' +
-            '.panel.is-on input, .panel.is-on select, .panel.is-on textarea')]
-            .filter(visible).filter(el => !el.closest('.table-wrap, .an-scroll, .an-svg-scroll'))
-            .map(el => ({ tag: el.tagName, text: (el.innerText || el.getAttribute('aria-label') || '').trim(),
+          const controls = [...document.querySelectorAll(".panel.is-on button, .panel.is-on a, " +
+            ".panel.is-on input, .panel.is-on select, .panel.is-on textarea")]
+            .filter(visible).filter(el => !el.closest(".table-wrap, .an-scroll, .an-svg-scroll"))
+            .map(el => ({ tag: el.tagName, text: (el.innerText || el.getAttribute("aria-label") || "").trim(),
                           box: rect(el) }));
           return { viewport, documentWidth: document.documentElement.scrollWidth,
                    bodyWidth: document.body.scrollWidth, roots, controls };
@@ -446,15 +455,12 @@ def test_admin_dashboard_fits_phone_and_desktop_viewports(mobile, live_shop, wid
         assert panel_layout["bodyWidth"] <= width, f"{tab}: {panel_layout}"
         for item in panel_layout["roots"]:
             assert item["box"]["left"] >= -1 and item["box"]["right"] <= width + 1, (
-                f"{tab} {item['selector']} escapes {width}px: {item}"
-            )
+                f"{tab} {item['selector']} escapes {width}px: {item}")
             assert item["scrollWidth"] <= item["clientWidth"] + 1, (
-                f"{tab} {item['selector']} has uncontained content: {item}"
-            )
+                f"{tab} {item['selector']} has uncontained content: {item}")
         for control in panel_layout["controls"]:
             assert control["box"]["left"] >= -1 and control["box"]["right"] <= width + 1, (
-                f"{tab} control escapes {width}px: {control}"
-            )
+                f"{tab} control escapes {width}px: {control}")
 
 
 def test_desktop_logo_is_centered_on_one_row_and_currency_pill_floats(mobile, live_shop):

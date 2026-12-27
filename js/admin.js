@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=258" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=274" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -2538,14 +2538,622 @@ function dashListToggle(key, total) {
   return `<button type="button" class="au-link-btn adx-list-more" data-dash-more="${esc(key)}" aria-expanded="${Boolean(dashShowAll[key])}">${esc(label)}</button>`;
 }
 
+/* =====================================================================
+ * ROUND 3 · HOME AND MONEY (owner directive 2026-12-27)
+ *
+ * The admin is meant to answer two questions on a phone, in one glance:
+ *
+ *   Home  - how much did I sell today, what did I keep, what came in, what
+ *           still has to leave the shop.
+ *   Money - sales, supplier cost, expenses and net profit for today / week /
+ *           month / year, with N naira and F CFA ALWAYS kept apart.
+ *
+ * Both pages are painted from the server answers (/api/admin/home and
+ * /api/admin/money), never from numbers this browser made up: the owner
+ * checks the shop from two phones and the desk from a laptop, and they must
+ * agree. The one rule that shapes every card below: an order with no supplier
+ * cost never looks like pure profit. It is counted as "waiting for a cost",
+ * with how many orders and how much money are waiting, until the owner types
+ * the cost in.
+ * ===================================================================== */
+const HOME_SECTIONS = [["sales", "Today's sales"], ["profit", "Net profit"],
+  ["newOrders", "New orders"], ["toDeliver", "To deliver"]];
+const MONEY_PERIODS = [["today", "Today"], ["week", "Week"],
+  ["month", "Month"], ["year", "Year"]];
+let moneyPeriod = "month";
+let moneyCache = null;
+let moneyExpenses = [];
+let moneyBusy = false;
+
+function cashText(value, currency) {
+  const n = Math.round(Number(value) || 0);
+  const sign = n < 0 ? "−" : "";
+  const body = Math.abs(n).toLocaleString("en-US");
+  return `${sign}${currency === "CFA" ? "F CFA" : "₦"} ${body}`;
+}
+function todayLong() {
+  return new Date().toLocaleDateString(undefined,
+    { weekday: "long", day: "numeric", month: "long" });
+}
+function shortDay(iso) {
+  const raw = String(iso || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "";
+  const d = new Date(raw + "T00:00:00");
+  return isNaN(d.getTime()) ? ""
+    : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+/* ------------------------------------------------------------------- home */
+function homePanel() {
+  return `
+    <section class="hm">
+      <p class="hm-today">${esc(todayLong())}</p>
+      <div class="hm-cards" id="home-cards">
+        ${HOME_SECTIONS.map(([key, label]) => `<article class="hm-card" data-card="${key}">
+          <span>${esc(label)}</span><b>…</b><i></i></article>`).join("")}
+      </div>
+      <div class="hm-actions">
+        <button type="button" class="btn hm-primary" data-open-add-order>Add order</button>
+        <button type="button" class="btn btn-line" data-tab="orders">See orders</button>
+      </div>
+      <div class="hm-note" id="home-note" role="status" aria-live="polite"></div>
+      <div class="hm-sheets" id="home-sheets"></div>
+    </section>`;
+}
+function homeCardSet(key, main, sub, note) {
+  const card = document.querySelector(`#home-cards [data-card="${key}"]`);
+  if (!card) return;
+  card.innerHTML = `<span>${esc((HOME_SECTIONS.find((s) => s[0] === key) || [])[1] || "")}</span>`
+    + `<b>${esc(main)}</b><i>${esc(sub || "")}</i>${note ? `<em>${esc(note)}</em>` : ""}`;
+}
+function sheetsLine(sheets) {
+  if (!sheets) return "";
+  const connected = sheets.connected || (sheets.token && sheets.token.ready);
+  const when = sheets.lastSync && sheets.lastSync.at
+    ? ` · last sync ${esc(String(sheets.lastSync.at).slice(0, 16).replace("T", " "))}`
+    : "";
+  const auto = sheets.autoSync === false
+    ? "Automatic sync is off." : "New orders and expenses sync by themselves.";
+  // The line is also the door to the four-step checklist: "Drive is not
+  // connected" is only useful if the owner can see WHICH step failed.
+  return connected
+    ? `<p class="hm-sheet-line"><span class="hm-dot is-ok" aria-hidden="true"></span>Google Sheets connected${when}. ${esc(auto)} <button type="button" class="au-link-btn" data-sheets-check>Check</button></p>`
+    : `<p class="hm-sheet-line is-off"><span class="hm-dot" aria-hidden="true"></span>Google Sheets is not connected. ${esc(auto)} <button type="button" class="au-link-btn" data-sheets-check>Why? Fix it →</button></p>`;
+}
+function sheetsStepHTML(step) {
+  const ok = !!step.ok;
+  return `<li class="gs-step${ok ? " is-ok" : " is-off"}">
+    <i aria-hidden="true">${ok ? "✓" : "!"}</i>
+    <div><strong>${esc(step.label || step.key || "Check")}</strong>
+      <span>${esc(step.detail || "")}</span>
+      ${step.action && !ok ? `<em>${esc(step.action)}</em>` : ""}</div>
+  </li>`;
+}
+async function openSheetsSheet() {
+  const sheet = moneySheet("Google Sheets sync", `
+    <div id="sheets-check" class="gs-check"><p class="empty">Checking the connection…</p></div>
+    <div class="mn-form-actions" style="margin-top:14px">
+      <a class="btn hm-primary" href="/api/admin/accounting/google/connect">Connect Google</a>
+      <button type="button" class="btn btn-line" data-sheets-rerun>Check again</button>
+    </div>
+    <p class="mn-hint">Orders and expenses are written to your sheets automatically, once each,
+      as soon as the four checks below pass. Nothing is written twice.</p>`);
+  const run = async () => {
+    const host = sheet.querySelector("#sheets-check");
+    if (host) host.innerHTML = `<p class="empty">Checking the connection…</p>`;
+    let data = null;
+    try {
+      data = await window.JA_NET.api("api/admin/accounting/google/verify");
+    } catch (err) {
+      if (host) host.innerHTML = `<p class="mn-error" role="alert">The check could not run: ${esc(String((err && err.message) || "network error"))}</p>`;
+      return;
+    }
+    const check = (data && (data.verification || data.google)) || {};
+    const steps = check.steps || [];
+    if (host) {
+      host.innerHTML = steps.length
+        ? `<ul class="gs-steps">${steps.map(sheetsStepHTML).join("")}</ul>`
+        : `<p class="mn-error">Google Sheets returned no checks. This is not an all-clear.</p>`;
+    }
+    if (data && data.google) {
+      const line = $("#home-sheets");
+      if (line) line.innerHTML = sheetsLine(data.google);
+    }
+  };
+  sheet.querySelectorAll("[data-sheets-rerun]").forEach((b) => { b.onclick = run; });
+  await run();
+}
+async function fillHome() {
+  const cards = $("#home-cards");
+  if (!cards) return;
+  let data = null;
+  try {
+    data = await window.JA_NET.api("api/admin/home");
+  } catch (err) {
+    const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
+    const note = $("#home-note");
+    if (note) note.innerHTML = `<p class="hm-error" role="alert"><strong>Today's numbers could not load.</strong> ${esc(detail || "Check the connection and try again.")} This is not an all-clear.</p>`;
+    return;
+  }
+  const home = (data && data.home) || {};
+  const sales = home.sales || {}, profit = home.profit || {};
+  const done = home.profitComplete || {};
+  const waiting = home.costNeeded || { orders: 0, sales: {} };
+  const today = shortDay(home.date) || "";
+  homeCardSet("sales", cashText(sales.NGN, "NGN"), cashText(sales.CFA, "CFA"),
+    home.confirmedToday ? `${home.confirmedToday} order(s) confirmed` : "No confirmed order yet");
+  homeCardSet("profit", cashText(profit.NGN, "NGN"), cashText(profit.CFA, "CFA"),
+    done.NGN === false ? "Not final — a cost is missing" : "Sales − supplier cost − expenses");
+  homeCardSet("newOrders", String(Number(home.newOrders) || 0), "waiting for you",
+    (Number(home.newOrders) || 0) ? "Confirm or decline" : "Nothing pending");
+  homeCardSet("toDeliver", String(Number(home.toDeliver) || 0), "confirmed, not delivered",
+    (Number(home.toDeliver) || 0) ? "Tap Orders to deliver" : "All delivered");
+  const note = $("#home-note");
+  if (note) {
+    const count = Number(waiting.orders) || 0;
+    note.innerHTML = count
+      ? `<p class="hm-waiting" role="status"><strong>${count} order(s) have no supplier cost.</strong>
+           ${esc(cashText((waiting.sales || {}).NGN, "NGN"))} and ${esc(cashText((waiting.sales || {}).CFA, "CFA"))}
+           of sales are left out of net profit until you add it.
+           <button type="button" class="au-link-btn" data-tab="money">Add the cost →</button></p>`
+      : `<p class="hm-clear">${today ? esc(today) + " is fully costed" : "Everything is costed"} — every confirmed sale has its supplier cost.</p>`;
+    // The waiting note paints AFTER paintDesk() bound the docks, so its own
+    // "Add the cost →" jump has to be wired here.
+    note.querySelectorAll("[data-tab]").forEach((b) => {
+      b.onclick = () => paintDesk(b.dataset.tab);
+    });
+  }
+  const sheets = $("#home-sheets");
+  if (sheets) {
+    sheets.innerHTML = sheetsLine(data && data.sheets);
+    sheets.querySelectorAll("[data-sheets-check]").forEach((b) => { b.onclick = openSheetsSheet; });
+  }
+}
+
+/* ------------------------------------------------------------------ money */
+function moneyPanel() {
+  return `
+    <section class="mn">
+      <div class="mn-top">
+        <div class="mn-periods" role="group" aria-label="Money period">
+          ${MONEY_PERIODS.map(([key, label]) => `<button type="button" class="mn-chip${moneyPeriod === key ? " is-on" : ""}" data-money-period="${key}">${esc(label)}</button>`).join("")}
+        </div>
+      </div>
+      <div class="mn-actions">
+        <button type="button" class="btn hm-primary" data-open-add-expense>Add expense</button>
+        <button type="button" class="btn btn-line" data-open-add-order>Add order</button>
+      </div>
+      <div id="money-body"><p class="empty">Adding up…</p></div>
+    </section>`;
+}
+function moneyCurrencyBlock(cur, block, money) {
+  const waiting = (block.costNeeded || { orders: 0 });
+  const rows = [
+    ["Sales", block.sales],
+    ["Supplier cost", block.supplierCost],
+    ["Expenses", block.expenses],
+  ];
+  if (Number(block.refunds)) rows.push(["Refunds returned", -Math.abs(Number(block.refunds))]);
+  const flags = [];
+  if (Number(waiting.orders)) {
+    flags.push(`<p class="mn-flag">${Number(waiting.orders)} order(s) waiting for a supplier cost: ${esc(cashText((waiting.sales || 0), cur))} left out of profit.</p>`);
+  }
+  if (Number(block.refundDue)) {
+    flags.push(`<p class="mn-flag is-due">Refund due: ${esc(cashText(block.refundDue, cur))} — paid money not yet returned.</p>`);
+  }
+  if (Number(block.costEstimated && block.costEstimated.orders)) {
+    flags.push(`<p class="mn-flag">${Number(block.costEstimated.orders)} order(s) use an estimated cost.</p>`);
+  }
+  return `<article class="mn-block" data-currency="${cur}">
+      <header>
+        <div><span class="mn-cur">${cur === "CFA" ? "F CFA" : "Naira"}</span><small>${esc(money.periodLabel || "")}</small></div>
+        <div class="mn-net"><b>${esc(cashText(block.netProfit, cur))}</b><small>Net profit</small></div>
+      </header>
+      <dl>${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(cashText(value, cur))}</dd></div>`).join("")}
+        <div class="mn-net-row"><dt>Net profit</dt><dd>${esc(cashText(block.netProfit, cur))}</dd></div>
+      </dl>
+      ${flags.join("")}
+    </article>`;
+}
+function moneyWaitingHTML(waiting) {
+  const count = Number((waiting || {}).orders) || 0;
+  if (!count) {
+    return `<section class="mn-waiting is-clear"><h3>Supplier costs</h3>
+      <p>Every confirmed sale has a cost, so net profit is complete.</p></section>`;
+  }
+  const money = waiting.sales || {};
+  const rows = (waiting.products || []).slice(0, 40).map((row) => {
+    const sales = row.sales || {};
+    const amount = ["NGN", "CFA"].filter((c) => Number(sales[c]))
+      .map((c) => cashText(sales[c], c)).join(" · ");
+    const suggested = Number(row.suggested) || 0;
+    return `<li data-cost-row="${esc(row.productId)}" data-cost-variant="${esc(row.variant || "")}">
+      <div><strong>${esc(row.name || row.productId || "Item")}</strong>
+        <small>${row.variant ? esc(row.variant) + " · " : ""}${Number(row.orders) || 0} order(s) · ${Number(row.qty) || 0} item(s)</small>
+        <small class="mn-wait-amount">${esc(amount)} of sales</small></div>
+      <div class="mn-cost-form">
+        <input type="number" min="0" step="1" inputmode="numeric"
+               placeholder="${suggested ? "e.g. " + suggested : "Cost in NGN"}"
+               aria-label="Supplier cost per item in NGN for ${esc(row.name || row.productId)}" />
+        <button type="button" class="btn btn-line" data-save-cost="${esc(row.productId)}">Save</button>
+      </div>
+    </li>`;
+  }).join("");
+  return `<section class="mn-waiting">
+      <h3>Waiting for a supplier cost</h3>
+      <p><strong>${count} order(s)</strong> · ${esc(cashText(money.NGN, "NGN"))} and ${esc(cashText(money.CFA, "CFA"))}
+        of sales are <em>not</em> counted in net profit yet. Type the cost once per product — every order that
+        used it is costed at the same time.</p>
+      <ul class="mn-wait-list">${rows}</ul>
+    </section>`;
+}
+function moneyExpenseHTML(rows, money) {
+  const labels = (money && money.expenseLabels) || {};
+  if (!rows.length) {
+    return `<p class="empty">No expense in this period. Transport, data, ads and anything else you paid for belong here.</p>`;
+  }
+  return `<ul class="mn-exp">${rows.map((row) => `<li data-expense="${esc(row.id)}">
+      <div><strong>${esc(labels[row.kind] || row.note || "Expense")}</strong>
+        <small>${esc(shortDay(row.at))}${row.note && labels[row.kind] ? " · " + esc(row.note) : ""}</small></div>
+      <b>${esc(cashText(row.amount, row.currency))}</b>
+      <div class="mn-exp-actions">
+        <button type="button" data-edit-expense="${esc(row.id)}">Edit</button>
+        <button type="button" data-del-expense="${esc(row.id)}">Delete</button>
+      </div>
+    </li>`).join("")}</ul>`;
+}
+async function fillMoney(period) {
+  const body = $("#money-body");
+  if (!body) return;
+  if (period) moneyPeriod = period;
+  let data = null;
+  try {
+    data = await window.JA_NET.api(`api/admin/money?period=${encodeURIComponent(moneyPeriod)}`);
+  } catch (err) {
+    const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
+    body.innerHTML = `<p class="mn-error" role="alert"><strong>Money could not load.</strong> ${esc(detail || "Check the connection and try again.")}</p>
+      <button type="button" class="btn btn-line" data-money-retry>Try again</button>`;
+    const retry = body.querySelector("[data-money-retry]");
+    if (retry) retry.onclick = () => { body.innerHTML = `<p class="empty">Adding up…</p>`; fillMoney(moneyPeriod); };
+    return;
+  }
+  moneyCache = data;
+  const money = (data && data.money) || {};
+  const currencies = money.currencies || {};
+  moneyExpenses = (data && data.expenses) || [];
+  const range = `${shortDay(money.periodStart)} – ${shortDay(money.periodEnd)}`;
+  body.innerHTML = `
+    <p class="mn-range">${esc(money.periodLabel || "")} · ${esc(range)}</p>
+    <div class="mn-blocks">
+      ${["NGN", "CFA"].map((cur) => moneyCurrencyBlock(cur, currencies[cur] || {}, money)).join("")}
+    </div>
+    ${moneyWaitingHTML(money.costNeeded)}
+    <section class="mn-section">
+      <div class="mn-section-head"><h3>Expenses</h3>
+        <button type="button" class="btn btn-line" data-open-add-expense>Add</button></div>
+      <div id="money-expenses">${moneyExpenseHTML(moneyExpenses, money)}</div>
+    </section>
+    <section class="mn-section">
+      <div class="mn-section-head"><h3>Archive</h3></div>
+      <div id="money-archive"><p class="empty">Loading old records…</p></div>
+    </section>
+    ${sheetsLine(data && data.sheets)}`;
+  body.querySelectorAll("[data-open-add-expense]").forEach((b) => { b.onclick = openAddExpense; });
+  body.querySelectorAll("[data-sheets-check]").forEach((b) => { b.onclick = openSheetsSheet; });
+  body.querySelectorAll("[data-save-cost]").forEach((b) => {
+    b.onclick = () => saveProductCost(b);
+  });
+  body.querySelectorAll("[data-edit-expense]").forEach((b) => {
+    b.onclick = () => openAddExpense(b.dataset.editExpense);
+  });
+  body.querySelectorAll("[data-del-expense]").forEach((b) => {
+    b.onclick = () => deleteExpense(b.dataset.delExpense);
+  });
+  fillMoneyArchive($("#money-archive"));
+}
+async function fillMoneyArchive(host) {
+  if (!host) return;
+  try {
+    const data = await window.JA_NET.api("api/admin/money/archive");
+    const archive = (data && data.archive) || {};
+    const totals = archive.currencies || {};
+    const rows = ["NGN", "CFA"].filter((cur) => Number((totals[cur] || {}).batches))
+      .map((cur) => {
+        const block = totals[cur] || {};
+        return `<li><strong>${cur === "CFA" ? "F CFA" : "Naira"}</strong>
+          <small>${esc(String(block.batches))} batch(es) · sales ${esc(cashText(block.sales, cur))} ·
+          supplier ${esc(cashText(block.supplierCost, cur))} · transport ${esc(cashText(block.transport, cur))}</small></li>`;
+      }).join("");
+    host.innerHTML = `<p class="mn-note">${esc(archive.note || "Old batches and trips are kept here for reference.")}</p>`
+      + (rows ? `<ul class="mn-archive">${rows}</ul>` : `<p class="empty">No retired batch to show.</p>`);
+  } catch (err) {
+    host.innerHTML = `<p class="empty">Old records could not load right now.</p>`;
+  }
+}
+
+/* -------------------------------------------------------------- the sheet */
+function moneySheet(title, bodyHTML) {
+  let sheet = document.getElementById("money-sheet");
+  if (!sheet) {
+    sheet = document.createElement("div");
+    sheet.id = "money-sheet";
+    sheet.className = "mn-sheet";
+    sheet.hidden = true;
+    sheet.innerHTML = `<div class="mn-sheet-card" role="dialog" aria-modal="true" aria-labelledby="money-sheet-title">
+      <div class="mn-sheet-head"><h2 id="money-sheet-title"></h2>
+        <button type="button" class="mn-sheet-close" aria-label="Close" data-sheet-close>×</button></div>
+      <div class="mn-sheet-body"></div></div>`;
+    document.body.appendChild(sheet);
+    sheet.addEventListener("click", (ev) => {
+      if (ev.target === sheet || (ev.target.closest && ev.target.closest("[data-sheet-close]"))) closeMoneySheet();
+    });
+  }
+  sheet.querySelector("#money-sheet-title").textContent = title;
+  sheet.querySelector(".mn-sheet-body").innerHTML = bodyHTML;
+  sheet.hidden = false;
+  document.body.classList.add("mn-sheet-open");
+  const first = sheet.querySelector("input, select, textarea");
+  if (first) setTimeout(() => first.focus(), 30);
+  return sheet;
+}
+function closeMoneySheet() {
+  const sheet = document.getElementById("money-sheet");
+  if (sheet) sheet.hidden = true;
+  document.body.classList.remove("mn-sheet-open");
+}
+function sheetError(sheet, message) {
+  if (!sheet) return;
+  const box = sheet.querySelector("[data-sheet-error]");
+  if (!box) return;
+  box.textContent = message;
+  box.hidden = !message;
+}
+function expenseTypes() {
+  const labels = (moneyCache && moneyCache.money && moneyCache.money.expenseLabels) || {};
+  const keys = Object.keys(labels);
+  const fallback = [["transport", "Transport"], ["data", "Data / airtime"],
+    ["ads", "Ads"], ["other", "Other"]];
+  const options = keys.length ? keys.map((key) => [key, labels[key]]) : fallback;
+  return options.map(([key, label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join("");
+}
+function openAddExpense(expenseId) {
+  const row = expenseId ? moneyExpenses.find((e) => e.id === expenseId) : null;
+  const today = new Date().toISOString().slice(0, 10);
+  const sheet = moneySheet(row ? "Edit expense" : "Add expense", `
+    <form class="mn-form" id="expense-form">
+      <label>What did you pay for?
+        <select name="type" required>${expenseTypes()}</select></label>
+      <div class="mn-pair">
+        <label>Currency
+          <select name="currency"><option value="NGN">₦ Naira</option><option value="CFA">F CFA</option></select></label>
+        <label>Amount
+          <input name="amount" type="number" min="1" step="1" inputmode="numeric" required
+                 value="${row ? esc(String(row.amount)) : ""}" placeholder="0" /></label>
+      </div>
+      <label>Date
+        <input name="date" type="date" value="${esc(row ? String(row.at || "").slice(0, 10) : today)}" /></label>
+      <label>Note (optional)
+        <input name="note" maxlength="300" value="${row ? esc(row.note || "") : ""}" placeholder="e.g. bike to Cotonou" /></label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary">${row ? "Save expense" : "Add expense"}</button>
+        <button type="button" class="btn btn-line" data-sheet-close>Cancel</button>
+      </div>
+    </form>`);
+  if (row) {
+    sheet.querySelector('[name="type"]').value = row.kind;
+    sheet.querySelector('[name="currency"]').value = row.currency;
+  }
+  sheet.querySelector("#expense-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (moneyBusy) return;
+    const form = ev.target;
+    const payload = {
+      type: form.type.value, currency: form.currency.value,
+      amount: Number(form.amount.value), date: form.date.value,
+      note: form.note.value.trim(),
+    };
+    if (!(payload.amount > 0)) {
+      sheetError(sheet, "Type the amount you paid — it must be more than zero.");
+      return;
+    }
+    moneyBusy = true;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      const url = row ? `api/admin/money/expenses/${encodeURIComponent(row.id)}` : "api/admin/money/expenses";
+      await window.JA_NET.api(url, { method: row ? "PATCH" : "POST", body: payload });
+      closeMoneySheet();
+      JA.success(row ? "Expense updated." : "Expense added.");
+      fillMoney(moneyPeriod);
+      if (document.querySelector("#home-cards")) fillHome();
+    } catch (err) {
+      sheetError(sheet, String((err && (err.message || (err.data && err.data.error))) || "That expense could not be saved."));
+    } finally {
+      moneyBusy = false;
+      if (submit) submit.disabled = false;
+    }
+  });
+}
+async function deleteExpense(expenseId) {
+  const row = moneyExpenses.find((e) => e.id === expenseId);
+  if (!row) return;
+  if (!window.confirm(`Delete this ${cashText(row.amount, row.currency)} expense? Money totals will go back up by it.`)) return;
+  try {
+    await window.JA_NET.api(`api/admin/money/expenses/${encodeURIComponent(expenseId)}`, { method: "DELETE" });
+    JA.success("Expense deleted.");
+    fillMoney(moneyPeriod);
+  } catch (err) {
+    JA.error(String((err && (err.message || (err.data && err.data.error))) || "That expense could not be deleted."));
+  }
+}
+async function saveProductCost(button) {
+  const row = button.closest("[data-cost-row]");
+  if (!row) return;
+  const input = row.querySelector("input");
+  const value = Math.round(Number(input && input.value));
+  if (!(value >= 0) || !input || input.value === "") {
+    JA.error("Type the supplier cost in NGN for one item.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const payload = { id: row.dataset.costRow, costNgn: value };
+    if (row.dataset.costVariant) payload.variant = row.dataset.costVariant;
+    await window.JA_NET.api("api/admin/money/cost", { method: "POST", body: payload });
+    JA.success("Cost saved — the waiting orders are in profit now.");
+    fillMoney(moneyPeriod);
+    if (document.querySelector("#home-cards")) fillHome();
+  } catch (err) {
+    JA.error(String((err && (err.message || (err.data && err.data.error))) || "That cost could not be saved."));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* -------------------------------------------------------- add order sheet */
+let manualItems = [];
+function manualOrderProducts() {
+  // The admin catalogue (reloaded after sign-in) already carries hidden rows:
+  // a voice order can be for something the shop has taken off the site.
+  try { return (JA.products ? JA.products() : []) || []; } catch (e) { return []; }
+}
+function manualPrice(product, currency, variant) {
+  try {
+    if (JA.priceOf) return Number(JA.priceOf(product, currency, variant)) || 0;
+  } catch (e) { /* fall through */ }
+  return Number(currency === "CFA" ? product.priceCfa : product.priceNgn) || 0;
+}
+function manualItemRow(item, index) {
+  return `<li class="mn-item" data-item-index="${index}">
+    <span>${esc(item.name || item.id)}${item.variant ? " · " + esc(item.variant) : ""}</span>
+    <small>${esc(String(item.qty))} × ${esc(cashText(item.price, item.currency))}</small>
+    <button type="button" data-item-remove="${index}" aria-label="Remove ${esc(item.name || item.id)}">×</button>
+  </li>`;
+}
+function manualItemsHTML() {
+  if (!manualItems.length) return `<p class="empty">No item yet. Pick the product your customer ordered.</p>`;
+  return `<ul class="mn-items">${manualItems.map(manualItemRow).join("")}</ul>`;
+}
+function openAddOrder() {
+  manualItems = [];
+  const products = manualOrderProducts();
+  const options = products.map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join("");
+  const sheet = moneySheet("Add order", `
+    <form class="mn-form" id="manual-order-form">
+      <label>How did it come in?
+        <select name="channel">
+          <option value="whatsapp">WhatsApp</option>
+          <option value="voice">Voice call</option>
+          <option value="other">Other</option>
+        </select></label>
+      <div class="mn-pair">
+        <label>Customer name
+          <input name="name" required maxlength="120" placeholder="Awa" /></label>
+        <label>Phone (optional)
+          <input name="phone" maxlength="40" inputmode="tel" placeholder="+229 90 00 00 00" /></label>
+      </div>
+      <label>Currency
+        <select name="currency"><option value="NGN">₦ Naira</option><option value="CFA">F CFA</option></select></label>
+      <fieldset class="mn-items-field">
+        <legend>Items</legend>
+        <div id="manual-items">${manualItemsHTML()}</div>
+        <div class="mn-item-add">
+          <select id="manual-product" ${products.length ? "" : "disabled"}>${options || `<option value="">No product yet</option>`}</select>
+          <input id="manual-qty" type="number" min="1" step="1" value="1" inputmode="numeric" aria-label="Quantity" />
+          <input id="manual-price" type="number" min="0" step="1" inputmode="numeric" placeholder="Price" aria-label="Unit price" />
+          <button type="button" class="btn btn-line" id="manual-add-item">Add</button>
+        </div>
+        <p class="mn-hint">The price fills itself from the catalogue. Change it when you agreed something else.</p>
+      </fieldset>
+      <label>Delivery fee (optional)
+        <input name="deliveryFee" type="number" min="0" step="1" inputmode="numeric" placeholder="0" /></label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary" name="confirm" value="1">Save &amp; confirm</button>
+        <button type="submit" class="btn btn-line" name="pending" value="1">Save as pending</button>
+      </div>
+    </form>`);
+  const form = sheet.querySelector("#manual-order-form");
+  const paintItems = () => { const host = sheet.querySelector("#manual-items"); if (host) host.innerHTML = manualItemsHTML(); bindItemRemove(); };
+  const bindItemRemove = () => {
+    sheet.querySelectorAll("[data-item-remove]").forEach((b) => {
+      b.onclick = () => { manualItems.splice(Number(b.dataset.itemRemove), 1); paintItems(); };
+    });
+  };
+  bindItemRemove();
+  const field = (name) => form.querySelector(`[name="${name}"]`);
+  const currencySelect = field("currency");
+  const productSelect = sheet.querySelector("#manual-product");
+  const priceInput = sheet.querySelector("#manual-price");
+  const fillPrice = () => {
+    const product = products.find((p) => String(p.id) === String(productSelect.value));
+    if (!product) return;
+    priceInput.value = String(manualPrice(product, currencySelect.value) || "");
+  };
+  productSelect.onchange = fillPrice;
+  currencySelect.onchange = () => {
+    fillPrice();
+    manualItems.forEach((item) => {
+      const product = products.find((p) => String(p.id) === String(item.id));
+      if (product) { item.currency = currencySelect.value; item.price = manualPrice(product, currencySelect.value, item.variant); }
+    });
+    paintItems();
+  };
+  fillPrice();
+  sheet.querySelector("#manual-add-item").onclick = () => {
+    const product = products.find((p) => String(p.id) === String(productSelect.value));
+    if (!product) { sheetError(sheet, "Add the product to the catalogue first, then record this order."); return; }
+    const qty = Math.max(1, Math.round(Number(sheet.querySelector("#manual-qty").value) || 1));
+    const price = Math.max(0, Math.round(Number(priceInput.value) || 0));
+    manualItems.push({ id: String(product.id), name: product.name || String(product.id),
+      qty, price, currency: currencySelect.value, variant: "" });
+    sheet.querySelector("#manual-qty").value = "1";
+    sheetError(sheet, "");
+    paintItems();
+  };
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (moneyBusy) return;
+    if (!manualItems.length) { sheetError(sheet, "Add at least one item to this order."); return; }
+    const confirm = !!(ev.submitter && ev.submitter.name === "confirm");
+    const payload = {
+      channel: (field("channel") || {}).value || "whatsapp",
+      customer: { name: String((field("name") || {}).value || "").trim(),
+                  phone: String((field("phone") || {}).value || "").trim() },
+      currency: (field("currency") || {}).value || "NGN",
+      items: manualItems.map((item) => ({ id: item.id, qty: item.qty,
+        price: item.price, variant: item.variant || "" })),
+      deliveryFee: Math.max(0, Math.round(Number((field("deliveryFee") || {}).value) || 0)),
+      confirm,
+    };
+    if (!payload.customer.name) { sheetError(sheet, "Type the customer's name."); return; }
+    moneyBusy = true;
+    const buttons = [...form.querySelectorAll('button[type="submit"]')];
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const answer = await window.JA_NET.api("api/admin/orders/manual", { method: "POST", body: payload });
+      closeMoneySheet();
+      const id = (answer && (answer.id || (answer.order && answer.order.id))) || "";
+      JA.success(confirm ? `Order ${id} saved and confirmed.` : `Order ${id} saved as pending.`);
+      fillMoney(moneyPeriod);
+      if (document.querySelector("#home-cards")) fillHome();
+      fillOrders();
+    } catch (err) {
+      sheetError(sheet, String((err && (err.message || (err.data && err.data.error))) || "That order could not be saved."));
+    } finally {
+      moneyBusy = false;
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  });
+}
+
 function analyticsPanel() {
+  // Owner directive 2026-12-27: the five "needs attention" boxes are GONE.
+  // Home now answers today's sales, profit, new orders and orders to deliver,
+  // and Orders carries the pending work. This page is traffic only.
   return `
     <div class="supplier-alert-banner" id="supplier-alert-banner" hidden role="status" aria-live="polite"></div>
-    <section class="needs-attention" id="needs-attention">
-      <div class="needs-attention-head"><div><h2>Needs attention</h2><p>Keep today’s most important work in one place.</p></div><button type="button" class="btn btn-line" id="needs-attention-refresh">Refresh</button></div>
-      <div id="needs-attention-box"><p class="empty">Checking orders and stock…</p></div>
-    </section>
-    ${attentionDrawerHTML()}
     <div class="an-top">
       <h3 class="admin-h" style="margin:0">Store insights</h3>
       <div class="an-range">
@@ -2587,13 +3195,13 @@ function svgBarChart(series, bars) {
   return `<div class="an-svg-scroll"><svg class="an-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Analytics bar chart">${grid}${marks}</svg></div><p class="admin-note an-legend">${bars.map((b) => `<span style="--key:${b.color}"></span>${esc(b.label)}`).join(" &nbsp; ")}</p>`;
 }
 function trafficChart(series) {
-  return svgBarChart(series, [{key:"views",label:"Page views",color:"#7d47bd"},{key:"visitors",label:"Unique visitors",color:"#d5b8f1"}]);
+  return svgBarChart(series, [{key:"views",label:"Page views",color:"#b4552f"},{key:"visitors",label:"Unique visitors",color:"#e2c8a8"}]);
 }
 function tableHTML(headers, rows) { return `<div class="table-wrap"><table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`; }
 function salesChart(series) {
   if (!series || !series.length) return `<p class="empty">No sales in this period yet.</p>`;
   const total = series.reduce((n, d) => n + (d.revenue || 0), 0), orders = series.reduce((n, d) => n + (d.orders || 0), 0);
-  return svgBarChart(series, [{key:"revenue",label:"Revenue",color:"#7d47bd"}]) + `<p class="admin-note">${orders} order(s) · ${esc(JA.money(total, "NGN"))} in this period.</p>`;
+  return svgBarChart(series, [{key:"revenue",label:"Revenue",color:"#b4552f"}]) + `<p class="admin-note">${orders} order(s) · ${esc(JA.money(total, "NGN"))} in this period.</p>`;
 }
 function timeAgo(iso) {
   if (!iso) return "";
@@ -2642,181 +3250,12 @@ async function fillLiveFeed() {
     renderLive(d.visitors || [], d.activity || []);
   } catch (e) {}
 }
-/* ========================================== compact stock queues + drawer
- * Owner request 2026-10-05: the dashboard must never be crowded by long
- * low-stock / supplier lists. Every stock queue is ONE compact summary line
- * ("⚠️ 236 Low Stock Items — Tap to view"); tapping it opens a scrollable
- * drawer, and tapping a row deep-links straight into that product's editor
- * (/admin/products?id=<ID>) for instant editing.
- *
- * The queues are keyed by the API's field names so a row can never drift from
- * the summary that opened it.
- */
-const ATTENTION_QUEUES = {
-  lowStock: {
-    title: "Low stock",
-    icon: "⚠️",
-    noun: "Low Stock Item",
-    note: "Products at five or fewer units. Tap a row to edit that product straight away.",
-    emptyText: "No products at five or fewer units.",
-    alert: false,
-  },
-  outOfStock: {
-    title: "Out of stock",
-    icon: "⛔",
-    noun: "Out of Stock Item",
-    note: "Nothing left on the shelf. Tap a row to restock or hide the product.",
-    emptyText: "Nothing is sold out right now.",
-    alert: true,
-  },
-  supplierLow: {
-    title: "Supplier-linked · low stock",
-    icon: "🔗",
-    noun: "Supplier-linked Low Stock Item",
-    note: "New supplier drops only, for products you are still selling. Tap a row to edit or reorder, or mark it as seen once handled.",
-    emptyText: "No new supplier drops to review.",
-    alert: false,
-  },
-  supplierOut: {
-    title: "Supplier-linked · out of stock",
-    icon: "🔗",
-    noun: "Supplier-linked Out of Stock Item",
-    note: "New supplier drops only, for products you are still selling. Tap a row to reorder, or mark it as seen once handled.",
-    emptyText: "No new supplier drops to review.",
-    alert: true,
-  },
-};
+// The old five "needs attention" queues, their summary bars and the stock
+// drawer are retired (owner directive 2026-12-27). Home carries today's
+// sales, profit, new orders and orders to deliver; Orders carries the
+// pending work; Supplier Alerts carries stock. Marking a supplier alert as
+// seen therefore no longer has a dashboard to repaint.
 
-// Rows currently behind each summary bar, keyed like ATTENTION_QUEUES.
-let attentionQueues = {};
-// How many rows the open drawer is currently painting (paged, never all at
-// once) and which queue it belongs to.
-let attentionDrawerKey = "";
-let attentionDrawerShown = 0;
-const ATTENTION_DRAWER_PAGE = 60;
-
-function attentionDrawerHTML() {
-  return `<div class="attention-drawer" id="attention-drawer" hidden>
-    <section class="attention-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="attention-drawer-title">
-      <header class="attention-drawer-head">
-        <h3 id="attention-drawer-title">Low stock</h3>
-        <button type="button" class="attention-drawer-close" id="attention-drawer-close" aria-label="Close this list">✕</button>
-      </header>
-      <p class="admin-note" id="attention-drawer-note"></p>
-      <ul class="attention-drawer-list" id="attention-drawer-list"></ul>
-      <div class="attention-drawer-foot">
-        <button type="button" class="btn btn-line" id="attention-drawer-more" hidden>Show more</button>
-        <button type="button" class="btn btn-line" id="attention-drawer-manage">Manage products →</button>
-      </div>
-    </section>
-  </div>`;
-}
-
-/** The exact deep link the owner asked for: /admin/products?id=<ID>.
- *
- *  On an /admin/... URL (production, and the SPA route) the canonical
- *  absolute path is used, so the link also works when the dashboard is
- *  opened from a bookmark or shared. A file-based admin.html preview keeps
- *  the same query parameters locally. */
-function attentionProductHref(productId) {
-  const id = String(productId == null ? "" : productId);
-  const query = "id=" + encodeURIComponent(id);
-  let onAdminPath = false;
-  try { onAdminPath = /^\/admin(\/|$)/.test(String(window.location.pathname || "")); } catch (e) { onAdminPath = false; }
-  return onAdminPath ? `/admin/products?${query}` : `admin.html?desk=products&${query}`;
-}
-
-function attentionStockRowHTML(row, withSeen) {
-  const id = String((row && (row.product_id || row.productId || row.id)) || "");
-  const name = String((row && (row.name || row.variant_label)) || id || "Product");
-  const variant = String((row && (row.variant_label || row.variant_key)) || "");
-  const qty = Math.max(0, Number((row && row.qty) || 0));
-  const qtyLabel = qty <= 0 ? "Out of stock" : `${qty} left`;
-  // The mark-as-seen button sits beside the link, never inside it (a button
-  // inside an anchor is invalid HTML and would fire the link too).
-  const seenBtn = withSeen && id
-    ? `<button type="button" class="au-link-btn attention-seen-btn" data-supplier-seen="${esc(id)}">Mark as seen</button>`
-    : "";
-  return `<li><a class="attention-drawer-row" href="${esc(attentionProductHref(id))}" data-attention-product="${esc(id)}">`
-    + `<span><strong>${esc(name)}</strong>${variant && variant !== name ? `<small>${esc(variant)}</small>` : ""}</span>`
-    + `<b class="${qty <= 0 ? "is-out" : "is-low"}">${esc(qtyLabel)}</b><em>Edit →</em></a>${seenBtn}</li>`;
-}
-
-function attentionDrawerBodyHTML(key, shown) {
-  const queue = attentionQueues[key] || {};
-  const rows = queue.rows || [];
-  if (!rows.length) return `<li class="attention-drawer-empty"><p class="empty">${esc(queue.emptyText || "Nothing to show.")}</p></li>`;
-  const page = Math.max(1, Math.min(rows.length, Number(shown) || ATTENTION_DRAWER_PAGE));
-  const withSeen = key === "supplierLow" || key === "supplierOut";
-  return rows.slice(0, page).map((row) => attentionStockRowHTML(row, withSeen)).join("");
-}
-
-function openAttentionDrawer(key) {
-  const queue = attentionQueues[key];
-  const drawer = document.getElementById("attention-drawer");
-  if (!queue || !drawer) return;
-  attentionDrawerKey = key;
-  attentionDrawerShown = ATTENTION_DRAWER_PAGE;
-  const title = document.getElementById("attention-drawer-title");
-  const note = document.getElementById("attention-drawer-note");
-  const list = document.getElementById("attention-drawer-list");
-  const total = (queue.rows || []).length;
-  if (title) title.textContent = queue.title || "Stock";
-  if (note) note.textContent = (queue.note || "") + (total > attentionDrawerShown ? ` Showing the first ${attentionDrawerShown} of ${total}.` : "");
-  if (list) list.innerHTML = attentionDrawerBodyHTML(key, attentionDrawerShown);
-  paintAttentionDrawerMore();
-  drawer.hidden = false;
-  paintAttentionBarState();
-  try { document.body.classList.add("attention-drawer-open"); } catch (e) {}
-  const close = document.getElementById("attention-drawer-close");
-  if (close) close.focus();
-}
-
-function paintAttentionDrawerMore() {
-  const btn = document.getElementById("attention-drawer-more");
-  const queue = attentionQueues[attentionDrawerKey] || {};
-  const total = (queue.rows || []).length;
-  if (!btn) return;
-  const remaining = Math.max(0, total - attentionDrawerShown);
-  btn.hidden = remaining <= 0;
-  if (remaining > 0) btn.textContent = `Show more (${remaining} left)`;
-  const note = document.getElementById("attention-drawer-note");
-  if (note && total > attentionDrawerShown) note.textContent = `${queue.note || ""} Showing the first ${attentionDrawerShown} of ${total}.`;
-}
-
-function paintAttentionBarState() {
-  const drawer = document.getElementById("attention-drawer");
-  const drawerOpen = !!drawer && !drawer.hidden;
-  document.querySelectorAll("[data-attention-bar]").forEach((bar) => {
-    const isOpen = drawerOpen && bar.dataset.attentionBar === attentionDrawerKey;
-    bar.setAttribute("aria-expanded", isOpen ? "true" : "false");
-  });
-}
-
-function closeAttentionDrawer() {
-  const drawer = document.getElementById("attention-drawer");
-  if (drawer) drawer.hidden = true;
-  attentionDrawerKey = "";
-  attentionDrawerShown = 0;
-  paintAttentionBarState();
-  try { document.body.classList.remove("attention-drawer-open"); } catch (e) {}
-}
-
-/** One compact line per non-empty queue: "⚠️ 236 Low Stock Items — Tap to view". */
-function attentionSummaryBar(key, count) {
-  const queue = ATTENTION_QUEUES[key] || {};
-  const noun = `${queue.noun || "Item"}${Number(count) === 1 ? "" : "s"}`;
-  return `<button type="button" class="attention-bar${queue.alert ? " is-alert" : ""}" data-attention-bar="${esc(key)}" aria-expanded="false">`
-    + `<i aria-hidden="true">${queue.icon || "⚠️"}</i>`
-    + `<span><b>${Number(count).toLocaleString()}</b> ${esc(noun)}</span>`
-    + `<em>Tap to view</em></button>`;
-}
-
-/**
- * Mark one supplier alert as seen. It leaves the New list and moves to
- * Previously Seen on the Supplier Alerts page and the dashboard drawer.
- * The shop itself is never changed by this.
- */
 async function markSupplierSeen(pid, button) {
   if (!pid) return;
   if (button) button.disabled = true;
@@ -2826,15 +3265,6 @@ async function markSupplierSeen(pid, button) {
     const result = await response.json();
     if (!response.ok || result.ok === false) throw new Error(result.error || "Could not mark as seen");
     JA.success("Marked as seen.");
-    // Refresh the dashboard queues first, then repaint the open drawer from
-    // the fresh queues so the row disappears straight away.
-    await fillNeedsAttention();
-    if (attentionDrawerKey) {
-      const list = document.getElementById("attention-drawer-list");
-      if (list) list.innerHTML = attentionDrawerBodyHTML(attentionDrawerKey, attentionDrawerShown);
-      paintAttentionDrawerMore();
-      paintAttentionBarState();
-    }
     if ($("#supplier-alerts-list")) fillSupplierAlerts();
   } catch (error) {
     if (button) button.disabled = false;
@@ -2842,80 +3272,7 @@ async function markSupplierSeen(pid, button) {
   }
 }
 
-function bindAttentionDrawer() {
-  const drawer = document.getElementById("attention-drawer");
-  if (!drawer || drawer.dataset.bound === "1") return;
-  drawer.dataset.bound = "1";
-  const close = document.getElementById("attention-drawer-close");
-  if (close) close.onclick = () => closeAttentionDrawer();
-  // A tap on the dimmed backdrop (but not inside the panel) closes it.
-  drawer.onclick = (event) => {
-    const seenBtn = event.target && event.target.closest ? event.target.closest("[data-supplier-seen]") : null;
-    if (seenBtn) { event.preventDefault(); markSupplierSeen(seenBtn.dataset.supplierSeen, seenBtn); return; }
-    if (event.target === drawer) closeAttentionDrawer();
-  };
-  drawer.addEventListener("keydown", (event) => { if (event.key === "Escape") closeAttentionDrawer(); });
-  const more = document.getElementById("attention-drawer-more");
-  if (more) more.onclick = () => {
-    const queue = attentionQueues[attentionDrawerKey] || {};
-    const list = document.getElementById("attention-drawer-list");
-    if (!list) return;
-    attentionDrawerShown = Math.min((queue.rows || []).length, attentionDrawerShown + ATTENTION_DRAWER_PAGE);
-    list.innerHTML = attentionDrawerBodyHTML(attentionDrawerKey, attentionDrawerShown);
-    paintAttentionDrawerMore();
-  };
-  const manage = document.getElementById("attention-drawer-manage");
-  if (manage) manage.onclick = () => { closeAttentionDrawer(); paintDesk("products"); };
-}
-
-function attentionOrderLine(o) {
-  const customer = o.customer || {};
-  return `<li><span><strong>${esc(o.id || "Order")}</strong><small>${esc(customer.name || customer.email || "Customer")} · ${esc(timeAgo(o.at) || "date unavailable")}</small></span><b>${esc(JA.money(o.total, o.currency))}</b></li>`;
-}
-async function fillNeedsAttention() {
-  const box = $("#needs-attention-box");
-  if (!box) return;
-  try {
-    const d = await window.JA_NET.api("api/admin/needs-attention");
-    const pending = d.pending || [], stale = d.stale || [], low = d.lowStock || [];
-    const supplierOut = d.supplierOutOfStock || [], supplierLow = d.supplierLowStock || [];
-    const soldOut = d.outOfStock || [];
-    // The server ships the true totals on every response; fall back to the
-    // row count for an older payload that predates the counts block.
-    const total = (key, rows) => Math.max(Number((d.counts || {})[key] || 0), (rows || []).length);
-    attentionQueues = {
-      lowStock: { ...ATTENTION_QUEUES.lowStock, rows: low, total: total("lowStock", low) },
-      outOfStock: { ...ATTENTION_QUEUES.outOfStock, rows: soldOut, total: total("outOfStock", soldOut) },
-      supplierLow: { ...ATTENTION_QUEUES.supplierLow, rows: supplierLow, total: total("supplierLowStock", supplierLow) },
-      supplierOut: { ...ATTENTION_QUEUES.supplierOut, rows: supplierOut, total: total("supplierOutOfStock", supplierOut) },
-    };
-    setOrderBadge(pending.length);
-    const stockBars = ["lowStock", "outOfStock", "supplierLow", "supplierOut"]
-      .filter((key) => attentionQueues[key].total > 0)
-      .map((key) => attentionSummaryBar(key, attentionQueues[key].total))
-      .join("");
-    if (!pending.length && !stockBars && !stale.length) {
-      box.innerHTML = `<div class="needs-clear"><strong>All clear for now.</strong><span>No pending orders or low-stock items need action.</span></div>`;
-    } else {
-      const pendingBlock = `<article class="attention-block"><div class="attention-title"><strong>Pending orders</strong><b>${pending.length}</b></div>${pending.length ? `<ul class="attention-list">${pending.slice(0, 5).map(attentionOrderLine).join("")}</ul>${pending.length > 5 ? `<small class="attention-more">+ ${pending.length - 5} more</small>` : ""}<button type="button" class="au-link-btn attention-action" data-attention-tab="orders">Review orders →</button>` : `<p class="empty">No pending orders.</p>`}</article>`;
-      const staleBlock = `<article class="attention-block ${stale.length ? "is-alert" : ""}"><div class="attention-title"><strong>Waiting over 24 hours</strong><b>${stale.length}</b></div>${stale.length ? `<ul class="attention-list">${stale.slice(0, 3).map(attentionOrderLine).join("")}</ul><button type="button" class="au-link-btn attention-action" data-attention-tab="orders">Follow up →</button>` : `<p class="empty">No overdue pending orders.</p>`}</article>`;
-      // Stock queues render as compact one-line summaries above the order
-      // blocks: the dashboard stays short no matter how low the shelves are,
-      // and the full list is one tap away in the drawer.
-      box.innerHTML = `<div class="needs-bars">${stockBars}</div><div class="needs-grid">${pendingBlock}${staleBlock}</div>`;
-    }
-    bindAttentionDrawer();
-    box.querySelectorAll("[data-attention-bar]").forEach((bar) => {
-      bar.onclick = () => openAttentionDrawer(bar.dataset.attentionBar);
-    });
-    box.querySelectorAll("[data-attention-tab]").forEach((button) => { button.onclick = () => paintDesk(button.dataset.attentionTab); });
-  } catch (err) {
-    const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
-    box.innerHTML = `<p class="empty" role="alert"><strong>Dashboard data unavailable.</strong> ${JA.escape(detail || "Stock and order status could not be verified. This is not an all-clear result.")} Try Refresh.</p>`;
-  }
-}
 async function fillAnalytics() {
-  fillNeedsAttention();
   fillSupplierAlertBanner();
   const data = await JA.adminAnalytics(dashRange);
   if (!data) { const box = $("#panel-analytics"); if (box) box.innerHTML = `<p class="empty">Could not load analytics.</p>`; return; }
@@ -2963,12 +3320,17 @@ async function fillAnalytics() {
   if (customLabel) customLabel.addEventListener("click", () => { if (custom) { custom.hidden = false; custom.focus(); custom.select(); } });
   if (custom) custom.addEventListener("change", () => { const v = Math.max(1, Math.min(400, Number(custom.value) || 30)); dashRange = v; custom.value = v; paintDesk("analytics"); });
   const ref = $("#an-refresh"); if (ref) ref.onclick = () => { paintDesk("analytics"); JA.toast("Refreshed."); };
-  const attentionRef = $("#needs-attention-refresh"); if (attentionRef) attentionRef.onclick = fillNeedsAttention;
 }
 let liveTimer = null;
 function startDashTimer() {
   clearInterval(dashTimer);
-  dashTimer = setInterval(() => { if (document.body.dataset.page !== "admin") return; const on = document.querySelector("#panel-analytics.is-on"); if (on && !document.hidden) fillAnalytics(); }, 30000);
+  dashTimer = setInterval(() => {
+    if (document.body.dataset.page !== "admin" || document.hidden) return;
+    // Home is what the owner leaves open on her phone: keep today's four
+    // numbers honest without her having to pull to refresh.
+    if (document.querySelector("#panel-home.is-on")) { fillHome(); return; }
+    if (document.querySelector("#panel-analytics.is-on")) fillAnalytics();
+  }, 30000);
   clearInterval(liveTimer);
   liveTimer = setInterval(() => { if (document.body.dataset.page !== "admin") return; const on = document.querySelector("#panel-analytics.is-on"); if (on && !document.hidden && $("#an-feed")) fillLiveFeed(); }, 10000);
 }
@@ -3011,8 +3373,30 @@ function orderActionsHTML(o) {
   const s = o.status || "pending";
   const del = `<button type="button" class="btn btn-line btn-danger" data-del-order="${esc(o.id)}">Delete</button>`;
   if (s === "pending") return `<button type="button" class="btn" data-confirm="${esc(o.id)}">Confirm payment</button><button type="button" class="btn btn-line" data-partial="${esc(o.id)}">Record partial payment</button><button type="button" class="btn btn-line btn-danger" data-decline="${esc(o.id)}">Decline invalid receipt</button>${del}`;
-  if (s === "confirmed") return `<button type="button" class="btn btn-line" data-reopen="${esc(o.id)}">Back to pending</button>${del}`;
+  if (s === "confirmed") {
+    // Round 3: the money lives inside the order. Delivered, refund and cancel
+    // are three actions on the order itself; none of them rewrites the sale
+    // that was already counted.
+    const delivered = o.delivered
+      ? `<span class="status-pill past">Delivered${o.delivered.at ? " · " + esc(String(o.delivered.at).slice(0, 10)) : ""}</span>`
+      : `<button type="button" class="btn" data-delivered="${esc(o.id)}">Mark delivered</button>`;
+    const cancelled = o.cancelled
+      ? `<span class="status-pill declined">Cancelled${o.cancelled.at ? " · " + esc(String(o.cancelled.at).slice(0, 10)) : ""}</span>`
+      : `<button type="button" class="btn btn-line btn-danger" data-cancel-order="${esc(o.id)}">Cancel order</button>`;
+    return `${delivered}<button type="button" class="btn btn-line" data-refund="${esc(o.id)}">Add refund</button>${cancelled}<button type="button" class="btn btn-line" data-reopen="${esc(o.id)}">Back to pending</button>${del}`;
+  }
   return `<button type="button" class="btn btn-line" data-reopen="${esc(o.id)}">Reopen (back to pending)</button>${del}`;
+}
+function orderMoneyHTML(o) {
+  const rows = (o.refunds || []);
+  const cancelled = o.cancelled;
+  if (!rows.length && !cancelled) return "";
+  const total = rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
+  const due = cancelled ? Math.max(0, Number(cancelled.refundDue) || 0) : 0;
+  return `<div class="admin-note adx-order-money">
+    ${rows.length ? `<p><strong>Refunds recorded: ${esc(JA.money(total, o.currency))}</strong> — ${rows.map((r) => `${esc(JA.money(r.amount, o.currency))}${r.reason ? " (" + esc(r.reason) + ")" : ""}${r.at ? " · " + esc(String(r.at).slice(0, 10)) : ""}`).join("; ")}</p>` : ""}
+    ${cancelled ? `<p><strong>Cancelled${cancelled.reason ? " — " + esc(cancelled.reason) : ""}.</strong> ${due ? `Refund due: <strong>${esc(JA.money(due, o.currency))}</strong> — money received that was not returned yet.` : "All money received was returned."}</p>` : ""}
+  </div>`;
 }
 function orderReviewHTML(o) {
   const review = o.payment_review || {};
@@ -3024,7 +3408,7 @@ function orderReviewHTML(o) {
 function orderCardHTML(o) {
   const c = o.customer || {}; const shot = o.proofUrl || (JA.getProof && JA.getProof(o.id, o.proof)) || ""; const when = o.at ? new Date(o.at).toLocaleString() : ""; const s = o.status || "pending"; const nItems = (o.items || []).reduce((n, i) => n + (Number(i.qty) || 0), 0);
   const selected = selectedOrderIds.has(String(o.id)) ? " checked" : "";
-  return `<details class="adx-order" data-order="${esc(o.id)}"><summary class="adx-order-row"><span class="adx-select-wrap"><input type="checkbox" class="adx-row-select" data-order-select="${esc(o.id)}"${selected} aria-label="Select order ${esc(o.id)}" /></span><span class="adx-order-id">${esc(o.id)}</span><span class="adx-order-who"><strong>${esc(c.name || "Customer")}</strong><small>${esc(when)} · ${nItems} item(s)</small></span><span class="adx-order-total">${esc(JA.money(o.total, o.currency))}</span><span class="status-pill ${esc(s)}">${esc(orderStatusLabel(s))}</span></summary><div class="adx-order-body"><div class="order-card-top"><div><p><strong>${esc(c.name || "Customer")}</strong></p><p>${esc(c.email || "")}</p><p>${esc(c.phone || "")} · ${esc([c.city, c.zone].filter(Boolean).join(" / "))}</p><p>${esc([c.address, c.country].filter(Boolean).join(", "))}</p>${c.note ? `<p class="order-note"><em>Note:</em> ${esc(c.note)}</p>` : ""}<p>${esc(when)}</p></div><div><p style="margin-top:8px"><strong>${esc(JA.money(o.total, o.currency))}</strong> · ${o.currency === "NGN" ? "Naira" : "CFA"}</p><p class="admin-note">Pay by ${esc(o.payment || o.currency || "")}</p></div></div><ul class="order-items">${(o.items || []).map((i) => `<li class="order-item">${orderItemThumb(i)}<span class="order-item-text">${i.qty}× ${esc(i.name)}${i.color ? " · " + esc(i.color) : ""}${i.note ? ` <small class="order-item-note">${esc(i.note)}</small>` : ""}${i.bulkPercent ? ` <em class="bulk-tag">bulk ${esc(String(i.bulkPercent))}% off</em>` : ""}</span></li>`).join("")}</ul>${(o.bulkDiscount && o.bulkDiscount.length) ? `<p class="admin-note">Automatic bulk discount applied: ${o.bulkDiscount.map((b) => `${esc(b.name)} (${b.qty} units → ${esc(String(b.percent))}%)`).join(", ")}.</p>` : ""}${orderReviewHTML(o)}${o.proofUploadFailed ? `<p class="proof-upload-failed" role="alert">⚠️ Proof Upload Failed — ask the customer to resend the receipt.</p>` : ""}${shot ? receiptViewer(shot, `Payment receipt for ${o.id}`, `${o.id}-receipt`) : `<p class="empty">No receipt attached.</p>`}<div class="order-actions">${orderActionsHTML(o)}</div></div></details>`;
+  return `<details class="adx-order" data-order="${esc(o.id)}"><summary class="adx-order-row"><span class="adx-select-wrap"><input type="checkbox" class="adx-row-select" data-order-select="${esc(o.id)}"${selected} aria-label="Select order ${esc(o.id)}" /></span><span class="adx-order-id">${esc(o.id)}</span><span class="adx-order-who"><strong>${esc(c.name || "Customer")}</strong><small>${esc(when)} · ${nItems} item(s)</small></span><span class="adx-order-total">${esc(JA.money(o.total, o.currency))}</span><span class="status-pill ${esc(s)}">${esc(orderStatusLabel(s))}</span></summary><div class="adx-order-body"><div class="order-card-top"><div><p><strong>${esc(c.name || "Customer")}</strong></p><p>${esc(c.email || "")}</p><p>${esc(c.phone || "")} · ${esc([c.city, c.zone].filter(Boolean).join(" / "))}</p><p>${esc([c.address, c.country].filter(Boolean).join(", "))}</p>${c.note ? `<p class="order-note"><em>Note:</em> ${esc(c.note)}</p>` : ""}<p>${esc(when)}</p></div><div><p style="margin-top:8px"><strong>${esc(JA.money(o.total, o.currency))}</strong> · ${o.currency === "NGN" ? "Naira" : "CFA"}</p><p class="admin-note">Pay by ${esc(o.payment || o.currency || "")}</p></div></div><ul class="order-items">${(o.items || []).map((i) => `<li class="order-item">${orderItemThumb(i)}<span class="order-item-text">${i.qty}× ${esc(i.name)}${i.color ? " · " + esc(i.color) : ""}${i.note ? ` <small class="order-item-note">${esc(i.note)}</small>` : ""}${i.bulkPercent ? ` <em class="bulk-tag">bulk ${esc(String(i.bulkPercent))}% off</em>` : ""}</span></li>`).join("")}</ul>${(o.bulkDiscount && o.bulkDiscount.length) ? `<p class="admin-note">Automatic bulk discount applied: ${o.bulkDiscount.map((b) => `${esc(b.name)} (${b.qty} units → ${esc(String(b.percent))}%)`).join(", ")}.</p>` : ""}${orderReviewHTML(o)}${orderMoneyHTML(o)}${o.proofUploadFailed ? `<p class="proof-upload-failed" role="alert">⚠️ Proof Upload Failed — ask the customer to resend the receipt.</p>` : ""}${shot ? receiptViewer(shot, `Payment receipt for ${o.id}`, `${o.id}-receipt`) : `<p class="empty">No receipt attached.</p>`}<div class="order-actions">${orderActionsHTML(o)}</div></div></details>`;
 }
 let orderFilter = "all";
 function supplierAlertsPanel() {
@@ -3774,10 +4158,12 @@ async function fillOrders() {
   if (orderFrom) opts.from = orderFrom;
   if (orderTo) opts.to = orderTo;
   const ordersRequest = JA.adminOrders(opts);
-  const attentionRequest = window.JA_NET ? window.JA_NET.api("api/admin/needs-attention").catch(() => null) : Promise.resolve(null);
+  // The dock badge is Home's own "new orders" count (round 3), so the badge
+  // and the Home card can never disagree.
+  const homeRequest = window.JA_NET ? window.JA_NET.api("api/admin/home").catch(() => null) : Promise.resolve(null);
   serverOrders = await ordersRequest;
-  const attention = await attentionRequest;
-  if (attention && attention.ok !== false) setOrderBadge((attention.pending || []).length);
+  const home = await homeRequest;
+  if (home && home.ok !== false && home.home) setOrderBadge(home.home.newOrders || 0);
   bindOrderBulk();
   orderPage = 1;
   document.querySelectorAll("[data-ofilter]").forEach((b) => {
@@ -3843,6 +4229,26 @@ function bindOrderButtons() {
       JA.success("Reopened · " + b.dataset.reopen); fillOrders();
     };
   });
+  box.querySelectorAll("[data-delivered]").forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.delivered; b.disabled = true;
+      try {
+        await window.JA_NET.api(`api/admin/orders/${encodeURIComponent(id)}/delivered`, { method: "POST", body: {} });
+        JA.success("Marked delivered · " + id);
+        fillOrders();
+        if (document.querySelector("#home-cards")) fillHome();
+      } catch (err) {
+        b.disabled = false;
+        JA.error(String((err && (err.message || (err.data && err.data.error))) || "Could not mark that order delivered."));
+      }
+    };
+  });
+  box.querySelectorAll("[data-refund]").forEach((b) => {
+    b.onclick = () => openOrderMoneySheet(b.dataset.refund, "refund");
+  });
+  box.querySelectorAll("[data-cancel-order]").forEach((b) => {
+    b.onclick = () => openOrderMoneySheet(b.dataset.cancelOrder, "cancel");
+  });
   box.querySelectorAll("[data-del-order]").forEach((b) => {
     b.onclick = async () => {
       const id = b.dataset.delOrder;
@@ -3852,6 +4258,91 @@ function bindOrderButtons() {
       if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not delete the order."); b.disabled = false; return; }
       JA.success("Deleted " + id + "."); serverOrders = serverOrders.filter((o) => o.id !== id); renderOrderPage(); fillProofs();
     };
+  });
+}
+/* Money actions live INSIDE the order (round 3): a refund is an amount with a
+ * reason and its own date, and a cancellation deducts only the money actually
+ * returned. Both are recorded on the order itself, so the sale that was
+ * already counted is never rewritten. */
+function openOrderMoneySheet(orderId, kind) {
+  const order = serverOrders.find((o) => o.id === orderId) || { id: orderId };
+  const currency = order.currency === "CFA" ? "CFA" : "NGN";
+  const today = new Date().toISOString().slice(0, 10);
+  const total = Number(order.total) || 0;
+  const body = kind === "refund" ? `
+    <form class="mn-form" id="refund-form">
+      <p class="mn-hint">This order total is <strong>${esc(cashText(total, currency))}</strong>. A refund is deducted from the day you record it, and the supplier cost stays unless the supplier refunded you too.</p>
+      <div class="mn-pair">
+        <label>Amount refunded
+          <input name="amount" type="number" min="1" step="1" inputmode="numeric" required placeholder="0" /></label>
+        <label>Date
+          <input name="date" type="date" value="${today}" /></label>
+      </div>
+      <label>Reason
+        <input name="reason" maxlength="200" placeholder="e.g. wrong colour" /></label>
+      <label class="mn-check"><input type="checkbox" name="reverseCost" /> The supplier refunded this item too (remove its cost from profit)</label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary">Record refund</button>
+        <button type="button" class="btn btn-line" data-sheet-close>Cancel</button>
+      </div>
+    </form>` : `
+    <form class="mn-form" id="cancel-form">
+      <p class="mn-hint">Cancelling deducts only the money you actually returned. Anything still held shows as <strong>Refund due</strong> on Money.</p>
+      <label>Reason
+        <input name="reason" maxlength="200" placeholder="e.g. customer changed her mind" /></label>
+      <div class="mn-pair">
+        <label>Money already returned
+          <input name="refunded" type="number" min="0" step="1" inputmode="numeric" value="0" /></label>
+        <label>Date
+          <input name="date" type="date" value="${today}" /></label>
+      </div>
+      <label class="mn-check"><input type="checkbox" name="keepCost" checked /> I already bought the goods (keep their supplier cost)</label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary">Cancel this order</button>
+        <button type="button" class="btn btn-line" data-sheet-close>Not now</button>
+      </div>
+    </form>`;
+  const sheet = moneySheet(kind === "refund" ? `Refund · ${orderId}` : `Cancel · ${orderId}`, body);
+  const form = sheet.querySelector(kind === "refund" ? "#refund-form" : "#cancel-form");
+  const field = (name) => form.querySelector(`[name="${name}"]`);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (moneyBusy) return;
+    const amount = Math.round(Number((field("amount") || field("refunded") || {}).value) || 0);
+    const date = (field("date") || {}).value || "";
+    const reason = String((field("reason") || {}).value || "").trim();
+    if (kind === "refund" && !(amount > 0)) {
+      sheetError(sheet, "Type the amount you returned — it must be more than zero.");
+      return;
+    }
+    moneyBusy = true;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      if (kind === "refund") {
+        await window.JA_NET.api(`api/admin/orders/${encodeURIComponent(orderId)}/refund`, {
+          method: "POST",
+          body: { amount, reason, date, reverseCost: !!(field("reverseCost") || {}).checked },
+        });
+        JA.success("Refund recorded.");
+      } else {
+        await window.JA_NET.api(`api/admin/orders/${encodeURIComponent(orderId)}/cancel`, {
+          method: "POST",
+          body: { reason, refunded: amount, keepCost: !!(field("keepCost") || {}).checked, date },
+        });
+        JA.success("Order cancelled.");
+      }
+      closeMoneySheet();
+      fillOrders();
+      if (document.querySelector("#home-cards")) fillHome();
+    } catch (err) {
+      sheetError(sheet, String((err && (err.message || (err.data && err.data.error))) || "That could not be saved."));
+    } finally {
+      moneyBusy = false;
+      if (submit) submit.disabled = false;
+    }
   });
 }
 function accountPanel() {
@@ -5907,7 +6398,7 @@ async function fillMarketing() {
   try {
     const d = await api("api/admin/growth/settings"); const s = d.settings || {}; mkGrowthSettings = s; const card = $("#mk-settings-card");
     if (card) {
-      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
+      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><hr /><h4>Season Preset Vault</h4><p class="admin-note">One click dresses the <strong>home hero</strong>, the <strong>shop welcome plaque</strong> and the <strong>/deals header</strong> in the same season, and switching to <strong>Off</strong> strips every piece on the next page load — no rebuild, no countdown timer, nothing cached.</p><label>Season<select name="seasonalDecor" data-season-picker>${(window.JA_SEASON_PRESETS || [["off","Off (clean baseline)"],["christmas_new_year","Christmas & New Year"],["valentines","Valentine's Day"],["easter","Easter"],["mothers_day","Mother's Day"],["fathers_day","Father's Day"],["childrens_day","Children's Day"],["boyfriends_day","Boyfriend's Day / National Gifting"],["harmattan","Harmattan / Dry Season Edit"],["independence","Nigeria & Benin Independence"],["black_friday","Black Friday / Year-End Clearance"],["custom","Custom occasion"]]).map(([id, label]) => `<option value="${id}" ${s.seasonalDecor === id ? "selected" : ""}>${label}</option>`).join("")}</select></label><div class="admin-grid" data-season-custom ${s.seasonalDecor === "custom" ? "" : "hidden"}><label>Custom label<input name="seasonCustomLabel" maxlength="60" value="${esc((s.seasonalCustom || {}).label || "")}" placeholder="e.g. Cotonou Pop-Up Week" /></label><label>Accent trim<input name="seasonCustomAccent" type="color" value="${esc((s.seasonalCustom || {}).accent || "#D4AF6A")}" /></label><label>Decor image URL (optional)<input name="seasonCustomImage" maxlength="600" value="${esc((s.seasonalCustom || {}).image || "")}" placeholder="https://… or images/brand/…" /></label></div><p class="admin-note">Every season is drawn in the house material palette (pine, brushed brass, silk, champagne hairline) — never clip-art. A season can also be attached to a campaign in <a href="/admin.html?tab=deals">Deals &amp; Campaigns</a>.</p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
       const cfaNote = () => { const f = $("#mk-set-form"); const note = $("#mk-cfa-note"); if (!f || !note) return; const spend = Number(f.minSpendNgn.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = rate > 0 ? `CFA shoppers qualify from ${Math.round(spend * rate).toLocaleString()} CFA (₦${spend.toLocaleString()} × ${rate}).` : ""; };
       const minNote = () => { const f = $("#mk-set-form"); const note = $("#mk-min-note"); if (!f || !note) return; const minCfa = Number(f.minOrderCfa.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = minCfa <= 0 ? "the rule is OFF — any basket total is accepted." : rate > 0 ? `${Math.round(minCfa).toLocaleString()} CFA ≈ ₦${Math.round(minCfa / rate).toLocaleString()}.` : ""; };
       cfaNote(); minNote(); ["minSpendNgn"].forEach((n) => { const el = $("#mk-set-form") && $("#mk-set-form")[n]; if (el) el.addEventListener("input", cfaNote); });
@@ -5933,6 +6424,10 @@ async function fillMarketing() {
         const el = $("#mk-set-form") && $("#mk-set-form")[n];
         if (el) { el.addEventListener("input", flashNote); el.addEventListener("change", flashNote); }
       });
+      // The Season Preset Vault's custom fields are toggled by a document-level
+      // listener installed once at boot (syncSeasonPickers), so a later growth
+      // refresh that re-renders this form can never lose the binding.
+      syncSeasonPickers();
       $("#mk-set-form").onsubmit = async (e) => {
         e.preventDefault(); const fd = new FormData(e.target);
         const pct = Math.max(0, Math.min(90, Math.round(Number(fd.get("flashSalePercent")) || 0)));
@@ -5958,6 +6453,14 @@ async function fillMarketing() {
           flashSaleStart: start,
           flashSaleEnd: end,
           flashSaleBanner: String(fd.get("flashSaleBanner") || "").trim(),
+          // The Season Preset Vault: one id, plus the custom season's own
+          // label / accent / decor image when "custom" is picked.
+          seasonalDecor: String(fd.get("seasonalDecor") || "off").trim(),
+          seasonalCustom: {
+            label: String(fd.get("seasonCustomLabel") || "").trim(),
+            accent: String(fd.get("seasonCustomAccent") || "#D4AF6A").trim(),
+            image: String(fd.get("seasonCustomImage") || "").trim(),
+          },
         };
         try {
           const saved = await api("api/admin/growth/settings", { method: "POST", json: patch });
@@ -6405,13 +6908,16 @@ async function fillSalesInsights() {
     };
   });
 }
-const TAB_TITLES = { analytics: "Dashboard", products: "Products", orders: "Orders", sales: "Sales", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
-// The pinned bottom dock carries the five primary sections (owner directive
-// 2026-09-12: Dashboard, Products, Orders, Sales, Marketing — the storefront
-// dock shape). Every other section stays one tap away behind the "More"
-// button, so no admin capability is lost.
-const ADMIN_DOCK_TABS = ["analytics", "products", "orders", "sales", "marketing"];
-const ADMIN_MORE_TABS = ["supplierAlerts", "categories", "delivery", "settings", "account"];
+const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", products: "Products", orders: "Orders", sales: "Batch sales", money: "Money", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
+// The pinned bottom dock carries the five sections the shop runs on (owner
+// directive 2026-12-27): Home, Orders, Products, Money, More. Home answers
+// today's sales/profit/new orders/to deliver; Money answers sales − supplier
+// cost − expenses per currency. Everything else — the old dashboard traffic
+// charts, deals, marketing, supplier alerts, categories, delivery, settings,
+// account and the retired batch ledger — stays one tap away behind "More", so
+// no admin capability is lost.
+const ADMIN_DOCK_TABS = ["home", "orders", "products", "money"];
+const ADMIN_MORE_TABS = ["deals", "sales", "marketing", "supplierAlerts", "categories", "delivery", "analytics", "settings", "account"];
 const ADX_ICONS = {
   analytics: `<svg viewBox="0 0 24 24"><path d="M4 19V9h3v10H4zm6.5 0V5h3v14h-3zm6.5 0v-7h3v7h-3z"/></svg>`,
   products: `<svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v9l-8 4-8-4V8zm8 4l8-4M12 12v9M12 12L4 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
@@ -6423,6 +6929,9 @@ const ADX_ICONS = {
   settings: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1m0-12.8l-2.1 2.1M7.7 16.3l-2.1 2.1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
   account: `<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.5 20c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
   accounting: `<svg viewBox="0 0 24 24"><path d="M4 19.5h16M6.5 16V9.5h3V16m2.5 0V5h3v11m2.5 0v-4.5h3V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  deals: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.9 12.7 11 5.6A2 2 0 0 1 12.4 5H18a2 2 0 0 1 2 2v5.6a2 2 0 0 1-.6 1.4l-7.1 7.1a2 2 0 0 1-2.8 0l-5.6-5.6a2 2 0 0 1 0-2.8Z"/><circle cx="15.6" cy="8.4" r="1.15"/><path d="M8.6 15.4l3.4-3.4"/></svg>`,
+  home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 10.4 12 3.8l8.4 6.6V20a.8.8 0 0 1-.8.8h-4.4v-6.2H8.8v6.2H4.4a.8.8 0 0 1-.8-.8z"/></svg>`,
+  money: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6.2" width="18" height="11.6" rx="2.2"/><circle cx="12" cy="12" r="2.6"/><path d="M6.2 9.4v.01M17.8 14.6v.01"/></svg>`,
   more: `<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.9" fill="currentColor" stroke="none"/></svg>`,
 };
 
@@ -6486,20 +6995,23 @@ function setOrderBadge(count) {
     badge.hidden = n === 0;
   });
 }
-function paintDesk(tab = "analytics") {
+function paintDesk(tab = "home") {
   const pending = orderAttentionCount;
   const supplierUnread = Math.max(0, Number(supplierAlertCounts.unread) || 0);
   const navBtn = (id, badge) => `<button type="button" data-tab="${id}" class="adx-nav-btn ${tab === id ? "is-on" : ""}">${ADX_ICONS[id]}<span>${TAB_TITLES[id]}</span>${id === "orders" ? `<em class="adx-badge" data-orders-badge${badge ? "" : " hidden"}>${badge || 0}</em>` : id === "supplierAlerts" ? `<em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em>` : ""}</button>`;
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=258" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
-        <nav class="adx-nav">${navBtn("analytics")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=274" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
       <main class="adx-main">
-        <header class="adx-head"><h1>${TAB_TITLES[tab] || "Dashboard"}</h1><div class="adx-head-actions"><a class="btn btn-line" href="index.html">View store</a><button type="button" class="btn btn-line" id="logout-m">Sign out</button></div></header>
+        <header class="adx-head"><h1>${TAB_TITLES[tab] || "Home"}</h1><div class="adx-head-actions"><a class="btn btn-line" href="index.html">View store</a><button type="button" class="btn btn-line" id="logout-m">Sign out</button></div></header>
+        <section class="panel ${tab === "home" ? "is-on" : ""}" id="panel-home">${tab === "home" ? homePanel() : ""}</section>
+        <section class="panel ${tab === "money" ? "is-on" : ""}" id="panel-money">${tab === "money" ? moneyPanel() : ""}</section>
         <section class="panel ${tab === "analytics" ? "is-on" : ""}" id="panel-analytics">${tab === "analytics" ? analyticsPanel() : ""}</section>
+        <section class="panel ${tab === "deals" ? "is-on" : ""}" id="panel-deals">${tab === "deals" ? dealsPanel() : ""}</section>
         <section class="panel ${tab === "products" ? "is-on" : ""}" id="panel-products">${tab !== "products" ? "" : editingId === "new" ? `<div id="form-slot">${productForm()}</div>` : (editingId ? `<div id="form-slot">${productForm(JA.product(editingId) || {})}</div>` : productsTable())}</section>
         <section class="panel ${tab === "orders" ? "is-on" : ""}" id="panel-orders">${tab === "orders" ? ordersPanel() : ""}</section>
         <section class="panel ${tab === "sales" ? "is-on" : ""}" id="panel-sales">${tab === "sales" ? salesPanel() : ""}</section>
@@ -6512,14 +7024,17 @@ function paintDesk(tab = "analytics") {
       </main>
     </div>
     <nav class="admin-app-nav" aria-label="Admin sections">
-      <button type="button" data-tab="analytics" class="${tab === "analytics" ? "is-on" : ""}">${ADX_ICONS.analytics}<span>Dashboard</span></button>
-      <button type="button" data-tab="products" class="${tab === "products" ? "is-on" : ""}">${ADX_ICONS.products}<span>Products</span></button>
+      <button type="button" data-tab="home" class="${tab === "home" ? "is-on" : ""}">${ADX_ICONS.home}<span>Home</span></button>
       <button type="button" data-tab="orders" class="${tab === "orders" ? "is-on" : ""}">${ADX_ICONS.orders}<span>Orders</span><em class="adx-badge" data-orders-badge${pending ? "" : " hidden"}>${pending || 0}</em></button>
-      <button type="button" data-tab="sales" class="${tab === "sales" ? "is-on" : ""}">${ADX_ICONS.sales}<span>Sales</span></button>
-      <button type="button" data-tab="marketing" class="${tab === "marketing" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Marketing</span></button>
+      <button type="button" data-tab="products" class="${tab === "products" ? "is-on" : ""}">${ADX_ICONS.products}<span>Products</span></button>
+      <button type="button" data-tab="money" class="${tab === "money" ? "is-on" : ""}">${ADX_ICONS.money}<span>Money</span></button>
       <button type="button" data-admin-more aria-expanded="false" aria-controls="admin-more-sheet" class="${ADMIN_MORE_TABS.indexOf(tab) >= 0 ? "is-on" : ""}">${ADX_ICONS.more}<span>More</span></button>
     </nav>
     <div class="admin-more-sheet" id="admin-more-sheet" role="group" aria-label="More sections" hidden>
+      <button type="button" data-tab="deals" class="${tab === "deals" ? "is-on" : ""}">${ADX_ICONS.deals}<span>Deals</span></button>
+      <button type="button" data-tab="sales" class="${tab === "sales" ? "is-on" : ""}">${ADX_ICONS.sales}<span>Batch sales</span></button>
+      <button type="button" data-tab="marketing" class="${tab === "marketing" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Marketing</span></button>
+      <button type="button" data-tab="analytics" class="${tab === "analytics" ? "is-on" : ""}">${ADX_ICONS.analytics}<span>Traffic</span></button>
       <button type="button" data-tab="supplierAlerts" class="${tab === "supplierAlerts" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Supplier Alerts</span><em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em></button>
       <button type="button" data-tab="categories" class="${tab === "categories" ? "is-on" : ""}">${ADX_ICONS.categories}<span>Categories</span></button>
       <button type="button" data-tab="delivery" class="${tab === "delivery" ? "is-on" : ""}">${ADX_ICONS.delivery}<span>Delivery</span></button>
@@ -6544,7 +7059,23 @@ function paintDesk(tab = "analytics") {
       moreBtn.setAttribute("aria-expanded", opening ? "true" : "false");
     };
   }
+  if (tab === "home") { fillHome(); startDashTimer(); }
+  if (tab === "money") { fillMoney(moneyPeriod); }
+  document.querySelectorAll("[data-open-add-order]").forEach((b) => { b.onclick = openAddOrder; });
+  document.querySelectorAll("[data-open-add-expense]").forEach((b) => { b.onclick = () => openAddExpense(); });
+  document.querySelectorAll("[data-money-period]").forEach((b) => {
+    b.onclick = () => {
+      moneyPeriod = b.dataset.moneyPeriod;
+      document.querySelectorAll("[data-money-period]").forEach((chip) => {
+        chip.classList.toggle("is-on", chip.dataset.moneyPeriod === moneyPeriod);
+      });
+      const body = $("#money-body");
+      if (body) body.innerHTML = `<p class="empty">Adding up…</p>`;
+      fillMoney(moneyPeriod);
+    };
+  });
   if (tab === "analytics") { fillAnalytics(); startDashTimer(); }
+  if (tab === "deals") { fillDeals(); }
   if (tab === "orders") { proofPage = 1; crashPage = 1; fillOrders(); fillProofs(); fillCrashReports(); refreshMailStatus(); const mt = $("#mail-test"); if (mt) mt.onclick = sendTestEmail; const cc = $("#crash-clear-all"); if (cc) cc.onclick = clearAllCrashReports; }
   if (tab === "sales") fillSales();
   if (tab === "supplierAlerts") { fillSupplierAlerts(); fillSupplierChangeAlerts(); }
@@ -6905,7 +7436,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=258", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=274", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
@@ -8108,7 +8639,10 @@ function bindSiteBranding() {
 // is what the browser shows while the portal picks the tab. Deep links keep
 // working exactly as before via ?desk=/?tab= - a path only ever ADDS a way in.
 const ADMIN_PATH_DESKS = {
-  "": "analytics", analytics: "analytics", products: "products",
+  // The portal opens on Home - today's sales, profit, new orders and what is
+  // left to deliver - because that is the page the owner opens on her phone.
+  // Traffic is still one tap away and keeps its own deep link.
+  "": "home", analytics: "analytics", products: "products",
   orders: "orders", sales: "sales", marketing: "marketing",
   "marketing/broadcast": "marketing", categories: "categories",
   delivery: "delivery", settings: "settings", account: "account",
@@ -8116,7 +8650,7 @@ const ADMIN_PATH_DESKS = {
 
 function adminPathDesk(pathname) {
   const raw = String(pathname || "").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, "");
-  if (raw === "admin.html" || raw === "admin") return "analytics";
+  if (raw === "admin.html" || raw === "admin") return "home";
   if (!raw.startsWith("admin")) return "";
   return ADMIN_PATH_DESKS[raw.slice("admin".length).replace(/^\/+/, "")] || "";
 }
@@ -8248,10 +8782,11 @@ async function bootAdmin() {
   try { await JA.ready; } catch (e) {}
   JA.mountChrome();
   await (JA.loadServerCategories ? JA.loadServerCategories() : Promise.resolve());
+  try { bindSeasonPicker(); } catch (e) {}
   const ok = await JA.isAdmin();
   if (ok) {
     const desk = applyAdminDeepLink();
-    paintDesk(TAB_TITLES[desk] ? desk : "analytics");
+    paintDesk(TAB_TITLES[desk] ? desk : "home");
     if (/\/admin\/marketing\/broadcast\/?$/.test(window.location.pathname || "")) {
       // Straight to the hub, the section the URL names.
       try { document.getElementById("mk-hub-card")?.scrollIntoView({ block: "start" }); } catch (e) {}
@@ -8303,3 +8838,539 @@ document.addEventListener("visibilitychange", () => {
     .catch(() => {});
 });
 ;
+/* ========================================================================
+ * DEALS — the Admin campaign manager
+ *
+ * Everything on /deals is configured HERE: the deal type (flash sale,
+ * midnight sale, combo, tiered price reduction, BOGO, coupon, or a custom
+ * promo the owner types), the occasion (any preset - New Year, Valentine,
+ * Gifting, Easter, Back to School, Boyfriend Day, Girlfriend Day, Kids'
+ * Birthdays - or free text), and an optional ON/OFF countdown (a fixed
+ * date/time, or a repeating daily midnight window).
+ *
+ * The composer never invents a stored shape: it posts the same campaign
+ * object deals.py validates and serves back, so what the owner sees here is
+ * exactly what the storefront renders.
+ * ====================================================================== */
+const DEAL_FALLBACK_TYPES = [
+  ["flash_sale", "Flash Sale"],
+  ["midnight_sale", "Midnight Sale"],
+  ["combo", "Combo Deals"],
+  ["price_reduction", "Price Reduction / Tiered Bulk"],
+  ["bogo", "Buy One, Get One"],
+  ["coupon", "Discount Coupon"],
+  ["custom", "Custom Typed Promo"],
+];
+const DEAL_FALLBACK_OCCASIONS = [
+  "New Year", "Valentine", "Gifting", "Easter", "Back to School",
+  "Boyfriend Day", "Girlfriend Day", "Kids' Birthdays",
+];
+const DEAL_FALLBACK_DURATIONS = [
+  ["24h", "24 hours"], ["3d", "3 days"], ["7d", "7 days"],
+  ["14d", "14 days"], ["30d", "30 days"], ["open", "Open-ended"],
+];
+const DEAL_FALLBACK_SEASONS = [
+  ["off", "Off (clean baseline)"],
+  ["christmas_new_year", "Christmas & New Year"],
+  ["valentines", "Valentine's Day"],
+  ["easter", "Easter"],
+  ["mothers_day", "Mother's Day"],
+  ["fathers_day", "Father's Day"],
+  ["childrens_day", "Children's Day"],
+  ["boyfriends_day", "Boyfriend's Day / National Gifting"],
+  ["harmattan", "Harmattan / Dry Season Edit"],
+  ["independence", "Nigeria & Benin Independence"],
+  ["black_friday", "Black Friday / Year-End Clearance"],
+  ["custom", "Custom occasion"],
+];
+// A countdown may only ever attach to an urgency campaign (owner rule).
+const DEAL_URGENCY_TYPES = ["flash_sale", "midnight_sale", "bogo"];
+let dealPresets = {
+  types: DEAL_FALLBACK_TYPES.map(([id, label]) => ({ id, label })),
+  occasions: DEAL_FALLBACK_OCCASIONS.slice(),
+  durations: DEAL_FALLBACK_DURATIONS.map(([id, label]) => ({ id, label })),
+  seasons: DEAL_FALLBACK_SEASONS.map(([id, label]) => ({ id, label })),
+};
+let dealBulkRows = [];
+let dealRows = [];
+
+function dealTypeLabel(id) {
+  const hit = (dealPresets.types || []).find((row) => row.id === id);
+  return hit ? hit.label : (id || "Deal");
+}
+
+function dealFormHTML(campaign) {
+  const c = campaign || {};
+  const types = (dealPresets.types && dealPresets.types.length)
+    ? dealPresets.types : DEAL_FALLBACK_TYPES.map(([id, label]) => ({ id, label }));
+  const occasions = (dealPresets.occasions && dealPresets.occasions.length)
+    ? dealPresets.occasions : DEAL_FALLBACK_OCCASIONS;
+  const tiers = Array.isArray(c.tiers) && c.tiers.length ? c.tiers : [{ qty: 2, percent: 5 }];
+  return `<form class="deal-form admin-card" data-deal-form autocomplete="off">
+    <input type="hidden" name="id" value="${JA.escape(c.id || "")}" />
+    <div class="field">
+      <label for="deal-type">Deal type</label>
+      <select id="deal-type" name="type">
+        ${types.map((row) => `<option value="${JA.escape(row.id)}"${(c.type || "flash_sale") === row.id ? " selected" : ""}>${JA.escape(row.label)}</option>`).join("")}
+      </select>
+    </div>
+    <div class="field">
+      <label for="deal-custom-type">Custom type (only for “Custom Typed Promo”)</label>
+      <input id="deal-custom-type" name="customType" maxlength="80" placeholder="e.g. Weekend Bundle" value="${JA.escape(c.customType || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-status">Status</label>
+      <select id="deal-status" name="status">
+        <option value="draft"${(c.status || (c.id ? "live" : "draft")) === "draft" ? " selected" : ""}>Draft — OFF (not on /deals)</option>
+        <option value="live"${(c.status || (c.id ? "live" : "draft")) === "live" ? " selected" : ""}>Live — ON</option>
+      </select>
+      <p class="hint">New promos start as a Draft. Nothing reaches the storefront until you switch it to Live.</p>
+    </div>
+    <div class="field">
+      <label for="deal-second-percent">BOGO — discount on the 2nd item (%)</label>
+      <input id="deal-second-percent" name="secondPercent" type="number" min="0" max="100" step="1" value="${Number(c.secondPercent) || 0}" />
+      <p class="hint">100 = the second item is free. Used by “Buy One, Get One”.</p>
+    </div>
+    <div class="field">
+      <label for="deal-season">Link to a season (optional)</label>
+      <select id="deal-season" name="season">
+        <option value=""${!c.season ? " selected" : ""}>No season link</option>
+        ${((dealPresets.seasons || DEAL_FALLBACK_SEASONS.map(([id, label]) => ({ id, label })))
+          .filter((row) => row.id && row.id !== "off")
+          .map((row) => `<option value="${JA.escape(row.id)}"${c.season === row.id ? " selected" : ""}>${JA.escape(row.label)}</option>`).join(""))}
+      </select>
+    </div>
+    <div class="field full">
+      <label for="deal-occasion">Occasion</label>
+      <input id="deal-occasion" name="occasion" maxlength="80" list="deal-occasion-list" placeholder="Pick a preset or type any occasion" value="${JA.escape(c.occasion || "")}" />
+      <datalist id="deal-occasion-list">${occasions.map((o) => `<option value="${JA.escape(o)}"></option>`).join("")}</datalist>
+      <div class="deal-occasions" data-deal-occasions>${occasions.map((o) => `<button type="button" data-occasion="${JA.escape(o)}" class="${c.occasion === o ? "is-on" : ""}">${JA.escape(o)}</button>`).join("")}</div>
+      <p class="hint">Anything you type is kept exactly as written — no release needed for a new occasion.</p>
+    </div>
+    <div class="field">
+      <label for="deal-title">Card title</label>
+      <input id="deal-title" name="title" maxlength="120" placeholder="New Year deals &amp; drops" value="${JA.escape(c.title || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-subtitle">Subtitle</label>
+      <input id="deal-subtitle" name="subtitle" maxlength="140" placeholder="Midnight &amp; combo specials" value="${JA.escape(c.subtitle || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-headline">Editorial headline</label>
+      <input id="deal-headline" name="headline" maxlength="160" placeholder="Midnight hours, softer prices" value="${JA.escape(c.headline || "")}" />
+    </div>
+    <div class="field full">
+      <label for="deal-pitch">Editorial pitch</label>
+      <textarea id="deal-pitch" name="pitch" maxlength="400" rows="2" placeholder="A short paragraph in your own voice — it sits under the headline on /deals.">${JA.escape(c.pitch || "")}</textarea>
+    </div>
+    <div class="field full">
+      <label for="deal-description">Description (short)</label>
+      <textarea id="deal-description" name="description" maxlength="600" rows="3">${JA.escape(c.description || "")}</textarea>
+    </div>
+    <div class="field">
+      <label for="deal-badge">Badge text (optional)</label>
+      <input id="deal-badge" name="badge" maxlength="40" placeholder="Best Seller" value="${JA.escape(c.badge || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-percent">Discount % off (0 = none)</label>
+      <input id="deal-percent" name="percent" type="number" min="0" max="90" step="1" value="${Number(c.percent) || 0}" />
+    </div>
+    <div class="field">
+      <label for="deal-code">Coupon / promo code</label>
+      <input id="deal-code" name="code" maxlength="32" placeholder="JAURA10" value="${JA.escape(c.code || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-cta-label">Button label</label>
+      <input id="deal-cta-label" name="ctaLabel" maxlength="40" placeholder="Browse All Products" value="${JA.escape(c.ctaLabel || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-cta-href">Button link</label>
+      <input id="deal-cta-href" name="ctaHref" maxlength="400" placeholder="shop.html" value="${JA.escape(c.ctaHref || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-image">Card image URL (optional)</label>
+      <input id="deal-image" name="image" maxlength="600" placeholder="Leave blank to use the first product photo" value="${JA.escape(c.image || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-products">Product IDs (comma separated)</label>
+      <input id="deal-products" name="productIds" maxlength="1200" placeholder="jau-001, jau-004" value="${JA.escape((c.productIds || []).join(", "))}" />
+      <p class="hint">These products ride inside the deal card with their own photos and Add to Cart.</p>
+    </div>
+    <div class="field full">
+      <label>Tiered bulk discounts (e.g. 15+ pcs = 10% off)</label>
+      <div class="deal-tiers-rows" data-deal-tier-rows>
+        ${tiers.map((tier) => dealTierRowHTML(tier)).join("")}
+      </div>
+      <div class="deal-admin__actions"><button type="button" class="btn btn-line" data-deal-add-tier>+ Add tier</button></div>
+    </div>
+    <div class="field">
+      <label for="deal-countdown">Countdown target</label>
+      <select id="deal-countdown" name="countdown">
+        <option value="off"${(c.countdown || "off") === "off" ? " selected" : ""}>OFF</option>
+        <option value="datetime"${c.countdown === "datetime" ? " selected" : ""}>Until a date &amp; time</option>
+        <option value="midnight"${c.countdown === "midnight" ? " selected" : ""}>Daily midnight window</option>
+      </select>
+    </div>
+    <div class="field">
+      <label><input type="checkbox" name="showCountdown" data-deal-countdown-toggle ${c.showCountdown ? "checked" : ""} /> Show the countdown badge</label>
+      <p class="hint" data-deal-countdown-note>Optional, and only for Flash Sale, Midnight Sale and BOGO. Bulk discounts and seasonal presets never carry a clock.</p>
+    </div>
+    <div class="field">
+      <label for="deal-priority">Priority (higher shows first)</label>
+      <input id="deal-priority" name="priority" type="number" min="-100" max="100" step="1" value="${Number(c.priority) || 0}" />
+    </div>
+    <div class="field">
+      <label for="deal-duration">Schedule preset</label>
+      <select id="deal-duration" name="duration">
+        ${((dealPresets.durations || DEAL_FALLBACK_DURATIONS.map(([id, label]) => ({ id, label })))
+          .map((row) => `<option value="${JA.escape(row.id)}"${(c.duration || "open") === row.id ? " selected" : ""}>${JA.escape(row.label)}</option>`).join(""))}
+      </select>
+      <p class="hint">Counted from the moment you save. A typed end date always wins over the preset.</p>
+    </div>
+    <div class="field">
+      <label for="deal-starts">Starts (optional)</label>
+      <input id="deal-starts" name="startsAt" type="datetime-local" value="${dealLocalValue(c.startsAt)}" />
+    </div>
+    <div class="field">
+      <label for="deal-ends">Ends (optional)</label>
+      <input id="deal-ends" name="endsAt" type="datetime-local" value="${dealLocalValue(c.endsAt)}" />
+    </div>
+    <div class="field">
+      <label for="deal-daily-start">Daily window starts</label>
+      <input id="deal-daily-start" name="dailyStart" type="time" value="${JA.escape(c.dailyStart || "00:00")}" />
+    </div>
+    <div class="field">
+      <label for="deal-daily-end">Daily window ends</label>
+      <input id="deal-daily-end" name="dailyEnd" type="time" value="${JA.escape(c.dailyEnd || "23:59")}" />
+    </div>
+    <div class="field full">
+      <p class="hint" data-deal-msg></p>
+    </div>
+    <div class="field full deal-admin__actions">
+      <button type="submit" class="btn" data-deal-save>Save campaign</button>
+      <button type="button" class="btn btn-line" data-deal-reset>New campaign</button>
+      <a class="btn btn-line" href="deals.html" target="_blank" rel="noopener">Preview /deals</a>
+    </div>
+  </form>`;
+}
+
+function dealTierRowHTML(tier) {
+  return `<div class="row" data-deal-tier>
+    <input name="tierQty" type="number" min="2" step="1" value="${Number(tier && tier.qty) || 2}" aria-label="Quantity" />
+    <input name="tierPercent" type="number" min="1" max="90" step="1" value="${Number(tier && tier.percent) || 5}" aria-label="Percent off" />
+    <button type="button" class="btn btn-line" data-deal-drop-tier aria-label="Remove tier">×</button>
+  </div>`;
+}
+
+function dealLocalValue(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function dealsPanel() {
+  return `<div class="deal-admin">
+    <div class="deal-admin__intro">
+      <h2>Deals engine</h2>
+      <p>Configure any occasion and any deal type. The storefront’s /deals page shows a live stack of what is running; when nothing is running it keeps its warm card and a compact shelf of your tiered bulk items and gift picks.</p>
+    </div>
+    <div class="deal-admin__grid">
+      <div data-deal-form-host>${dealFormHTML({})}</div>
+      <div>
+        <div class="section-head"><div><div class="kicker">Live, draft &amp; scheduled</div><h3>Your campaigns</h3></div></div>
+        <div class="deal-list" data-deal-list><p class="admin-note">Loading…</p></div>
+      </div>
+    </div>
+    <div class="deal-bulk-admin admin-card">
+      <div class="section-head"><div><div class="kicker">Automatic catalogue scan</div><h3>Bulk discounts found right now</h3></div></div>
+      <p class="admin-note">Every product already carrying its own tier rule is listed here automatically — there is nothing to configure. Pin one to the top of /deals, exclude it from the listing (its discount still applies at checkout), or give it your own label.</p>
+      <div data-deal-bulk-list><p class="admin-note">Scanning the catalogue…</p></div>
+    </div>
+  </div>`;
+}
+
+function readDealForm(form) {
+  if (!form) return null;
+  const val = (name) => {
+    const el = form.querySelector(`[name="${name}"]`);
+    return el ? String(el.value || "").trim() : "";
+  };
+  const tiers = Array.from(form.querySelectorAll("[data-deal-tier]")).map((row) => ({
+    qty: Number(row.querySelector('[name="tierQty"]').value) || 0,
+    percent: Number(row.querySelector('[name="tierPercent"]').value) || 0,
+  })).filter((tier) => tier.qty >= 2 && tier.percent > 0);
+  const iso = (name) => {
+    const raw = val(name);
+    if (!raw) return "";
+    const d = new Date(raw);
+    return isNaN(d.getTime()) ? "" : d.toISOString();
+  };
+  return {
+    id: val("id"),
+    type: val("type") || "flash_sale",
+    customType: val("customType"),
+    occasion: val("occasion"),
+    title: val("title"),
+    subtitle: val("subtitle"),
+    description: val("description"),
+    badge: val("badge"),
+    percent: Number(val("percent")) || 0,
+    code: val("code"),
+    ctaLabel: val("ctaLabel"),
+    ctaHref: val("ctaHref"),
+    image: val("image"),
+    productIds: val("productIds").split(/[\s,]+/).filter(Boolean),
+    tiers,
+    countdown: val("countdown") || "off",
+    priority: Number(val("priority")) || 0,
+    startsAt: iso("startsAt"),
+    endsAt: iso("endsAt"),
+    dailyStart: val("dailyStart") || "00:00",
+    dailyEnd: val("dailyEnd") || "23:59",
+    // Draft/live is the switch the server honours; `active` is only kept for
+    // a row whose status was never posted.
+    status: val("status") === "live" ? "live" : "draft",
+    duration: val("duration") || "open",
+    headline: val("headline"),
+    pitch: val("pitch"),
+    secondPercent: Number(val("secondPercent")) || 0,
+    season: val("season"),
+    showCountdown: !!(form.querySelector('[name="showCountdown"]') || {}).checked,
+  };
+}
+
+function paintDealList(rows) {
+  const host = document.querySelector("[data-deal-list]");
+  if (!host) return;
+  dealRows = Array.isArray(rows) ? rows : [];
+  if (!dealRows.length) {
+    host.innerHTML = `<p class="admin-note">No campaigns yet. Fill the composer and save the first one — /deals currently shows its warm empty state.</p>`;
+    return;
+  }
+  host.innerHTML = dealRows.map((row) => {
+    const state = (row.state || {});
+    const phase = state.phase || (state.live ? "live" : "paused");
+    const cls = state.live ? "is-live" : (phase === "paused" ? "is-paused" : "");
+    const countdown = row.countdown && row.countdown !== "off" && row.showCountdown
+      ? ` · countdown ${row.countdown === "midnight" ? "daily " + row.dailyStart + "–" + row.dailyEnd : "until " + (row.endsAt || row.startsAt || "—")}`
+      : "";
+    const tiers = (row.tiers || []).map((t) => `${t.qty}+ = ${t.percent}%`).join(", ");
+    return `<div class="deal-list__row">
+      <div>
+        <strong>${JA.escape(row.title || "Deal")}</strong>
+        <small>${JA.escape(row.occasion || dealTypeLabel(row.type))} · ${JA.escape(dealTypeLabel(row.type))}${row.percent ? " · " + Number(row.percent) + "% off" : ""}${tiers ? " · " + JA.escape(tiers) : ""}${countdown ? " · " + JA.escape(countdown) : ""}</small>
+      </div>
+      <div>
+        <span class="deal-list__state ${cls}">${JA.escape(row.status === "draft" ? "draft — off" : (state.live ? "live" : phase))}</span>
+        <div class="deal-admin__actions">
+          <button type="button" class="btn btn-line" data-deal-edit="${JA.escape(row.id)}">Load</button>
+          <button type="button" class="btn btn-line" data-deal-delete="${JA.escape(row.id)}">Delete</button>
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+  host.querySelectorAll("[data-deal-edit]").forEach((btn) => {
+    btn.onclick = () => {
+      const row = dealRows.find((r) => r.id === btn.getAttribute("data-deal-edit"));
+      const box = document.querySelector("[data-deal-form-host]");
+      if (row && box) { box.innerHTML = dealFormHTML(row); bindDeals(); }
+    };
+  });
+  host.querySelectorAll("[data-deal-delete]").forEach((btn) => {
+    btn.onclick = () => deleteDeal(btn.getAttribute("data-deal-delete"));
+  });
+}
+
+let seasonPickerBound = false;
+
+/* Show the custom-season fields only when "Custom occasion" is picked.
+ * Bound once on the document: the settings form is re-rendered every time the
+ * growth row is refreshed, and a per-render listener would be lost. */
+function syncSeasonPickers() {
+  const picker = $("#mk-set-form [data-season-picker]");
+  const box = $("#mk-set-form [data-season-custom]");
+  if (picker && box) box.hidden = picker.value !== "custom";
+}
+
+function bindSeasonPicker() {
+  if (seasonPickerBound || !document.addEventListener) return;
+  document.addEventListener("change", (ev) => {
+    const el = ev && ev.target;
+    if (el && el.closest && el.closest("[data-season-picker]")) syncSeasonPickers();
+  });
+  seasonPickerBound = true;
+}
+
+function paintBulkPanel(rows, overrides) {
+  const host = document.querySelector("[data-deal-bulk-list]");
+  if (!host) return;
+  dealBulkRows = Array.isArray(rows) ? rows : [];
+  const map = overrides || {};
+  if (!dealBulkRows.length) {
+    host.innerHTML = `<p class="admin-note">No product in the catalogue carries a bulk tier yet. Add “Bulk qty” and “Bulk %” in a product editor and it will appear here on its own.</p>`;
+    return;
+  }
+  host.innerHTML = dealBulkRows.map((row) => {
+    const id = String(row.id);
+    const ov = map[id] || {};
+    return `<div class="deal-bulk-row" data-bulk-row="${JA.escape(id)}" data-variant="${JA.escape(row.variant || "")}">
+      <div class="deal-bulk-row__main">
+        <strong>${JA.escape(row.name || id)}</strong>
+        <small>${JA.escape(row.label || row.autoLabel || `${row.minQty || row.qty}+ pcs → ${row.percent}% off`)}${row.variant ? " · " + JA.escape(row.variant) : ""}${row.customLabel ? " · your label" : ""}</small>
+      </div>
+      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-pin ${ov.pinned ? "checked" : ""} /> Pin</label>
+      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-exclude ${ov.excluded ? "checked" : ""} /> Exclude</label>
+      <input class="deal-bulk-row__label" data-bulk-label maxlength="80" placeholder="Custom label (optional)" value="${JA.escape(ov.label || "")}" />
+      <button type="button" class="btn btn-line" data-bulk-save>Save</button>
+    </div>`;
+  }).join("");
+  host.querySelectorAll("[data-bulk-row]").forEach((row) => {
+    const btn = row.querySelector("[data-bulk-save]");
+    if (btn) btn.onclick = () => saveBulkOverride(row);
+  });
+}
+
+async function saveBulkOverride(row) {
+  const id = row.getAttribute("data-bulk-row");
+  if (!id) return;
+  const body = {
+    id,
+    pinned: !!(row.querySelector("[data-bulk-pin]") || {}).checked,
+    excluded: !!(row.querySelector("[data-bulk-exclude]") || {}).checked,
+    label: ((row.querySelector("[data-bulk-label]") || {}).value || "").trim(),
+  };
+  const btn = row.querySelector("[data-bulk-save]");
+  if (btn) btn.disabled = true;
+  try {
+    const answer = window.JA_NET
+      ? await window.JA_NET.api("api/admin/deals/bulk", { method: "POST", json: body })
+      : null;
+    if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "Could not save that override.");
+    paintBulkPanel((answer.bulk && answer.bulk.items) || [], answer.bulkOverrides || {});
+    if (JA.toast) JA.toast("Bulk listing updated.");
+  } catch (err) {
+    if (JA.toast) JA.toast(err && err.message ? err.message : "Could not save that override.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function bindDeals() {
+  const form = document.querySelector("[data-deal-form]");
+  if (!form || form.dataset.bound === "1") return;
+  form.dataset.bound = "1";
+  // The countdown is opt-in AND urgency-only: switching the type to a bulk,
+  // combo, coupon or custom promo unchecks and disables it, so a clock can
+  // never be saved onto a permanent discount by accident.
+  const syncCountdown = () => {
+    const type = (form.querySelector('[name="type"]') || {}).value || "";
+    const box = form.querySelector("[data-deal-countdown-toggle]");
+    const note = form.querySelector("[data-deal-countdown-note]");
+    const urgency = DEAL_URGENCY_TYPES.indexOf(type) !== -1;
+    if (box) {
+      box.disabled = !urgency;
+      if (!urgency) box.checked = false;
+    }
+    if (note) {
+      note.textContent = urgency
+        ? "Optional. When ON, /deals shows a compact emerald countdown badge that disappears at zero."
+        : "Not available for this deal type: only Flash Sale, Midnight Sale and BOGO can carry a countdown.";
+      note.classList.toggle("is-bad", !urgency);
+    }
+  };
+  const typeSel = form.querySelector('[name="type"]');
+  if (typeSel) typeSel.addEventListener("change", syncCountdown);
+  syncCountdown();
+  form.querySelectorAll("[data-occasion]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const input = form.querySelector('[name="occasion"]');
+      if (input) input.value = btn.getAttribute("data-occasion") || "";
+      form.querySelectorAll("[data-occasion]").forEach((b) => b.classList.toggle("is-on", b === btn));
+    });
+  });
+  form.addEventListener("click", (e) => {
+    if (e.target.closest("[data-deal-add-tier]")) {
+      const rows = form.querySelector("[data-deal-tier-rows]");
+      if (rows) rows.insertAdjacentHTML("beforeend", dealTierRowHTML({ qty: 5, percent: 10 }));
+      return;
+    }
+    const drop = e.target.closest("[data-deal-drop-tier]");
+    if (drop) {
+      const row = drop.closest("[data-deal-tier]");
+      if (row) row.remove();
+      return;
+    }
+    if (e.target.closest("[data-deal-reset]")) {
+      const box = document.querySelector("[data-deal-form-host]");
+      if (box) { box.innerHTML = dealFormHTML({}); bindDeals(); }
+    }
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = readDealForm(form);
+    const msg = form.querySelector("[data-deal-msg]");
+    const btn = form.querySelector("[data-deal-save]");
+    if (btn) btn.disabled = true;
+    try {
+      const saved = window.JA_NET
+        ? await window.JA_NET.api("api/admin/deals", { method: "POST", json: payload })
+        : null;
+      if (!saved || saved.ok === false) throw new Error((saved && saved.error) || "Could not save the campaign.");
+      paintDealList(saved.campaigns || []);
+      if (msg) { msg.textContent = saved.message || "Campaign saved."; msg.classList.remove("is-bad"); }
+      const box = document.querySelector("[data-deal-form-host]");
+      if (box) { box.innerHTML = dealFormHTML({}); bindDeals(); }
+      if (JA.toast) JA.toast("Campaign saved — live on /deals.");
+    } catch (err) {
+      if (msg) { msg.textContent = err && err.message ? err.message : "Could not save the campaign."; msg.classList.add("is-bad"); }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+}
+
+async function deleteDeal(id) {
+  if (!id) return;
+  const api = window.JA_NET
+    ? window.JA_NET.api("api/admin/deals/delete", { method: "POST", json: { id } })
+    : Promise.resolve(null);
+  try {
+    const answer = await api;
+    if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "Could not delete the campaign.");
+    paintDealList(answer.campaigns || []);
+    if (JA.toast) JA.toast(answer.message || "Campaign removed.");
+  } catch (err) {
+    if (JA.toast) JA.toast(err && err.message ? err.message : "Could not delete the campaign.");
+  }
+}
+
+async function fillDeals() {
+  bindDeals();
+  try {
+    const res = await fetch("api/admin/deals", { credentials: "same-origin", cache: "no-store" });
+    const payload = await res.json();
+    if (payload && payload.presets) {
+      if (Array.isArray(payload.presets.types) && payload.presets.types.length) dealPresets.types = payload.presets.types;
+      if (Array.isArray(payload.presets.occasions) && payload.presets.occasions.length) dealPresets.occasions = payload.presets.occasions;
+      if (Array.isArray(payload.presets.durations) && payload.presets.durations.length) dealPresets.durations = payload.presets.durations;
+      if (Array.isArray(payload.presets.seasons) && payload.presets.seasons.length) dealPresets.seasons = payload.presets.seasons;
+    }
+    paintDealList(payload && payload.campaigns ? payload.campaigns : []);
+    paintBulkPanel((payload && payload.bulk && payload.bulk.items) || [],
+                   (payload && payload.bulkOverrides) || {});
+    // Repaint the composer with the server's presets (only while it is still
+    // blank, so a half-typed campaign is never thrown away by a refresh).
+    const form = document.querySelector("[data-deal-form]");
+    const box = document.querySelector("[data-deal-form-host]");
+    if (box && form && !form.querySelector('[name="id"]').value
+        && !form.querySelector('[name="title"]').value) {
+      box.innerHTML = dealFormHTML({});
+      bindDeals();
+    }
+  } catch (err) {
+    const host = document.querySelector("[data-deal-list]");
+    if (host) host.innerHTML = `<p class="admin-note">Campaigns could not be loaded right now. The composer still works — saving will retry.</p>`;
+  }
+}

@@ -12,7 +12,7 @@
   <meta property="og:title" content="Jaura Store | Official Fashion, Beauty &amp; Lifestyle Store" />
   <meta property="og:description" content="Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa." />
   <meta property="og:url" content="https://jaurastore.com.ng/" />
-  <meta property="og:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=258" />
+  <meta property="og:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=274" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="Jaura Store — official fashion, beauty and lifestyle store" />
@@ -20,14 +20,14 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Jaura Store | Official Fashion, Beauty &amp; Lifestyle Store" />
   <meta name="twitter:description" content="Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa." />
-  <meta name="twitter:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=258" />
+  <meta name="twitter:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=274" />
   <!-- brand icons: Supabase public-assets bucket (tools/upload_brand_assets.py) -->
   <link rel="icon" type="image/png" sizes="32x32" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="48x48" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/favicon-48.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/apple-touch-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/icon-192.png" />
   <!-- same-origin fallback: still a legible mark if the bucket is unreachable -->
-  <link rel="icon" type="image/png" sizes="16x16" href="/images/brand/favicon-16.png?v=258" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/brand/favicon-16.png?v=274" />
   <!-- /brand icons -->
   <script type="application/ld+json">
     {
@@ -41,8 +41,8 @@
       "currenciesAccepted": "NGN, CFA"
     }
   </script>
-  <link rel="preload" as="font" type="font/woff2" href="/static/fonts/outfit-latin-400-normal.woff2?v=258" crossorigin />
-  <link rel="stylesheet" href="css/fonts.css?v=258" />
+  <link rel="preload" as="font" type="font/woff2" href="/static/fonts/outfit-latin-400-normal.woff2?v=274" crossorigin />
+  <link rel="stylesheet" href="css/fonts.css?v=274" />
   <!-- product photos live in the shop's Supabase storage bucket:
        open that connection while the HTML is still parsing so the
        first photo starts the moment the grid renders -->
@@ -75,7 +75,8 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=258" />
+  <link rel="stylesheet" href="css/style.css?v=274" />
+  <link rel="stylesheet" href="css/atelier.css?v=274" />
 </head>
 <body data-page="home">
   <div id="site-header"></div>
@@ -85,15 +86,16 @@
       <a class="btn btn-line" href="#">View hero document</a>
     </div>
     <div class="wrap">
+      <!-- Editorial welcome: the copy slides in on its own. No heavy plate,
+           no white box, no pendulum - just type on the sand ground. -->
       <div class="hang-sign">
-        <span class="hang-bar" aria-hidden="true"></span>
-        <span class="hang-string hang-string--l" aria-hidden="true"></span>
-        <span class="hang-string hang-string--r" aria-hidden="true"></span>
         <div class="hang-plate">
-          <p class="kicker" data-i18n="home.kicker">Welcome to Jaura Store</p>
-          <h1 class="serif-title" data-i18n="home.heroLine">Experience effortless elegance and curated essentials</h1>
+          <p class="kicker" data-i18n="home.readyKicker">Curated in Cotonou</p>
+          <h1 class="serif-title" data-i18n="home.kicker">Welcome to Jaura Store</h1>
+          <p class="hero-lede" data-i18n="home.heroLine">Experience effortless elegance and curated essentials</p>
           <div class="home-hero-static__cta">
             <a class="btn btn-purple" href="shop.html" data-i18n="home.shopNow">Shop now</a>
+            <a class="hero-deals-link" href="deals.html" data-i18n="nav.deals">Deals</a>
           </div>
         </div>
       </div>
@@ -150,27 +152,14 @@
     </div>
   </section>
 
-  <section class="section-tight">
-    <div class="wrap">
-      <div class="section-head">
-        <div>
-          <div class="kicker" data-i18n="home.bestsellers">Bestsellers</div>
-          <h2 data-i18n="home.bestsellers">Bestsellers</h2>
-        </div>
-        <a href="shop.html" data-i18n="catbar.all">Shop all</a>
-      </div>
-      <div class="best-slide" data-bestsellers></div>
-    </div>
-  </section>
-
   <section class="wrap" data-most-viewed aria-label="Trending right now"></section>
   <div id="site-footer"></div>
-  <script defer src="js/products-data.js?v=258"></script>
-  <script defer src="js/i18n-phrases.js?v=258"></script>
-  <script defer src="js/i18n.js?v=258"></script>
-  <script defer src="js/net.js?v=258"></script>
-  <script defer src="js/meta-pixel.js?v=258"></script>
-  <script defer src="js/store.js?v=258"></script>
-  <script defer src="js/app.js?v=258"></script>
+  <script defer src="js/products-data.js?v=274"></script>
+  <script defer src="js/i18n-phrases.js?v=274"></script>
+  <script defer src="js/i18n.js?v=274"></script>
+  <script defer src="js/net.js?v=274"></script>
+  <script defer src="js/meta-pixel.js?v=274"></script>
+  <script defer src="js/store.js?v=274"></script>
+  <script defer src="js/app.js?v=274"></script>
 </body>
 </html>

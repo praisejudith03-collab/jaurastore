@@ -55,7 +55,8 @@ vm.createContext(sandbox);
 const pieces = [stubs];
 for (const fn of ["wish", "isWished", "escape", "asset", "mediaKind",
                   "thumbFor", "galleryOf", "displayName", "publicProductSlug",
-                  "productUrl", "mediaHTML", "stockFold", "stockFor", "cardHTML"]) {
+                  "productUrl", "mediaHTML", "stockFold", "stockFor",
+                  "stockLineHTML", "cardHTML"]) {
   pieces.push(grab(fn));
 }
 vm.runInContext(pieces.join("\n"), sandbox);
@@ -85,6 +86,8 @@ assert(card2.includes("Purse &amp; Bag"), "the ampersand is escaped");
 assert(card2.includes('href="/products/'), "the product link uses a clean public-slug path");
 assert(!card2.includes("product.html?id=jau-xss-1"), "public product URLs do not expose internal IDs");
 assert(card2.includes("Evil"), "the product name still renders");
+// the real low-stock line rides the same escaping path (stock: 3 in the fixture)
+assert(card2.includes("card-stock"), "the low-stock line still renders on a card");
 
 // ---- mediaHTML directly (alt / data-ph / src attribute contexts) --------
 const media = run(`mediaHTML('x" onerror="alert(9)', {

@@ -233,10 +233,14 @@ def test_mobile_switch_buttons_keep_a_comfortable_tap_size():
 
 def test_supplier_alert_and_referral_regions_are_bounded_on_mobile():
     css = _css()
-    assert ".attention-item" in css
     assert ".mk-referrals-card" in css
     assert "-webkit-overflow-scrolling: touch" in css
-    assert "#needs-attention-refresh" in css and "#an-refresh" in css
+    assert "#an-refresh" in css
+    # Round 3 (2026-12-27): the five "needs attention" boxes are removed —
+    # not hidden — so neither their markup nor their styling exists anywhere.
+    assert "#needs-attention" not in css
+    assert "#needs-attention" not in open(
+        os.path.join(ROOT, "js", "admin.js"), encoding="utf-8").read()
 
 
 def test_referral_codes_table_keeps_actions_in_a_touch_scroll_region():
@@ -273,8 +277,6 @@ def test_admin_navigation_and_card_header_actions_never_wrap_labels():
     css = _css()
     selector = (
         'body[data-page="admin"] .adx-head-actions .btn, '
-        'body[data-page="admin"] .needs-attention-head .btn, '
-        'body[data-page="admin"] #needs-attention-refresh, '
         'body[data-page="admin"] .an-range #an-refresh'
     )
     actions = _rule(css, selector)
@@ -283,9 +285,11 @@ def test_admin_navigation_and_card_header_actions_never_wrap_labels():
     assert _prop(actions, "overflow-wrap") == "normal"
     assert _prop(actions, "font-size") == "clamp(0.75rem, 2.5vw, 0.875rem)"
     assert _prop(actions, "width") == "auto"
-    assert _prop(_rule(css, 'body[data-page="admin"] .attention-bar'), "width") == "100%"
-    assert _prop(_rule(css, 'body[data-page="admin"] .attention-bar em'),
-                 "white-space") == "nowrap"
+    # Round 3 Home/Money actions: one line each, 44px thumb target.
+    home_action = _rule(css, ".hm-actions .btn")
+    assert _prop(home_action, "min-height") == "46px"
+    assert _prop(_rule(css, ".mn-actions .btn"), "min-height") == "46px"
+    assert _prop(_rule(css, ".mn-chip"), "min-height") == "38px"
     desktop_nav = _rule(css, 'body[data-page="admin"] .adx-side-foot .adx-nav-btn')
     assert _prop(desktop_nav, "white-space") == "nowrap"
     assert _prop(desktop_nav, "word-break") == "normal"
