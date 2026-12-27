@@ -123,21 +123,43 @@ def test_no_sku_is_rendered_on_the_storefront_pdp():
 
 def test_the_preset_is_a_server_setting_with_an_off_switch():
     growth = _read("growth.py")
-    assert '"seasonalDecor": "christmas_new_year"' in growth
-    assert 'SEASONAL_PRESETS = ("off", "christmas_new_year")' in growth
+    assert '"seasonalDecor": "christmas_new_year"' in growth, (
+        "Christmas & New Year stays the season the shop opens in")
+    vault = growth[growth.index("SEASONAL_PRESETS ="):]
+    vault = vault[:vault.index(")") + 1]
+    # The full vault, not a single switch: every season the owner asked for.
+    for season in ("off", "christmas_new_year", "valentines", "easter",
+                   "mothers_day", "fathers_day", "childrens_day", "boyfriends_day",
+                   "harmattan", "independence", "black_friday", "custom"):
+        assert f'"{season}"' in vault, f"{season} is missing from the season vault"
+    assert vault.index('"off"') < vault.index('"christmas_new_year"'), (
+        "Off (clean baseline) is the first choice in the picker")
     assert 's["seasonalDecor"] = decor if decor in SEASONAL_PRESETS else "off"' in growth, (
         "an unknown preset value must mean OFF, never half-dressed")
     api = _read("api.py")
     assert 'site["seasonalDecor"] = str(_growth.get("seasonalDecor") or "off")' in api
+    # The picker is server-driven, so a season added to growth reaches admin.
+    assert 'site["seasonPresets"]' in api
 
 
 def test_the_owner_can_switch_the_dressing_off_in_admin():
     admin = _read("js", "admin.js")
     assert 'name="seasonalDecor"' in admin
-    assert ">Off — no seasonal décor anywhere</option>" in admin
-    assert "Christmas &amp; New Year — pine, brass bell, snow" in admin
+    assert "Season Preset Vault" in admin
+    assert '["off","Off (clean baseline)"]' in admin, (
+        "Off (clean baseline) is offered first, so a season can always be undone")
+    for label in ("Christmas & New Year", "Valentine's Day", "Easter",
+                  "Mother's Day", "Father's Day", "Children's Day",
+                  "Boyfriend's Day / National Gifting", "Harmattan / Dry Season Edit",
+                  "Nigeria & Benin Independence", "Black Friday / Year-End Clearance",
+                  "Custom occasion"):
+        assert label in admin, f"{label} is missing from the admin vault"
     assert 'seasonalDecor: String(fd.get("seasonalDecor") || "off").trim()' in admin, (
         "the form value must actually be saved with the rest of the settings")
+    # Custom occasion carries its own label, accent and optional decor image.
+    assert 'name="seasonCustomLabel"' in admin and 'name="seasonCustomAccent"' in admin
+    assert 'name="seasonCustomImage"' in admin
+    assert "seasonalCustom: {" in admin, "the custom season must be saved with the settings"
 
 
 def test_the_painter_strips_the_decor_when_the_preset_is_off():

@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=263" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=265" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -5907,7 +5907,7 @@ async function fillMarketing() {
   try {
     const d = await api("api/admin/growth/settings"); const s = d.settings || {}; mkGrowthSettings = s; const card = $("#mk-settings-card");
     if (card) {
-      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><hr /><h4>Seasonal storefront décor</h4><label>Preset<select name="seasonalDecor"><option value="off" ${s.seasonalDecor === "christmas_new_year" ? "" : "selected"}>Off — no seasonal décor anywhere</option><option value="christmas_new_year" ${s.seasonalDecor === "christmas_new_year" ? "selected" : ""}>Christmas &amp; New Year — pine, brass bell, snow</option></select></label><p class="admin-note">The chosen preset dresses the home hero (pine framing, a swinging brass bell, snow clipped inside the hero) and the shop's welcome plaque (silk ribbon, swinging bell, snow). Choosing <strong>Off</strong> removes every one of those pieces on the next page load — no rebuild, no countdown timer.</p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
+      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><hr /><h4>Season Preset Vault</h4><p class="admin-note">One click dresses the <strong>home hero</strong>, the <strong>shop welcome plaque</strong> and the <strong>/deals header</strong> in the same season, and switching to <strong>Off</strong> strips every piece on the next page load — no rebuild, no countdown timer, nothing cached.</p><label>Season<select name="seasonalDecor" data-season-picker>${(window.JA_SEASON_PRESETS || [["off","Off (clean baseline)"],["christmas_new_year","Christmas & New Year"],["valentines","Valentine's Day"],["easter","Easter"],["mothers_day","Mother's Day"],["fathers_day","Father's Day"],["childrens_day","Children's Day"],["boyfriends_day","Boyfriend's Day / National Gifting"],["harmattan","Harmattan / Dry Season Edit"],["independence","Nigeria & Benin Independence"],["black_friday","Black Friday / Year-End Clearance"],["custom","Custom occasion"]]).map(([id, label]) => `<option value="${id}" ${s.seasonalDecor === id ? "selected" : ""}>${label}</option>`).join("")}</select></label><div class="admin-grid" data-season-custom ${s.seasonalDecor === "custom" ? "" : "hidden"}><label>Custom label<input name="seasonCustomLabel" maxlength="60" value="${esc((s.seasonalCustom || {}).label || "")}" placeholder="e.g. Cotonou Pop-Up Week" /></label><label>Accent trim<input name="seasonCustomAccent" type="color" value="${esc((s.seasonalCustom || {}).accent || "#D4AF6A")}" /></label><label>Decor image URL (optional)<input name="seasonCustomImage" maxlength="600" value="${esc((s.seasonalCustom || {}).image || "")}" placeholder="https://… or images/brand/…" /></label></div><p class="admin-note">Every season is drawn in the house material palette (pine, brushed brass, silk, champagne hairline) — never clip-art. A season can also be attached to a campaign in <a href="/admin.html?tab=deals">Deals &amp; Campaigns</a>.</p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
       const cfaNote = () => { const f = $("#mk-set-form"); const note = $("#mk-cfa-note"); if (!f || !note) return; const spend = Number(f.minSpendNgn.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = rate > 0 ? `CFA shoppers qualify from ${Math.round(spend * rate).toLocaleString()} CFA (₦${spend.toLocaleString()} × ${rate}).` : ""; };
       const minNote = () => { const f = $("#mk-set-form"); const note = $("#mk-min-note"); if (!f || !note) return; const minCfa = Number(f.minOrderCfa.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = minCfa <= 0 ? "the rule is OFF — any basket total is accepted." : rate > 0 ? `${Math.round(minCfa).toLocaleString()} CFA ≈ ₦${Math.round(minCfa / rate).toLocaleString()}.` : ""; };
       cfaNote(); minNote(); ["minSpendNgn"].forEach((n) => { const el = $("#mk-set-form") && $("#mk-set-form")[n]; if (el) el.addEventListener("input", cfaNote); });
@@ -5933,6 +5933,10 @@ async function fillMarketing() {
         const el = $("#mk-set-form") && $("#mk-set-form")[n];
         if (el) { el.addEventListener("input", flashNote); el.addEventListener("change", flashNote); }
       });
+      // The Season Preset Vault's custom fields are toggled by a document-level
+      // listener installed once at boot (syncSeasonPickers), so a later growth
+      // refresh that re-renders this form can never lose the binding.
+      syncSeasonPickers();
       $("#mk-set-form").onsubmit = async (e) => {
         e.preventDefault(); const fd = new FormData(e.target);
         const pct = Math.max(0, Math.min(90, Math.round(Number(fd.get("flashSalePercent")) || 0)));
@@ -5958,8 +5962,14 @@ async function fillMarketing() {
           flashSaleStart: start,
           flashSaleEnd: end,
           flashSaleBanner: String(fd.get("flashSaleBanner") || "").trim(),
-          // Seasonal décor preset: "off" or "christmas_new_year".
+          // The Season Preset Vault: one id, plus the custom season's own
+          // label / accent / decor image when "custom" is picked.
           seasonalDecor: String(fd.get("seasonalDecor") || "off").trim(),
+          seasonalCustom: {
+            label: String(fd.get("seasonCustomLabel") || "").trim(),
+            accent: String(fd.get("seasonCustomAccent") || "#D4AF6A").trim(),
+            image: String(fd.get("seasonCustomImage") || "").trim(),
+          },
         };
         try {
           const saved = await api("api/admin/growth/settings", { method: "POST", json: patch });
@@ -6496,7 +6506,7 @@ function paintDesk(tab = "analytics") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=263" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=265" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("analytics")}${navBtn("deals")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -6911,7 +6921,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=263", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=265", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
@@ -8254,6 +8264,7 @@ async function bootAdmin() {
   try { await JA.ready; } catch (e) {}
   JA.mountChrome();
   await (JA.loadServerCategories ? JA.loadServerCategories() : Promise.resolve());
+  try { bindSeasonPicker(); } catch (e) {}
   const ok = await JA.isAdmin();
   if (ok) {
     const desk = applyAdminDeepLink();
@@ -8336,10 +8347,33 @@ const DEAL_FALLBACK_OCCASIONS = [
   "New Year", "Valentine", "Gifting", "Easter", "Back to School",
   "Boyfriend Day", "Girlfriend Day", "Kids' Birthdays",
 ];
+const DEAL_FALLBACK_DURATIONS = [
+  ["24h", "24 hours"], ["3d", "3 days"], ["7d", "7 days"],
+  ["14d", "14 days"], ["30d", "30 days"], ["open", "Open-ended"],
+];
+const DEAL_FALLBACK_SEASONS = [
+  ["off", "Off (clean baseline)"],
+  ["christmas_new_year", "Christmas & New Year"],
+  ["valentines", "Valentine's Day"],
+  ["easter", "Easter"],
+  ["mothers_day", "Mother's Day"],
+  ["fathers_day", "Father's Day"],
+  ["childrens_day", "Children's Day"],
+  ["boyfriends_day", "Boyfriend's Day / National Gifting"],
+  ["harmattan", "Harmattan / Dry Season Edit"],
+  ["independence", "Nigeria & Benin Independence"],
+  ["black_friday", "Black Friday / Year-End Clearance"],
+  ["custom", "Custom occasion"],
+];
+// A countdown may only ever attach to an urgency campaign (owner rule).
+const DEAL_URGENCY_TYPES = ["flash_sale", "midnight_sale", "bogo"];
 let dealPresets = {
   types: DEAL_FALLBACK_TYPES.map(([id, label]) => ({ id, label })),
   occasions: DEAL_FALLBACK_OCCASIONS.slice(),
+  durations: DEAL_FALLBACK_DURATIONS.map(([id, label]) => ({ id, label })),
+  seasons: DEAL_FALLBACK_SEASONS.map(([id, label]) => ({ id, label })),
 };
+let dealBulkRows = [];
 let dealRows = [];
 
 function dealTypeLabel(id) {
@@ -8366,6 +8400,28 @@ function dealFormHTML(campaign) {
       <label for="deal-custom-type">Custom type (only for “Custom Typed Promo”)</label>
       <input id="deal-custom-type" name="customType" maxlength="80" placeholder="e.g. Weekend Bundle" value="${JA.escape(c.customType || "")}" />
     </div>
+    <div class="field">
+      <label for="deal-status">Status</label>
+      <select id="deal-status" name="status">
+        <option value="draft"${(c.status || (c.id ? "live" : "draft")) === "draft" ? " selected" : ""}>Draft — OFF (not on /deals)</option>
+        <option value="live"${(c.status || (c.id ? "live" : "draft")) === "live" ? " selected" : ""}>Live — ON</option>
+      </select>
+      <p class="hint">New promos start as a Draft. Nothing reaches the storefront until you switch it to Live.</p>
+    </div>
+    <div class="field">
+      <label for="deal-second-percent">BOGO — discount on the 2nd item (%)</label>
+      <input id="deal-second-percent" name="secondPercent" type="number" min="0" max="100" step="1" value="${Number(c.secondPercent) || 0}" />
+      <p class="hint">100 = the second item is free. Used by “Buy One, Get One”.</p>
+    </div>
+    <div class="field">
+      <label for="deal-season">Link to a season (optional)</label>
+      <select id="deal-season" name="season">
+        <option value=""${!c.season ? " selected" : ""}>No season link</option>
+        ${((dealPresets.seasons || DEAL_FALLBACK_SEASONS.map(([id, label]) => ({ id, label })))
+          .filter((row) => row.id && row.id !== "off")
+          .map((row) => `<option value="${JA.escape(row.id)}"${c.season === row.id ? " selected" : ""}>${JA.escape(row.label)}</option>`).join(""))}
+      </select>
+    </div>
     <div class="field full">
       <label for="deal-occasion">Occasion</label>
       <input id="deal-occasion" name="occasion" maxlength="80" list="deal-occasion-list" placeholder="Pick a preset or type any occasion" value="${JA.escape(c.occasion || "")}" />
@@ -8380,6 +8436,14 @@ function dealFormHTML(campaign) {
     <div class="field">
       <label for="deal-subtitle">Subtitle</label>
       <input id="deal-subtitle" name="subtitle" maxlength="140" placeholder="Midnight &amp; combo specials" value="${JA.escape(c.subtitle || "")}" />
+    </div>
+    <div class="field">
+      <label for="deal-headline">Editorial headline</label>
+      <input id="deal-headline" name="headline" maxlength="160" placeholder="Midnight hours, softer prices" value="${JA.escape(c.headline || "")}" />
+    </div>
+    <div class="field full">
+      <label for="deal-pitch">Editorial pitch</label>
+      <textarea id="deal-pitch" name="pitch" maxlength="400" rows="2" placeholder="A short paragraph in your own voice — it sits under the headline on /deals.">${JA.escape(c.pitch || "")}</textarea>
     </div>
     <div class="field full">
       <label for="deal-description">Description (short)</label>
@@ -8422,16 +8486,28 @@ function dealFormHTML(campaign) {
       <div class="deal-admin__actions"><button type="button" class="btn btn-line" data-deal-add-tier>+ Add tier</button></div>
     </div>
     <div class="field">
-      <label for="deal-countdown">Countdown</label>
+      <label for="deal-countdown">Countdown target</label>
       <select id="deal-countdown" name="countdown">
         <option value="off"${(c.countdown || "off") === "off" ? " selected" : ""}>OFF</option>
-        <option value="datetime"${c.countdown === "datetime" ? " selected" : ""}>ON — until a date &amp; time</option>
-        <option value="midnight"${c.countdown === "midnight" ? " selected" : ""}>ON — daily midnight window</option>
+        <option value="datetime"${c.countdown === "datetime" ? " selected" : ""}>Until a date &amp; time</option>
+        <option value="midnight"${c.countdown === "midnight" ? " selected" : ""}>Daily midnight window</option>
       </select>
+    </div>
+    <div class="field">
+      <label><input type="checkbox" name="showCountdown" data-deal-countdown-toggle ${c.showCountdown ? "checked" : ""} /> Show the countdown badge</label>
+      <p class="hint" data-deal-countdown-note>Optional, and only for Flash Sale, Midnight Sale and BOGO. Bulk discounts and seasonal presets never carry a clock.</p>
     </div>
     <div class="field">
       <label for="deal-priority">Priority (higher shows first)</label>
       <input id="deal-priority" name="priority" type="number" min="-100" max="100" step="1" value="${Number(c.priority) || 0}" />
+    </div>
+    <div class="field">
+      <label for="deal-duration">Schedule preset</label>
+      <select id="deal-duration" name="duration">
+        ${((dealPresets.durations || DEAL_FALLBACK_DURATIONS.map(([id, label]) => ({ id, label })))
+          .map((row) => `<option value="${JA.escape(row.id)}"${(c.duration || "open") === row.id ? " selected" : ""}>${JA.escape(row.label)}</option>`).join(""))}
+      </select>
+      <p class="hint">Counted from the moment you save. A typed end date always wins over the preset.</p>
     </div>
     <div class="field">
       <label for="deal-starts">Starts (optional)</label>
@@ -8450,7 +8526,6 @@ function dealFormHTML(campaign) {
       <input id="deal-daily-end" name="dailyEnd" type="time" value="${JA.escape(c.dailyEnd || "23:59")}" />
     </div>
     <div class="field full">
-      <label><input type="checkbox" name="active" ${c.active === false ? "" : "checked"} /> Campaign is ON (uncheck to pause without deleting)</label>
       <p class="hint" data-deal-msg></p>
     </div>
     <div class="field full deal-admin__actions">
@@ -8486,9 +8561,14 @@ function dealsPanel() {
     <div class="deal-admin__grid">
       <div data-deal-form-host>${dealFormHTML({})}</div>
       <div>
-        <div class="section-head"><div><div class="kicker">Live &amp; scheduled</div><h3>Your campaigns</h3></div></div>
+        <div class="section-head"><div><div class="kicker">Live, draft &amp; scheduled</div><h3>Your campaigns</h3></div></div>
         <div class="deal-list" data-deal-list><p class="admin-note">Loading…</p></div>
       </div>
+    </div>
+    <div class="deal-bulk-admin admin-card">
+      <div class="section-head"><div><div class="kicker">Automatic catalogue scan</div><h3>Bulk discounts found right now</h3></div></div>
+      <p class="admin-note">Every product already carrying its own tier rule is listed here automatically — there is nothing to configure. Pin one to the top of /deals, exclude it from the listing (its discount still applies at checkout), or give it your own label.</p>
+      <div data-deal-bulk-list><p class="admin-note">Scanning the catalogue…</p></div>
     </div>
   </div>`;
 }
@@ -8531,7 +8611,15 @@ function readDealForm(form) {
     endsAt: iso("endsAt"),
     dailyStart: val("dailyStart") || "00:00",
     dailyEnd: val("dailyEnd") || "23:59",
-    active: !!(form.querySelector('[name="active"]') || {}).checked,
+    // Draft/live is the switch the server honours; `active` is only kept for
+    // a row whose status was never posted.
+    status: val("status") === "live" ? "live" : "draft",
+    duration: val("duration") || "open",
+    headline: val("headline"),
+    pitch: val("pitch"),
+    secondPercent: Number(val("secondPercent")) || 0,
+    season: val("season"),
+    showCountdown: !!(form.querySelector('[name="showCountdown"]') || {}).checked,
   };
 }
 
@@ -8547,7 +8635,7 @@ function paintDealList(rows) {
     const state = (row.state || {});
     const phase = state.phase || (state.live ? "live" : "paused");
     const cls = state.live ? "is-live" : (phase === "paused" ? "is-paused" : "");
-    const countdown = row.countdown && row.countdown !== "off"
+    const countdown = row.countdown && row.countdown !== "off" && row.showCountdown
       ? ` · countdown ${row.countdown === "midnight" ? "daily " + row.dailyStart + "–" + row.dailyEnd : "until " + (row.endsAt || row.startsAt || "—")}`
       : "";
     const tiers = (row.tiers || []).map((t) => `${t.qty}+ = ${t.percent}%`).join(", ");
@@ -8557,7 +8645,7 @@ function paintDealList(rows) {
         <small>${JA.escape(row.occasion || dealTypeLabel(row.type))} · ${JA.escape(dealTypeLabel(row.type))}${row.percent ? " · " + Number(row.percent) + "% off" : ""}${tiers ? " · " + JA.escape(tiers) : ""}${countdown ? " · " + JA.escape(countdown) : ""}</small>
       </div>
       <div>
-        <span class="deal-list__state ${cls}">${JA.escape(state.live ? "live" : phase)}</span>
+        <span class="deal-list__state ${cls}">${JA.escape(row.status === "draft" ? "draft — off" : (state.live ? "live" : phase))}</span>
         <div class="deal-admin__actions">
           <button type="button" class="btn btn-line" data-deal-edit="${JA.escape(row.id)}">Load</button>
           <button type="button" class="btn btn-line" data-deal-delete="${JA.escape(row.id)}">Delete</button>
@@ -8577,10 +8665,106 @@ function paintDealList(rows) {
   });
 }
 
+let seasonPickerBound = false;
+
+/* Show the custom-season fields only when "Custom occasion" is picked.
+ * Bound once on the document: the settings form is re-rendered every time the
+ * growth row is refreshed, and a per-render listener would be lost. */
+function syncSeasonPickers() {
+  const picker = $("#mk-set-form [data-season-picker]");
+  const box = $("#mk-set-form [data-season-custom]");
+  if (picker && box) box.hidden = picker.value !== "custom";
+}
+
+function bindSeasonPicker() {
+  if (seasonPickerBound || !document.addEventListener) return;
+  document.addEventListener("change", (ev) => {
+    const el = ev && ev.target;
+    if (el && el.closest && el.closest("[data-season-picker]")) syncSeasonPickers();
+  });
+  seasonPickerBound = true;
+}
+
+function paintBulkPanel(rows, overrides) {
+  const host = document.querySelector("[data-deal-bulk-list]");
+  if (!host) return;
+  dealBulkRows = Array.isArray(rows) ? rows : [];
+  const map = overrides || {};
+  if (!dealBulkRows.length) {
+    host.innerHTML = `<p class="admin-note">No product in the catalogue carries a bulk tier yet. Add “Bulk qty” and “Bulk %” in a product editor and it will appear here on its own.</p>`;
+    return;
+  }
+  host.innerHTML = dealBulkRows.map((row) => {
+    const id = String(row.id);
+    const ov = map[id] || {};
+    return `<div class="deal-bulk-row" data-bulk-row="${JA.escape(id)}" data-variant="${JA.escape(row.variant || "")}">
+      <div class="deal-bulk-row__main">
+        <strong>${JA.escape(row.name || id)}</strong>
+        <small>${JA.escape(row.label || row.autoLabel || `${row.minQty || row.qty}+ pcs → ${row.percent}% off`)}${row.variant ? " · " + JA.escape(row.variant) : ""}${row.customLabel ? " · your label" : ""}</small>
+      </div>
+      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-pin ${ov.pinned ? "checked" : ""} /> Pin</label>
+      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-exclude ${ov.excluded ? "checked" : ""} /> Exclude</label>
+      <input class="deal-bulk-row__label" data-bulk-label maxlength="80" placeholder="Custom label (optional)" value="${JA.escape(ov.label || "")}" />
+      <button type="button" class="btn btn-line" data-bulk-save>Save</button>
+    </div>`;
+  }).join("");
+  host.querySelectorAll("[data-bulk-row]").forEach((row) => {
+    const btn = row.querySelector("[data-bulk-save]");
+    if (btn) btn.onclick = () => saveBulkOverride(row);
+  });
+}
+
+async function saveBulkOverride(row) {
+  const id = row.getAttribute("data-bulk-row");
+  if (!id) return;
+  const body = {
+    id,
+    pinned: !!(row.querySelector("[data-bulk-pin]") || {}).checked,
+    excluded: !!(row.querySelector("[data-bulk-exclude]") || {}).checked,
+    label: ((row.querySelector("[data-bulk-label]") || {}).value || "").trim(),
+  };
+  const btn = row.querySelector("[data-bulk-save]");
+  if (btn) btn.disabled = true;
+  try {
+    const answer = window.JA_NET
+      ? await window.JA_NET.api("api/admin/deals/bulk", { method: "POST", json: body })
+      : null;
+    if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "Could not save that override.");
+    paintBulkPanel((answer.bulk && answer.bulk.items) || [], answer.bulkOverrides || {});
+    if (JA.toast) JA.toast("Bulk listing updated.");
+  } catch (err) {
+    if (JA.toast) JA.toast(err && err.message ? err.message : "Could not save that override.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function bindDeals() {
   const form = document.querySelector("[data-deal-form]");
   if (!form || form.dataset.bound === "1") return;
   form.dataset.bound = "1";
+  // The countdown is opt-in AND urgency-only: switching the type to a bulk,
+  // combo, coupon or custom promo unchecks and disables it, so a clock can
+  // never be saved onto a permanent discount by accident.
+  const syncCountdown = () => {
+    const type = (form.querySelector('[name="type"]') || {}).value || "";
+    const box = form.querySelector("[data-deal-countdown-toggle]");
+    const note = form.querySelector("[data-deal-countdown-note]");
+    const urgency = DEAL_URGENCY_TYPES.indexOf(type) !== -1;
+    if (box) {
+      box.disabled = !urgency;
+      if (!urgency) box.checked = false;
+    }
+    if (note) {
+      note.textContent = urgency
+        ? "Optional. When ON, /deals shows a compact emerald countdown badge that disappears at zero."
+        : "Not available for this deal type: only Flash Sale, Midnight Sale and BOGO can carry a countdown.";
+      note.classList.toggle("is-bad", !urgency);
+    }
+  };
+  const typeSel = form.querySelector('[name="type"]');
+  if (typeSel) typeSel.addEventListener("change", syncCountdown);
+  syncCountdown();
   form.querySelectorAll("[data-occasion]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const input = form.querySelector('[name="occasion"]');
@@ -8652,8 +8836,12 @@ async function fillDeals() {
     if (payload && payload.presets) {
       if (Array.isArray(payload.presets.types) && payload.presets.types.length) dealPresets.types = payload.presets.types;
       if (Array.isArray(payload.presets.occasions) && payload.presets.occasions.length) dealPresets.occasions = payload.presets.occasions;
+      if (Array.isArray(payload.presets.durations) && payload.presets.durations.length) dealPresets.durations = payload.presets.durations;
+      if (Array.isArray(payload.presets.seasons) && payload.presets.seasons.length) dealPresets.seasons = payload.presets.seasons;
     }
     paintDealList(payload && payload.campaigns ? payload.campaigns : []);
+    paintBulkPanel((payload && payload.bulk && payload.bulk.items) || [],
+                   (payload && payload.bulkOverrides) || {});
     // Repaint the composer with the server's presets (only while it is still
     // blank, so a half-typed campaign is never thrown away by a refresh).
     const form = document.querySelector("[data-deal-form]");

@@ -65,6 +65,39 @@ OCCASION_PRESETS = (
 
 COUNTDOWN_MODES = ("off", "datetime", "midnight")
 
+# The handful of campaign types a countdown may ever be attached to. Permanent
+# bulk discounts and seasonal presets are deliberately absent: a clock on a
+# quantity discount is a lie, and a season is not a deadline.
+COUNTDOWN_TYPES = ("flash_sale", "midnight_sale", "bogo")
+
+# Schedule presets the admin can pick instead of typing two dates. "open"
+# means no end date at all (the owner switches it off by hand).
+DURATION_PRESETS = ("24h", "3d", "7d", "14d", "30d", "open")
+DURATION_HOURS = {"24h": 24, "3d": 72, "7d": 168, "14d": 336, "30d": 720}
+
+# The Season Preset Vault. One id is stored in growth_settings.seasonalDecor
+# (the key the storefront already reads), so switching seasons is a single
+# row change with no rebuild. "custom" carries its own label / accent / image.
+SEASON_PRESETS = (
+    ("off", "Off (clean baseline)"),
+    ("christmas_new_year", "Christmas & New Year"),
+    ("valentines", "Valentine's Day"),
+    ("easter", "Easter"),
+    ("mothers_day", "Mother's Day"),
+    ("fathers_day", "Father's Day"),
+    ("childrens_day", "Children's Day"),
+    ("boyfriends_day", "Boyfriend's Day / National Gifting"),
+    ("harmattan", "Harmattan / Dry Season Edit"),
+    ("independence", "Nigeria & Benin Independence"),
+    ("black_friday", "Black Friday / Year-End Clearance"),
+    ("custom", "Custom occasion"),
+)
+SEASON_IDS = tuple(season[0] for season in SEASON_PRESETS)
+
+# The bulk catalogue is scanned, never hard-coded: any product carrying its own
+# bulkQty + bulkPercent appears, with ITS threshold and percentage.
+BULK_OVERRIDES_KEY = "deals_bulk_overrides_json"
+
 # A campaign with no fields at all still renders as a well-formed card.
 DEFAULTS = {
     "id": "",
@@ -88,6 +121,16 @@ DEFAULTS = {
     "dailyStart": "00:00",
     "dailyEnd": "23:59",
     "active": True,
+    # Draft/live is the admin-facing switch ("promos stay OFF until enabled").
+    # A row posted without a status keeps its `active` value, so every campaign
+    # saved before this field existed is untouched.
+    "status": "",
+    "duration": "open",
+    "headline": "",
+    "pitch": "",
+    "showCountdown": False,
+    "secondPercent": 0,
+    "season": "",
     "priority": 0,
     "createdAt": "",
     "updatedAt": "",
@@ -228,6 +271,21 @@ def normalize_campaign(raw, existing=None):
     countdown = str(data.get("countdown") or "off").strip().lower()
     if countdown not in COUNTDOWN_MODES:
         countdown = "off"
+    status = str(data.get("status") or "").strip().lower()
+    if status not in ("draft", "live"):
+        status = ""
+    # The saved switch is authoritative when posted; otherwise the legacy
+    # `active` flag decides what the admin sees.
+    active = _bool(data.get("active"), True)
+    if status:
+        active = status == "live"
+    status = "live" if active else "draft"
+    duration = str(data.get("duration") or "open").strip().lower()
+    if duration not in DURATION_PRESETS:
+        duration = "open"
+    season = str(data.get("season") or "").strip().lower()
+    if season not in SEASON_IDS:
+        season = ""
 
     out = {
         "id": campaign_id,
@@ -250,7 +308,16 @@ def normalize_campaign(raw, existing=None):
         "endsAt": _iso(_parse_dt(data.get("endsAt"))) if _parse_dt(data.get("endsAt")) else "",
         "dailyStart": _hhmm(data.get("dailyStart"), "00:00"),
         "dailyEnd": _hhmm(data.get("dailyEnd"), "23:59"),
-        "active": _bool(data.get("active"), True),
+        "active": active,
+        "status": status,
+        "duration": duration,
+        "headline": _text(data.get("headline"), 160),
+        "pitch": _text(data.get("pitch"), 400),
+        # Opt-in, and only ever honoured for an urgency campaign (see
+        # campaign_state). Default OFF, so nothing sprints a clock by accident.
+        "showCountdown": _bool(data.get("showCountdown"), False),
+        "secondPercent": _int(data.get("secondPercent"), 0, 100),
+        "season": season,
         "priority": _int(data.get("priority"), -100, 100),
         "createdAt": str(data.get("createdAt") or now)[:40],
         "updatedAt": now,
@@ -334,8 +401,30 @@ def _persist(campaigns, actor=""):
     return True
 
 
+def _duration_ends_at(raw):
+    """Resolve a schedule preset into a real end date.
+
+    Runs only on SAVE (never on read), so "24h" means 24 hours from the moment
+    the owner saved it - reading the row later must not push the deadline
+    forward. A typed end date always wins over the preset.
+    """
+    if not isinstance(raw, dict):
+        return raw
+    duration = str(raw.get("duration") or "").strip().lower()
+    if duration not in DURATION_HOURS:
+        return raw
+    if str(raw.get("endsAt") or "").strip():
+        return raw
+    hours = DURATION_HOURS[duration]
+    start = _parse_dt(raw.get("startsAt")) or _utcnow()
+    patched = dict(raw)
+    patched["endsAt"] = _iso(start + datetime.timedelta(hours=hours))
+    return patched
+
+
 def save_campaign(raw, actor=""):
     """Insert or update one campaign. Returns the stored campaign."""
+    raw = _duration_ends_at(raw)
     campaigns = list_campaigns()
     existing = None
     wanted = _slug((raw or {}).get("id") if isinstance(raw, dict) else "", "")
@@ -392,6 +481,10 @@ def campaign_state(campaign, now=None):
     starts = _parse_dt(campaign.get("startsAt"))
     ends = _parse_dt(campaign.get("endsAt"))
     enabled = _bool(campaign.get("active"), True)
+    # Draft is authoritative: a campaign the owner has not switched ON is never
+    # live, even if a stale `active` flag from an older row says otherwise.
+    if str(campaign.get("status") or "").strip().lower() == "draft":
+        enabled = False
     live = enabled
     phase = "live" if enabled else "paused"
     if live and starts and now < starts:
@@ -416,13 +509,26 @@ def campaign_state(campaign, now=None):
     if countdown_target is not None:
         seconds = max(0, int((countdown_target - now).total_seconds()))
 
+    # The clock is OPT-IN and belongs only to an urgency campaign. Bulk
+    # discounts, seasonal presets, coupon codes and combos never get one: a
+    # countdown on a permanent quantity discount is a false deadline. The
+    # engine still reports the configured target (so the admin can see it),
+    # and `show` is the single switch the storefront obeys.
+    show = (bool(_bool(campaign.get("showCountdown"), False))
+            and str(campaign.get("type") or "") in COUNTDOWN_TYPES
+            and campaign.get("countdown") in ("datetime", "midnight")
+            and countdown_target is not None)
     return {
         "live": bool(live),
         "phase": phase,
         "countdown": {
             "mode": campaign.get("countdown") or "off",
+            "show": bool(show),
             "target": _iso(countdown_target) if countdown_target else "",
             "endsAt": _iso(countdown_end) if countdown_end else "",
+            # The math stays honest even when the badge is off (the admin
+            # list reads it); `show` is what the storefront obeys, so a draft
+            # or a non-urgency campaign never renders a clock.
             "secondsLeft": seconds,
             "dailyStart": campaign.get("dailyStart", "00:00"),
             "dailyEnd": campaign.get("dailyEnd", "23:59"),
@@ -445,6 +551,150 @@ def live_campaigns(now=None):
 
 # ------------------------------------------------------------------ public view
 EMPTY_COPY = "Thank you for shopping with us — no active deals right now"
+
+
+# --------------------------------------------------- auto-scanned bulk discounts
+def _read_json_key(key):
+    try:
+        rows = query("SELECT value FROM growth_settings WHERE key = ?", (key,))
+    except Exception:
+        return []
+    if not rows:
+        return []
+    raw = rows[0]["value"] if isinstance(rows[0], dict) else rows[0][0]
+    try:
+        decoded = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return []
+    return decoded if isinstance(decoded, dict) else []
+
+
+def _write_json_key(key, value, actor=""):
+    payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    execute("INSERT INTO growth_settings (key, value) VALUES (?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, payload))
+    try:
+        from supabase_store import client
+        c = client()
+        if c is not None:
+            c.table("growth_settings").upsert([{"key": key, "value": payload}]).execute()
+    except Exception as exc:                  # pragma: no cover - mirror only
+        print(f"[supabase] {key} mirror failed: {exc}")
+    if actor:
+        audit(actor, "deals.bulk.override", payload[:400], "")
+    return value
+
+
+def bulk_overrides():
+    """Admin overrides for the auto-scanned bulk list: {product_id: {...}}.
+
+    Auto-discovery stays the default; an override can PIN a product to the top
+    of the section, EXCLUDE it from the /deals listing (the discount itself
+    still applies at checkout), or give it the owner's own label. Stored in the
+    existing key/value table like every other growth setting - no migration.
+    """
+    out = {}
+    for pid, row in (_read_json_key(BULK_OVERRIDES_KEY) or {}).items():
+        if not isinstance(row, dict):
+            continue
+        out[str(pid)[:120]] = {
+            "pinned": _bool(row.get("pinned"), False),
+            "excluded": _bool(row.get("excluded"), False),
+            "label": _text(row.get("label"), 80),
+        }
+    return out
+
+
+def save_bulk_override(product_id, patch, actor=""):
+    """Merge one product's override. Passing all-false/blank clears it."""
+    pid = str(product_id or "").strip()[:120]
+    if not pid:
+        raise ValueError("a product id is required")
+    current = bulk_overrides()
+    row = current.get(pid, {"pinned": False, "excluded": False, "label": ""})
+    if isinstance(patch, dict):
+        if "pinned" in patch:
+            row["pinned"] = _bool(patch.get("pinned"), False)
+        if "excluded" in patch:
+            row["excluded"] = _bool(patch.get("excluded"), False)
+        if "label" in patch:
+            row["label"] = _text(patch.get("label"), 80)
+    if not (row["pinned"] or row["excluded"] or row["label"]):
+        current.pop(pid, None)
+    else:
+        current[pid] = row
+    _write_json_key(BULK_OVERRIDES_KEY, current, actor)
+    return {"id": pid, **row}
+
+
+def scan_bulk_discounts(products, limit=None):
+    """EVERY product already carrying its own tiered/bulk discount.
+
+    This is a live scan of the catalogue, not a hard-coded threshold: a product
+    configured 10+/10% and another 15+/10% both appear, each labelled with its
+    own rule. Variant-level rows are honoured too - a product whose variants
+    carry `bulkQty`/`bulkPercent` (some suppliers price per size) contributes
+    one row per variant, identified by `variant`.
+    """
+    overrides = bulk_overrides()
+    rows = []
+    for product in products or []:
+        if not isinstance(product, dict):
+            continue
+        if str(product.get("online")) in ("False", "0") or product.get("hidden"):
+            continue
+        pid = str(product.get("id") or "").strip()
+        if not pid:
+            continue
+        label_override = (overrides.get(pid) or {}).get("label") or ""
+        if (overrides.get(pid) or {}).get("excluded"):
+            continue
+
+        def add(qty, percent, variant="", name=""):
+            try:
+                qty_i, pct_i = int(qty or 0), int(percent or 0)
+            except (TypeError, ValueError):
+                return
+            if qty_i < 2 or pct_i <= 0:
+                return
+            # The catalogue's rule is EXCLUSIVE - "order more than bulkQty"
+            # (catalog.bulk_discount_for), so the first quantity that actually
+            # earns the discount is bulkQty + 1. The shelf states that honest
+            # number rather than promising a discount one piece early: a
+            # shopper who reads "11+ pcs" and adds eleven is charged the
+            # discount, which is the whole point of the label.
+            min_qty = qty_i + 1
+            auto = f"{min_qty}+ pcs → {pct_i}% off"
+            rows.append({
+                "id": pid,
+                "variant": str(variant or ""),
+                "name": str(name or product.get("name") or "")[:120],
+                "qty": qty_i,
+                "minQty": min_qty,
+                "percent": pct_i,
+                "autoLabel": auto,
+                "label": label_override or auto,
+                "customLabel": bool(label_override),
+                "pinned": bool((overrides.get(pid) or {}).get("pinned")),
+            })
+
+        add(product.get("bulkQty") or product.get("bulk_qty"),
+            product.get("bulkPercent") or product.get("bulk_percent"),
+            "", product.get("name") or "")
+        # per-variant tiers, when the catalogue carries them
+        variants = product.get("variants") or product.get("optionsStock") or []
+        if isinstance(variants, list):
+            for variant in variants:
+                if not isinstance(variant, dict):
+                    continue
+                add(variant.get("bulkQty") or variant.get("bulk_qty"),
+                    variant.get("bulkPercent") or variant.get("bulk_percent"),
+                    variant.get("label") or variant.get("name") or variant.get("color") or "",
+                    product.get("name") or "")
+
+    rows.sort(key=lambda r: (0 if r["pinned"] else 1, r["qty"], -r["percent"], r["name"]))
+    return rows[:limit] if limit else rows
 
 
 def _bulk_shelf(products, limit=8):
@@ -489,8 +739,67 @@ def _gift_shelf(products, limit=8):
     return [pid for score, pid in ranked if pid][:limit]
 
 
+def _growth_value(key, default=""):
+    try:
+        rows = query("SELECT value FROM growth_settings WHERE key = ?", (key,))
+    except Exception:
+        return default
+    if not rows:
+        return default
+    raw = rows[0]["value"] if isinstance(rows[0], dict) else rows[0][0]
+    return raw if raw is not None else default
+
+
+def active_season():
+    """The season the storefront is wearing right now (id + label + trim).
+
+    One row drives BOTH the home hero and the /deals header, so switching
+    seasons is a single admin click with no rebuild. "custom" carries the
+    owner's own label, accent and optional decor image.
+
+    It reads growth.settings() - not the raw table - so the shipped DEFAULT
+    (Christmas & New Year) applies on a shop that has never opened the
+    selector, exactly like every other growth setting.
+    """
+    preset = "off"
+    custom = {}
+    try:
+        import growth
+        current = growth.settings()
+        preset = str(current.get("seasonalDecor") or "off").strip().lower()
+        custom = current.get("seasonalCustom")
+        if isinstance(custom, str):
+            custom = json.loads(custom) if custom.strip().startswith("{") else {}
+    except Exception:
+        preset = str(_growth_value("seasonalDecor", "off") or "off").strip().lower()
+    labels = dict(SEASON_PRESETS)
+    if preset not in labels:
+        preset = "off"
+    custom = custom if isinstance(custom, dict) else {}
+    label = labels[preset]
+    accent = "#D4AF6A"
+    image = ""
+    if preset == "custom":
+        label = _text(custom.get("label"), 60) or "Custom occasion"
+        accent = _hex(custom.get("accent")) or "#D4AF6A"
+        image = _image(custom.get("image"))
+    return {
+        "id": preset,
+        "label": label,
+        "accent": accent,
+        "image": image,
+        "on": preset != "off",
+    }
+
+
+def _hex(raw):
+    text = str(raw or "").strip()
+    return text if re.match(r"^#[0-9A-Fa-f]{6}$", text) else ""
+
+
 def public_payload(products=None, now=None):
     """Everything /deals needs in one answer, including the empty state."""
+    season = active_season()
     campaigns = live_campaigns(now)
     campaigns = [{
         "id": c["id"],
@@ -512,7 +821,24 @@ def public_payload(products=None, now=None):
         "countdown": c["state"]["countdown"],
         "startsAt": c["startsAt"],
         "endsAt": c["endsAt"],
+        "status": c["status"],
+        "duration": c["duration"],
+        "headline": c["headline"],
+        "pitch": c["pitch"],
+        "showCountdown": bool(c["state"]["countdown"]["show"]),
+        "secondPercent": c["secondPercent"],
+        "season": c["season"],
+        # A campaign the owner tied to the season the shop is wearing right
+        # now gets the season slot: it is labelled with that season and sorts
+        # first, so a Christmas edit leads while Christmas is on and steps back
+        # the moment the vault switches. Nothing is re-saved to do this.
+        "seasonLinked": bool(season.get("on")
+                             and c["season"]
+                             and c["season"] == season.get("id")),
     } for c in campaigns]
+    if any(c["seasonLinked"] for c in campaigns):
+        campaigns.sort(key=lambda c: 0 if c["seasonLinked"] else 1)
+    bulk_rows = scan_bulk_discounts(products)
     return {
         "ok": True,
         "activeCount": len(campaigns),
@@ -527,10 +853,22 @@ def public_payload(products=None, now=None):
             "bulk": _bulk_shelf(products),
             "gifts": _gift_shelf(products),
         },
+        # The auto-scanned section: every product the catalogue already prices
+        # for quantity, each with ITS OWN rule. Never a hard-coded threshold,
+        # and never a claim the checkout would not honour.
+        "bulk": {
+            "heading": "Bulk Discounts",
+            "autoCount": len(bulk_rows),
+            "items": bulk_rows,
+        },
+        "season": season,
         "presets": {
             "types": [{"id": k, "label": v} for k, v in CAMPAIGN_TYPES.items()],
             "occasions": list(OCCASION_PRESETS),
             "countdownModes": list(COUNTDOWN_MODES),
+            "countdownTypes": list(COUNTDOWN_TYPES),
+            "durations": list(DURATION_PRESETS),
+            "seasons": [{"id": sid, "label": label} for sid, label in SEASON_PRESETS],
         },
     }
 
@@ -548,4 +886,9 @@ def admin_payload(products=None):
         "campaigns": rows,
         "presets": base["presets"],
         "emptyCopy": EMPTY_COPY,
+        # The scan the admin can pin / exclude / relabel (auto-discovery stays
+        # on: the list itself comes from the catalogue, not from this map).
+        "bulk": base["bulk"],
+        "bulkOverrides": bulk_overrides(),
+        "season": base["season"],
     }

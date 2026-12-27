@@ -133,10 +133,15 @@ const EMPTY_DEALS = {
     bulk: [{ id: "jau-001", qty: 15, percent: 10 }],
     gifts: ["jau-002", "jau-003"],
   },
+  bulk: { heading: "Bulk Discounts", autoCount: 0, items: [] },
+  season: { id: "off", label: "Off", accent: "#D4AF6A", image: "", on: false },
   presets: {
     types: [{ id: "flash", label: "Flash Sale" }],
     occasions: ["New Year", "Valentine", "Gifting"],
     countdownModes: ["off", "datetime", "midnight"],
+    countdownTypes: ["flash_sale", "midnight_sale", "bogo"],
+    durations: [{ id: "24h", label: "24 hours" }, { id: "7d", label: "7 days" }],
+    seasons: [{ id: "off", label: "Off" }, { id: "valentines", label: "Valentine's Day" }],
   },
 };
 
@@ -154,13 +159,34 @@ const LIVE_DEALS = {
     productIds: ["jau-001", "jau-002"],
     percent: 10, code: "JAURA10",
     tiers: [{ qty: 15, percent: 10, label: "15+ pcs → 10% off" }],
+    status: "live",
+    season: "valentines",
+    seasonLinked: true,
+    headline: "Forty-eight hours, house prices softened",
+    pitch: "Combo sets and midnight drops, while they last.",
+    // The clock is OPT-IN: this campaign asked for it, so it renders.
+    showCountdown: true,
     countdown: {
-      mode: "datetime",
+      mode: "datetime", show: true,
       target: new Date(Date.now() + 4 * 864e5).toISOString(),
       secondsLeft: 4 * 86400,
     },
     ctaLabel: "Browse All Products", ctaHref: "shop.html",
   }],
+  /* Two products that already carry their OWN tier rule (thresholds 10 and
+   * 15, which first pay out at 11 and 16 pieces). The
+   * listing must echo each product's exact rule, never one house threshold. */
+  bulk: {
+    heading: "Bulk Discounts",
+    autoCount: 2,
+    items: [
+      { id: "jau-001", variant: "", name: "Mini Milk Bag", qty: 10, minQty: 11, percent: 10,
+        autoLabel: "11+ pcs → 10% off", label: "11+ pcs → 10% off", customLabel: false, pinned: true },
+      { id: "jau-003", variant: "Cocoa", name: "Sold Out Tee", qty: 15, minQty: 16, percent: 12,
+        autoLabel: "16+ pcs → 12% off", label: "Wholesale — 16+ pcs", customLabel: true, pinned: false },
+    ],
+  },
+  season: { id: "valentines", label: "Valentine's Day", accent: "#D4AF6A", image: "", on: true },
   empty: EMPTY_DEALS.empty,
   fallback: EMPTY_DEALS.fallback,
   presets: EMPTY_DEALS.presets,
@@ -283,7 +309,62 @@ const text = (doc) => String(doc.body ? doc.body.textContent : "").replace(/\s+/
   check("live: the countdown is rendered", !!cd);
   check("live: the countdown counts days/hours/min/sec",
     /Days/.test(body) && /Hours/.test(body) && /Mins/.test(body) && /Secs/.test(body));
+  check("live: the badge wears the emerald skin", !!(cd && cd.classList.contains("deal-count--emerald")));
+  check("live: the clock shows four tabular cells",
+    (cd ? cd.querySelectorAll("[data-cd]").length : 0) === 4);
+  check("live: the owner's headline is on the card",
+    body.includes("Forty-eight hours, house prices softened"));
+  check("live: the owner's pitch is on the card",
+    body.includes("Combo sets and midnight drops"));
+  check("live: a season-linked campaign wears the season chip",
+    !!doc.querySelector("[data-deals-stack] .deal-badge--season"));
+
+  /* ---- the automatic bulk scan, shown live on the same page */
+  const bulkWrap = doc.querySelector("[data-deals-bulk]");
+  check("live: the bulk section is on the page", !!bulkWrap);
+  check("live: the bulk section is revealed when the scan finds rows", !!(bulkWrap && !bulkWrap.hidden));
+  const bulkRows = doc.querySelectorAll(".bulk-row");
+  check("live: every scanned product gets its own row", bulkRows.length === 2, bulkRows.length + " row(s)");
+  const tierText = Array.from(doc.querySelectorAll(".bulk-row__tier")).map((n) => n.textContent.trim());
+  check("live: each row states that product's own tier, never one fixed threshold",
+    tierText[0] === "11+ pcs → 10% off" && /^Wholesale — 16\+ pcs/.test(tierText[1] || ""),
+    tierText.join(" | "));
+  check("live: the pinned row is marked",
+    doc.querySelectorAll(".bulk-row.is-pinned").length === 1);
+  const bulkAdd = doc.querySelector(".bulk-row .bulk-row__add");
+  check("live: an in-stock bulk row can add to cart", !!(bulkAdd && !bulkAdd.disabled));
+  check("live: a sold-out bulk row cannot be added",
+    doc.querySelectorAll(".bulk-row .bulk-row__add[disabled]").length === 1);
+  check("live: the bulk section never carries a countdown",
+    !bulkWrap || !bulkWrap.querySelector("[data-countdown], .deal-count"));
+
+  /* ---- the season trim the vault pushed down */
+  const seasonWrap = doc.querySelector("[data-deals-season]");
+  check("live: the /deals header carries the active season", !!(seasonWrap && !seasonWrap.hidden));
+  check("live: the season header names the season",
+    !!seasonWrap && seasonWrap.textContent.includes("Valentine's Day"));
   check("live: the CTA points at the shop", !!doc.querySelector("[data-deals-stack] a[href='shop.html']"));
+  dom.window.close();
+}
+
+/* ------------------------------- 2b. no opt-in means no badge, ever */
+{
+  const quiet = JSON.parse(JSON.stringify(LIVE_DEALS));
+  quiet.campaigns[0].showCountdown = false;
+  quiet.campaigns[0].countdown.show = false;
+  quiet.bulk = EMPTY_DEALS.bulk;
+  quiet.season = EMPTY_DEALS.season;
+  const dom = await boot(quiet);
+  const doc = dom.window.document;
+  const body = doc.body.textContent;
+  check("opt-in: a live campaign without the toggle paints no clock",
+    doc.querySelectorAll(".deal-count").length === 0);
+  check("opt-in: no days/hours cells leak into the copy",
+    !/\bDays\b/.test(body) && !/\bSecs\b/.test(body));
+  check("opt-in: an empty scan keeps the bulk section out of the way",
+    !!doc.querySelector("[data-deals-bulk]") && doc.querySelector("[data-deals-bulk]").hidden);
+  check("opt-in: season off keeps the /deals header clean",
+    !!doc.querySelector("[data-deals-season]") && doc.querySelector("[data-deals-season]").hidden);
   dom.window.close();
 }
 

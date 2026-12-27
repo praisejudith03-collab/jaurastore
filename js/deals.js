@@ -96,9 +96,13 @@
   function pad(n) { return (n < 10 ? "0" : "") + n; }
 
   function countdownHTML(cd) {
-    if (!cd || !cd.mode || cd.mode === "off") return "";
+    // Opt-in only: the server sets `show` for an urgency campaign whose owner
+    // switched the clock on. A permanent bulk tier or a seasonal preset can
+    // never carry one, so this returns nothing for them.
+    if (!cd || !cd.show || !cd.mode || cd.mode === "off") return "";
+    if (Number(cd.secondsLeft || 0) <= 0) return "";
     return '' +
-      '<div class="deal-count" data-deal-countdown data-target="' + esc(cd.target || "") + '" data-seconds="' + Number(cd.secondsLeft || 0) + '">' +
+      '<div class="deal-count deal-count--emerald" data-deal-countdown data-target="' + esc(cd.target || "") + '" data-seconds="' + Number(cd.secondsLeft || 0) + '">' +
         '<div class="deal-count__cells">' +
           '<span class="deal-count__cell"><b data-cd="d">00</b><i>Days</i></span>' +
           '<span class="deal-count__cell"><b data-cd="h">00</b><i>Hours</i></span>' +
@@ -130,6 +134,12 @@
       };
       set("d", d); set("h", h); set("m", m); set("s", s);
       box.classList.toggle("is-done", left <= 0);
+      // A finished clock is never left sitting at 00:00:00 — it leaves.
+      if (left <= 0) {
+        box.hidden = true;
+        box.setAttribute("aria-hidden", "true");
+        if (box.parentNode) box.parentNode.removeChild(box);
+      }
     });
   }
 
@@ -222,8 +232,16 @@
               (badge ? '<span class="deal-badge">' + esc(badge) + '</span>' : "") +
               (percent ? '<span class="deal-badge deal-badge--off">' + esc(percent) + '% off</span>' : "") +
               (campaign.code ? '<span class="deal-badge deal-badge--code">Code ' + esc(campaign.code) + '</span>' : "") +
+              // A campaign the owner tied to the season the shop is wearing:
+              // the season slot, labelled so it reads as part of the edit.
+              (campaign.seasonLinked
+                ? '<span class="deal-badge deal-badge--season">' + esc((state.payload && state.payload.season && state.payload.season.label) || "Season edit") + '</span>'
+                : "") +
             '</div>' +
             '<h2 class="serif-title deal-card__title">' + esc(campaign.title || "Deal") + '</h2>' +
+            // The owner's own editorial voice, when they wrote one.
+            (campaign.headline ? '<p class="deal-card__headline">' + esc(campaign.headline) + '</p>' : "") +
+            (campaign.pitch ? '<p class="deal-card__pitch">' + esc(campaign.pitch) + '</p>' : "") +
             (campaign.subtitle ? '<p class="deal-card__sub">' + esc(campaign.subtitle) + '</p>' : "") +
             (campaign.description ? '<p class="deal-card__desc">' + esc(campaign.description) + '</p>' : "") +
             countdownHTML(campaign.countdown) +
@@ -393,6 +411,97 @@
     startShelfScroll(host);
   }
 
+  /* -------------------------------------------------- auto-scanned bulk list
+   * Every product the catalogue ALREADY prices for quantity, each with its own
+   * configured rule ("10+ pcs: 10% off", "15+ pcs: 10% off"). The scan runs on
+   * the server (deals.scan_bulk_discounts); this only renders what came back,
+   * so no threshold is ever hard-coded in the browser.
+   */
+  function savingText(product, percent) {
+    var JA = JAorNull();
+    if (!JA) return "";
+    var cur = "NGN";
+    var price = 0;
+    try {
+      cur = JA.displayCur ? JA.displayCur(product) : (JA.currency ? JA.currency() : "NGN");
+      price = JA.priceOf ? Number(JA.priceOf(product, cur)) : Number(product.priceNgn || 0);
+    } catch (e) { price = Number(product.priceNgn || 0); }
+    if (!(price > 0) || !(percent > 0)) return "";
+    var save = Math.round(price * percent / 100);
+    if (!(save > 0)) return "";
+    var money = JA.money ? JA.money(save, cur) : String(save);
+    return "Save " + money + " per piece";
+  }
+
+  function bulkSection() {
+    var host = $("[data-deals-bulk]");
+    if (!host) return;
+    var JA = JAorNull();
+    var bulk = (state.payload && state.payload.bulk) || null;
+    var items = (bulk && bulk.items) || [];
+    if (!JA || !items.length) {
+      host.innerHTML = "";
+      host.hidden = true;
+      return;
+    }
+    var rows = items.map(function (row) {
+      var product = productById(row.id);
+      if (!product) return "";
+      var photo = photoOf(product);
+      var save = savingText(product, row.percent);
+      var soldOut = stockOf(product) <= 0;
+      return '' +
+        '<article class="bulk-row' + (row.pinned ? " is-pinned" : "") + '" data-bulk-id="' + esc(row.id) + '">' +
+          '<a class="bulk-row__media" href="' + esc(productUrl(product)) + '" aria-label="' + esc(product.name || "") + '">' +
+            (photo ? photoHTML(photo, product.name) : "") +
+            (row.pinned ? '<span class="bulk-row__pin">' + tx("deals.pinned", {}) + '</span>' : "") +
+          '</a>' +
+          '<div class="bulk-row__body">' +
+            '<h3 class="bulk-row__name"><a href="' + esc(productUrl(product)) + '">' + esc(product.name || "") + '</a></h3>' +
+            '<p class="bulk-row__tier">' + esc(row.label) + (row.variant ? ' <em>· ' + esc(row.variant) + '</em>' : '') + '</p>' +
+            (save ? '<p class="bulk-row__save">' + esc(save) + '</p>' : '') +
+            '<div class="bulk-row__price">' + priceHTML(product) + '</div>' +
+          '</div>' +
+          '<button type="button" class="add-mini bulk-row__add" data-add="' + esc(row.id) + '"' + (soldOut ? " disabled" : "") + '>' +
+            (soldOut ? (JA.t ? JA.t("card.oos") : "Out of stock") : (JA.t ? JA.t("card.add") : "Add to Cart")) +
+          '</button>' +
+        '</article>';
+    }).filter(Boolean).join("");
+    if (!rows) { host.innerHTML = ""; host.hidden = true; return; }
+    host.hidden = false;
+    host.innerHTML = '' +
+      '<div class="deals-bulk__head">' +
+        '<div><p class="kicker">Automatic catalogue scan</p>' +
+          '<h2 class="serif-title">' + esc(bulk.heading || "Bulk Discounts") + '</h2></div>' +
+        '<span class="deals-bulk__count">' + items.length + ' live rule' + (items.length === 1 ? "" : "s") + '</span>' +
+      '</div>' +
+      '<div class="deals-bulk__list">' + rows + '</div>';
+  }
+
+  /* ------------------------------------------------------------ season trim
+   * The Season Preset Vault paints the same preset on the home hero (store.js)
+   * and on this header: one admin switch, two surfaces, no rebuild.
+   */
+  function paintSeason(host) {
+    var box = host || $("[data-deals-season]");
+    if (!box) return;
+    var season = (state.payload && state.payload.season) || null;
+    if (!season || !season.on || season.id === "off") {
+      box.innerHTML = "";
+      box.hidden = true;
+      document.documentElement.classList.remove("has-season");
+      return;
+    }
+    box.hidden = false;
+    box.style.setProperty("--season-accent", season.accent || "#D4AF6A");
+    var kicker = season.id === "custom" ? "Season" : "Season edit";
+    box.innerHTML = '' +
+      (season.image
+        ? '<img class="deals-season__img" src="' + esc(season.image) + '" alt="" loading="lazy" decoding="async" />'
+        : '<span class="deals-season__spray" aria-hidden="true"></span>') +
+      '<p class="deals-season__label"><span class="deals-season__kicker">' + esc(kicker) + '</span>' + esc(season.label) + '</p>';
+  }
+
   function startShelfScroll(host) {
     $$(".deals-shelf-rail", host).forEach(function (rail) {
       if (rail.__jaAuto) return;
@@ -441,9 +550,12 @@
 
   function paintAll() {
     headline();
+    paintSeason();
     paintChips();
     paintStack();
+    bulkSection();
     shelf();
+    startCountdown();
   }
 
   function loadProducts() {

@@ -5,19 +5,19 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
-TOKEN = "263"
+TOKEN = "265"
 ASSETS = {
     "css/style.css": "9081142774f9a6b513b31bb819fed915bcef94cd3ae324fe4b7890093badd861",
-    "css/atelier.css": "557fd2a5a21ef48e4b304e8f221d4c3406f2b47545f25cd60e49836c511789c3",
-    "js/deals.js": "abf48139b4fe9ddbee8beecd6a45a26c81a10e743f4b6eb3ebb339c1563511d7",
-    "css/fonts.css": "780d25283d58caf8f37ee17e7f6f6647fe6573f822251ba3f40d827902dc7ac0",
-    "js/store.js": "5422f94c41d3f81a477a80ed0f5be8219bdf7541ea9b7249a179baa9f65e418c",
-    "js/app.js": "702ff53e510abac5d4930ce4be9922cacaace4e80d56ec4a2f6062bd9b50557e",
-    "js/admin.js": "4d4d97dda19cc8d8a4c28f6868d9781a734348944b3f78c0e99bd3391efd19a9",
-    "js/i18n.js": "bf8dd96e02ba1a5785ba68fc02cdfa9fc035f00aff36098030167f17a43356bb",
+    "css/atelier.css": "379101f8ccac6a058e3fe9d15174e586bb75513bed199dfc573e824a48b828b0",
+    "js/deals.js": "ca9c796d02520ea9f4407486d88b30bf2b4688676d158f2d964244d46ad8adb4",
+    "css/fonts.css": "443229e8d32c95112bf7af36e5433d450c39cfa47ce4717a4525737da16401bc",
+    "js/store.js": "a23066c806e13a8aab334947885554021bcfb097d62955d50a3e229db21f5adb",
+    "js/app.js": "40423a58aa8f2320d84420ddd5bf83e1aa40c39c62bd4bf9bc872b8b80c19375",
+    "js/admin.js": "ea19ebe237955379418fbe0ff18a60ee4c84252f6742b2765b0c1cdb7ec87710",
+    "js/i18n.js": "97d4352f536562734a11a28a3fb9f6bc80bcade66cf737d624eb8195d573ac05",
     "js/net.js": "4789deba96beb84abac450096adf8a2df61a5c5b83bf31951b11b7af40109779",
     "js/accounting.js": "126107e5a755933e2f3455999ba4d97e1e45c7f47e7d2a08c2a7b9f90e3bd809",
-    "sw.js": "26ce206a17e909589f1c552a9122f45f21b05d8c090b8164dfa489bf02c5764f",
+    "sw.js": "0bf706d7aa07b028b341bf38c28cf5e61d272345b11e0c1991eff57250a4586e",
 }
 
 def _refs(text):

@@ -100,6 +100,8 @@ EXPECTED_ADMIN_ROUTES = {
     # countdown). /deals itself is public; these four are the campaign manager.
     ("GET", "/api/admin/deals"), ("POST", "/api/admin/deals"),
     ("POST", "/api/admin/deals/save"), ("POST", "/api/admin/deals/delete"),
+    # the auto-scan's pin / exclude / custom-label overrides
+    ("POST", "/api/admin/deals/bulk"),
     ("GET", "/api/admin/featured-products"), ("POST", "/api/admin/featured-products"),
     ("GET", "/api/admin/live"),
     ("GET", "/api/admin/needs-attention"),

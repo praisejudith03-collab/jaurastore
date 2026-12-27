@@ -1050,6 +1050,33 @@ def admin_deals_save():
                        _deals_public_products()).items() if k != "ok"})
 
 
+@api.post("/admin/deals/bulk")
+@authmod.require_admin
+@sec.require_csrf
+def admin_deals_bulk_override():
+    """Pin / exclude / relabel ONE auto-scanned bulk product.
+
+    The scan itself stays automatic: this only adjusts how the product is
+    presented on /deals. `{id: "", reset: true}` is not needed - posting a
+    row with pinned/excluded false and a blank label clears the override.
+    """
+    data = request.get_json(silent=True) or {}
+    product_id = str(data.get("id") or "").strip()
+    if not product_id:
+        return jsonify(ok=False, error="A product id is required."), 400
+    patch = {k: data[k] for k in ("pinned", "excluded", "label") if k in data}
+    try:
+        row = deals_mod.save_bulk_override(product_id, patch, authmod.current_admin())
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    except Exception as exc:                  # pragma: no cover - defensive
+        print(f"[deals] bulk override failed: {exc}")
+        return jsonify(ok=False, error="Could not save that override."), 500
+    payload = deals_mod.admin_payload(_deals_public_products())
+    return jsonify(ok=True, override=row, message="Bulk listing updated.",
+                   **{k: v for k, v in payload.items() if k != "ok"})
+
+
 @api.post("/admin/deals/delete")
 @authmod.require_admin
 @sec.require_csrf
@@ -8060,6 +8087,17 @@ def site_config():
         # "christmas_new_year"; switching it to "off" strips every piece on
         # the next page load - nothing is baked into the HTML or the CSS.
         site["seasonalDecor"] = str(_growth.get("seasonalDecor") or "off")
+        # The Season Preset Vault: the custom dressing plus the catalogue of
+        # presets, so the storefront can label the trim and the admin can list
+        # the vault without a second request.
+        _custom = _growth.get("seasonalCustom")
+        site["seasonalCustom"] = _custom if isinstance(_custom, dict) else {}
+        try:
+            import growth as _g
+            site["seasonPresets"] = [{"id": sid, "label": label}
+                                     for sid, label in _g.SEASONAL_LABELS.items()]
+        except Exception:
+            site["seasonPresets"] = []
         # Global / store-wide BULK TIERS ARE GONE (owner directive
         # 2026-12-10): a product is discounted for quantity ONLY from its own
         # bulkQty + bulkPercent. The key is still served as an empty list so

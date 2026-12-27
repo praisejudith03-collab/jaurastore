@@ -3403,8 +3403,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=263";
-        const FLYER = "images/brand/logo-emblem.png?v=263";
+        const LOGO = "images/brand/logo-emblem.png?v=265";
+        const FLYER = "images/brand/logo-emblem.png?v=265";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3487,24 +3487,51 @@ const JA = (() => {
    */
   const SEASONAL_PRESET = "christmas_new_year";
 
+  /* The Season Preset Vault. Each entry is a MATERIAL treatment in the house
+   * palette (pine, brushed brass, silk, champagne hairline) - never clip-art,
+   * never a mascot. One id is stored in growth_settings.seasonalDecor, so
+   * switching seasons is a single admin click with nothing to rebuild. */
+  const SEASON_VAULT = {
+    christmas_new_year: { label: "Christmas & New Year", trim: "pine", bell: true, snow: true },
+    valentines: { label: "Valentine's Day", trim: "hearts", bell: false, snow: false },
+    easter: { label: "Easter", trim: "blossom", bell: false, snow: false },
+    mothers_day: { label: "Mother's Day", trim: "laurel", bell: false, snow: false },
+    fathers_day: { label: "Father's Day", trim: "laurel-deep", bell: false, snow: false },
+    childrens_day: { label: "Children's Day", trim: "confetti", bell: false, snow: false },
+    boyfriends_day: { label: "Boyfriend's Day / National Gifting", trim: "ribbon", bell: false, snow: false },
+    harmattan: { label: "Harmattan / Dry Season Edit", trim: "grass", bell: false, snow: false },
+    independence: { label: "Nigeria & Benin Independence", trim: "chevron", bell: false, snow: false },
+    black_friday: { label: "Black Friday / Year-End Clearance", trim: "cocoa", bell: false, snow: false },
+    custom: { label: "Custom occasion", trim: "custom", bell: false, snow: false },
+  };
+
   function seasonalDecor() {
     const raw = _siteConfig ? _siteConfig.seasonalDecor : "";
-    const value = String(raw == null ? "" : raw).trim();
-    // No server answer yet (or this browser cached an older row): stay OFF
-    // rather than guess and half-dress the shop.
-    return value || "off";
+    const value = String(raw == null ? "" : raw).trim().toLowerCase();
+    if (!value) return "off";
+    return value === "off" ? "off" : (SEASON_VAULT[value] ? value : "off");
   }
 
-  /* One conifer bough, mirrored per side. Needle pairs are generated from a
-   * single spine so the silhouette is botanical (widest in the middle,
-   * tapering to the tip) instead of a repeated sticker. */
+  function seasonCustom() {
+    const raw = _siteConfig && _siteConfig.seasonalCustom;
+    const box = raw && typeof raw === "object" ? raw : {};
+    return {
+      label: String(box.label || "").slice(0, 60),
+      accent: /^#[0-9A-Fa-f]{6}$/.test(String(box.accent || "")) ? box.accent : "#D4AF6A",
+      image: String(box.image || ""),
+    };
+  }
+
+  /* One conifer bough, mirrored per side (Christmas & New Year). Needle pairs
+   * are generated from a single spine, so the silhouette is botanical - widest
+   * in the middle, tapering to the tip - rather than a repeated sticker. */
   function pineBoughSVG() {
     const needles = [];
     const steps = 13;
     for (let i = 0; i < steps; i += 1) {
-      const t = i / (steps - 1);
-      const y = 10 + t * 300;
-      const half = 18 + Math.sin(t * Math.PI) * 58;
+      const t2 = i / (steps - 1);
+      const y = 10 + t2 * 300;
+      const half = 18 + Math.sin(t2 * Math.PI) * 58;
       [-1, 1].forEach((dir) => {
         needles.push(`<path d="M54 ${y.toFixed(1)}q${(dir * half * 0.5).toFixed(1)} ${(-half * 0.34).toFixed(1)} ${(dir * half).toFixed(1)} ${(half * 0.1).toFixed(1)}"/>`);
         needles.push(`<path d="M54 ${y.toFixed(1)}q${(dir * half * 0.62).toFixed(1)} ${(half * 0.02).toFixed(1)} ${(dir * half * 1.02).toFixed(1)} ${(half * 0.34).toFixed(1)}"/>`);
@@ -3519,8 +3546,7 @@ const JA = (() => {
     </svg>`;
   }
 
-  /* A brushed-brass bell with a clapper and a hairline cord. `id` keeps the
-   * gradient unique when the hero and the shop plaque are on the same page. */
+  /* A brushed-brass bell with a clapper and a hairline cord. */
   function brassBellSVG(id) {
     const gid = "ja-bell-g-" + (id || "x");
     return `<svg viewBox="0 0 64 74" aria-hidden="true" focusable="false">
@@ -3537,47 +3563,149 @@ const JA = (() => {
     </svg>`;
   }
 
-  // Soft, deterministic snow: 22 flakes, each with its own lane, size, drift
-  // and delay. They live inside the hero's clipped frame, never the viewport.
+  /* The same 22-flake snow, clipped inside whatever holds it. */
   function snowHTML(count) {
     const n = count || 22;
     let out = "";
     for (let i = 0; i < n; i += 1) {
-      const lane = ((i * 37) % 97) + 1.5;              // %
-      const size = 0.5 + ((i * 13) % 9) / 10;          // 0.5 - 1.4
-      const dur = 9 + ((i * 7) % 11);                  // 9 - 19s
-      const delay = -(((i * 31) % 19));                // negative = already falling
-      const sway = ((i % 5) - 2) * 6;                  // px of horizontal drift
+      const lane = ((i * 37) % 97) + 1.5;
+      const size = 0.5 + ((i * 13) % 9) / 10;
+      const dur = 9 + ((i * 7) % 11);
+      const delay = -(((i * 31) % 19));
+      const sway = ((i % 5) - 2) * 6;
       out += `<i style="--x:${lane.toFixed(1)}%;--s:${size.toFixed(2)};--d:${dur}s;--dl:${delay}s;--sway:${sway}px"></i>`;
     }
     return out;
   }
 
-  function heroDecorHTML() {
-    return `<div class="ja-season ja-season--hero" data-ja-season aria-hidden="true">
-      <span class="ja-pine ja-pine--left">${pineBoughSVG()}</span>
-      <span class="ja-pine ja-pine--right">${pineBoughSVG()}</span>
-      <span class="ja-bell"><span class="ja-bell__cord"></span><span class="ja-bell__swing">${brassBellSVG("hero")}</span></span>
-      <span class="ja-snow">${snowHTML(22)}</span>
+  /* Every non-Christmas season's side trim: a tall, slim column of line-art in
+   * the house materials. Drawn from a loop so the density is even and the
+   * silhouette stays editorial rather than decorative clutter. */
+  function seasonTrimSVG(kind, accent) {
+    const gold = accent || "#D4AF6A";
+    const terra = "#9E4728";
+    const cocoa = "#6E321D";
+    const sand = "#C9A25E";
+    let body = "";
+    if (kind === "hearts") {
+      for (let i = 0; i < 5; i += 1) {
+        const y = 40 + i * 56;
+        const s = 0.75 + (i % 3) * 0.18;
+        body += `<g transform="translate(${24 + (i % 2) * 26} ${y}) scale(${s.toFixed(2)})">
+          <path d="M0 18c-10-9-16-14-16-22a9 9 0 0 1 16-5 9 9 0 0 1 16 5c0 8-6 13-16 22z"
+                fill="none" stroke="${i % 2 ? gold : terra}" stroke-width="1.6"/>
+        </g>`;
+      }
+    } else if (kind === "blossom") {
+      body += `<path d="M28 8c8 70 2 150-6 236" fill="none" stroke="${cocoa}" stroke-width="2.6" stroke-linecap="round" opacity=".7"/>`;
+      for (let i = 0; i < 16; i += 1) {
+        const y = 24 + i * 15;
+        const x = 26 + Math.sin(i * 0.9) * 20;
+        body += `<circle cx="${x.toFixed(1)}" cy="${y}" r="${(2.4 + (i % 3)).toFixed(1)}" fill="${i % 3 ? gold : sand}" opacity=".9"/>`;
+      }
+    } else if (kind === "laurel" || kind === "laurel-deep") {
+      const leaf = kind === "laurel" ? gold : cocoa;
+      body += `<path d="M30 6c10 78 4 160-4 244" fill="none" stroke="${leaf}" stroke-width="2" opacity=".55"/>`;
+      for (let i = 0; i < 14; i += 1) {
+        const y = 18 + i * 17;
+        const dir = i % 2 ? 1 : -1;
+        body += `<path d="M${30 + dir * 2} ${y}q${dir * 26} -8 ${dir * 40} 6q${-dir * 22} 12 ${-dir * 40} -6z"
+                      fill="${leaf}" opacity="${(0.2 + (i % 4) * 0.12).toFixed(2)}"/>`;
+      }
+    } else if (kind === "confetti") {
+      for (let i = 0; i < 26; i += 1) {
+        const x = 12 + ((i * 37) % 60);
+        const y = 16 + ((i * 53) % 290);
+        const rot = (i * 47) % 180;
+        const fill = [gold, terra, sand][i % 3];
+        body += `<rect x="${x}" y="${y}" width="5" height="2.4" rx="1.2" fill="${fill}" opacity=".85"
+                        transform="rotate(${rot} ${x + 2.5} ${y + 1.2})"/>`;
+      }
+    } else if (kind === "ribbon") {
+      body += `<path d="M14 12c40 40-8 78 26 118s-6 78 30 118" fill="none" stroke="${terra}" stroke-width="7" opacity=".22"/>
+               <path d="M14 12c40 40-8 78 26 118s-6 78 30 118" fill="none" stroke="${gold}" stroke-width="1.4"/>`;
+      body += `<circle cx="26" cy="126" r="7" fill="none" stroke="${gold}" stroke-width="1.4"/>`;
+    } else if (kind === "grass") {
+      for (let i = 0; i < 18; i += 1) {
+        const x = 8 + i * 3.4;
+        const lean = ((i % 5) - 2) * 9;
+        body += `<path d="M${x.toFixed(1)} 320q${lean} -120 ${(lean * 1.6).toFixed(1)} -250" fill="none"
+                       stroke="${i % 3 ? sand : cocoa}" stroke-width="1.3" opacity="${(0.35 + (i % 4) * 0.12).toFixed(2)}"/>`;
+      }
+      body += `<path d="M6 300h52" stroke="${gold}" stroke-width="1" opacity=".7"/>`;
+    } else if (kind === "chevron") {
+      for (let i = 0; i < 9; i += 1) {
+        const y = 24 + i * 33;
+        body += `<path d="M12 ${y}l20 14 20-14" fill="none" stroke="${i % 2 ? gold : terra}" stroke-width="1.6" opacity=".85"/>`;
+      }
+    } else if (kind === "cocoa") {
+      for (let i = 0; i < 7; i += 1) {
+        const x = 14 + i * 6;
+        body += `<path d="M${x} 8v300" stroke="${i % 2 ? "#3E2418" : cocoa}" stroke-width="${i % 3 ? 1 : 2}" opacity=".55"/>`;
+      }
+      body += `<path d="M20 8v300M32 8v300" stroke="${gold}" stroke-width=".9" opacity=".8"/>`;
+    } else {
+      // custom: a champagne hairline with the owner's own accent bead
+      body += `<path d="M30 10v300" stroke="${gold}" stroke-width="1.2" opacity=".8"/>`;
+      for (let i = 0; i < 8; i += 1) {
+        body += `<circle cx="30" cy="${30 + i * 36}" r="4" fill="${accent || gold}" opacity=".85"/>`;
+      }
+    }
+    return `<svg viewBox="0 0 64 330" aria-hidden="true" focusable="false">${body}</svg>`;
+  }
+
+  function seasonInfo(preset) {
+    const spec = SEASON_VAULT[preset] || SEASON_VAULT.christmas_new_year;
+    const custom = seasonCustom();
+    return {
+      preset,
+      label: preset === "custom" && custom.label ? custom.label : spec.label,
+      accent: preset === "custom" ? custom.accent : "#D4AF6A",
+      image: preset === "custom" ? custom.image : "",
+      trim: spec.trim,
+      bell: !!spec.bell,
+      snow: !!spec.snow,
+    };
+  }
+
+  function heroDecorHTML(info) {
+    const trim = info.trim === "pine"
+      ? `<span class="ja-pine ja-pine--left">${pineBoughSVG()}</span><span class="ja-pine ja-pine--right">${pineBoughSVG()}</span>`
+      : `<span class="ja-trim ja-trim--left" style="--season-accent:${info.accent}">${seasonTrimSVG(info.trim, info.accent)}</span>`
+        + `<span class="ja-trim ja-trim--right" style="--season-accent:${info.accent}">${seasonTrimSVG(info.trim, info.accent)}</span>`;
+    return `<div class="ja-season ja-season--hero" data-ja-season data-season="${info.preset}" aria-hidden="true" style="--season-accent:${info.accent}">
+      ${info.image ? `<img class="ja-season__photo" src="${info.image}" alt="" loading="lazy" decoding="async" />` : ""}
+      ${trim}
+      ${info.bell ? `<span class="ja-bell"><span class="ja-bell__cord"></span><span class="ja-bell__swing">${brassBellSVG("hero")}</span></span>` : ""}
+      <span class="ja-season__label">${info.label}</span>
+      ${info.snow ? `<span class="ja-snow">${snowHTML(22)}</span>` : ""}
     </div>`;
   }
 
   function paintSeasonalDecor() {
-    const on = seasonalDecor() === SEASONAL_PRESET;
+    const preset = seasonalDecor();
+    const on = preset !== "off";
+    const info = on ? seasonInfo(preset) : null;
     try {
       document.documentElement.classList.toggle("has-season", on);
       if (document.body) document.body.classList.toggle("has-season", on);
+      if (document.documentElement && info) {
+        document.documentElement.setAttribute("data-season", info.preset);
+        document.documentElement.style.setProperty("--season-accent", info.accent);
+      } else if (document.documentElement) {
+        document.documentElement.removeAttribute("data-season");
+        document.documentElement.style.removeProperty("--season-accent");
+      }
     } catch (e) {}
-    // The plaque's ribbon/bell/snow are pure CSS under .has-season, so the OFF
-    // switch removes them instantly; the hero pieces are nodes and are
-    // removed here rather than merely hidden.
+    // Removing a season removes its nodes rather than merely hiding them: a
+    // shopper on a slow phone must not download the previous season's art.
     document.querySelectorAll("[data-ja-season]").forEach((node) => {
-      if (!on) node.remove();
+      if (!on || node.getAttribute("data-season") !== info.preset) node.remove();
     });
     if (!on) return;
     const hero = document.querySelector(".home-hero-static");
     if (hero && !hero.querySelector("[data-ja-season]")) {
-      hero.insertAdjacentHTML("beforeend", heroDecorHTML());
+      hero.insertAdjacentHTML("beforeend", heroDecorHTML(info));
     }
   }
 
@@ -3665,6 +3793,13 @@ const JA = (() => {
     } catch (e) { /* offline cache only - never blocks the live values */ }
     paintConvBanner();
     paintSocialLinks();
+    // The vault itself, so the admin selector is server-driven: a season added
+    // to growth.SEASONAL_LABELS reaches the form with no JS edit.
+    try {
+      if (Array.isArray(site.seasonPresets) && site.seasonPresets.length) {
+        window.JA_SEASON_PRESETS = site.seasonPresets.map((row) => [row.id, row.label]);
+      }
+    } catch (e) {}
     // Seasonal décor follows the same server row: on for the configured
     // preset, off (and stripped) for "off".
     try { paintSeasonalDecor(); } catch (e) {}
@@ -3739,7 +3874,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=263" srcset="images/brand/logo-emblem.png?v=263 1400w" sizes="170px" alt="Jaura Store" />
+          <img src="images/brand/logo-emblem.png?v=265" srcset="images/brand/logo-emblem.png?v=265 1400w" sizes="170px" alt="Jaura Store" />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -4039,7 +4174,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=263" srcset="images/brand/logo-emblem.png?v=263 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=265" srcset="images/brand/logo-emblem.png?v=265 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
           <p class="foot-waybill">${tx("footer.waybill")}</p>
         </div>
@@ -4171,7 +4306,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=263", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=265", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4205,7 +4340,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=263";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=265";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4264,7 +4399,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=263");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=265");
     document.title = title;
     [
       ["name", "description", description],
