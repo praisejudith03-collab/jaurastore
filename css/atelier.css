@@ -1781,3 +1781,21 @@ body.has-season .shop-greeting__snow { display: block; }
   .ja-bell__swing, .shop-greeting__bell-swing, .shop-greeting__plaque { animation: none !important; }
   .ja-snow, .shop-greeting__snow { display: none !important; }
 }
+
+/* The shop's owner-uploaded wordmark strip stays as texture BEHIND the
+   welcome plaque, trimmed to an editorial band instead of a tall banner. */
+body[data-page="shop"] .shop-banner {
+  max-height: 104px;
+  overflow: hidden;
+  border-radius: 14px;
+  margin: 2px 0 6px;
+  border: 1px solid rgba(212, 175, 106, 0.45);
+}
+body[data-page="shop"] .shop-banner img {
+  width: 100%;
+  height: 104px;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  filter: saturate(0.92) contrast(0.98);
+}
