@@ -1023,16 +1023,26 @@ def verify_sync(reference_id="", *, settings=None):
 
 
 def _spreadsheet_id(currency):
+    """Which workbook a single-order sync writes to.
+
+    The owner's connected workbook always wins. When a saved connection carries
+    no per-currency id, the sync falls back to the ledger workbook the owner
+    already uses (``GOOGLE_LEDGER_SPREADSHEET_ID``, else the pinned active
+    ledger) and NEVER creates one: confirming an order must not add a workbook
+    to her Drive. Creating ledgers stays an explicit action of the connect step
+    (``ensure_ledgers``), never a side effect of a sync - owner directive
+    2026-12-27, "keep my existing sheet, create nothing".
+    """
+    currency = _currency(currency)
     credentials = _valid_credentials(_load_credentials())
-    sheet = (credentials.get("sheets") or {}).get(_currency(currency)) or {}
-    spreadsheet_id = str(sheet.get("id") or "")
+    sheet = (credentials.get("sheets") or {}).get(currency) or {}
+    spreadsheet_id = str(sheet.get("id") or "").strip()
     if not spreadsheet_id:
-        ensure_ledgers()
-        credentials = _valid_credentials(_load_credentials())
-        sheet = (credentials.get("sheets") or {}).get(_currency(currency)) or {}
-        spreadsheet_id = str(sheet.get("id") or "")
+        spreadsheet_id = active_ledger_spreadsheet_id()
     if not spreadsheet_id:
-        raise GoogleSheetsError("The Google accounting spreadsheet is not ready yet.")
+        raise GoogleSheetsError(
+            "Google is connected, but no ledger workbook is selected. Nothing "
+            "was created - choose the sheet in Admin -> Settings -> Google Sheets.")
     return spreadsheet_id
 
 

@@ -1,5 +1,6 @@
 """Offline tests for the Google Sheets accounting boundary and calculations."""
 import datetime as dt
+import json
 import os
 import sys
 import urllib.parse
@@ -403,3 +404,59 @@ def test_order_line_upsert_never_duplicates_a_line(monkeypatch):
     lines = [row for row in store[google_sheets.ORDER_LINES_TAB][1:]
              if str(row[1]) == "JA-DUP-1" and str(row[2]) == "line-01"]
     assert len(lines) == 1
+
+
+def _fake_connection(monkeypatch, sheets=None):
+    """A saved Google connection whose tokens are already valid."""
+    credentials = {"accessToken": "token", "refreshToken": "refresh",
+                   "expiresAt": 10 ** 12, "email": "owner@example.com",
+                   "sheets": sheets or {}}
+    monkeypatch.setattr(google_sheets, "_load_credentials",
+                        lambda: json.loads(json.dumps(credentials)))
+    return credentials
+
+
+def test_a_single_order_sync_never_creates_a_workbook(monkeypatch):
+    """Confirming an order must never add a spreadsheet to the owner's Drive.
+
+    A connection that carries no per-currency id used to fall through to
+    ``ensure_ledgers()``, which POSTs ``/spreadsheets`` and creates a brand new
+    "Jaura Store — Naira Ledger". The owner already has her own workbook
+    connected and asked for it to stay exactly as it is, so the sync now falls
+    back to that workbook and creates nothing.
+    """
+    _fake_connection(monkeypatch)
+    created = []
+    reads = []
+
+    def google_request(method, url, body=None):
+        if method == "POST" and url.rstrip("/").endswith("/spreadsheets"):
+            created.append(body)
+            raise AssertionError("the sync tried to create a workbook")
+        reads.append((method, url))
+        if method == "GET":
+            return {"valueRanges": [{"values": [google_sheets._headers("NGN")]}]}
+        return {}
+
+    monkeypatch.setattr(google_sheets, "_google_request", google_request)
+    monkeypatch.setattr(google_sheets, "ensure_ledgers",
+                        lambda: pytest.fail("the sync must not create ledgers"))
+
+    order = {"id": "JA-NOSHEET", "status": "confirmed", "total": 10_000,
+             "currency": "NGN", "at": "2026-12-27T09:00:00Z",
+             "payload": {"customer": {"name": "Ama"},
+                         "items": [{"id": "wix-001", "name": "Power bank", "qty": 1}]}}
+    assert google_sheets.sync_order(order) is True
+    assert created == []
+    target = google_sheets.active_ledger_spreadsheet_id()
+    assert any(target in url for _, url in reads), (
+        "the sync must write to the workbook the owner already uses")
+
+
+def test_the_owners_connected_workbook_wins_over_the_pinned_ledger(monkeypatch):
+    _fake_connection(monkeypatch, sheets={"NGN": {"id": "owner-own-sheet"}})
+    monkeypatch.setattr(google_sheets, "ensure_ledgers",
+                        lambda: pytest.fail("a saved id needs no ledger creation"))
+    assert google_sheets._spreadsheet_id("NGN") == "owner-own-sheet"
+    # The untouched currency falls back to her active ledger, not a new file.
+    assert google_sheets._spreadsheet_id("CFA") == google_sheets.active_ledger_spreadsheet_id()
