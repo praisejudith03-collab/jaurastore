@@ -3627,7 +3627,7 @@ body[data-page="home"] .just-in-grid,
 }
 
 /* v45 — just in 3-col, categories slide, lavender chrome, nude waves, red sale */
-:root { --lav: #ccb1ed; --lav-deep: #ae85e2; }
+:root { --lav: #9E4728; --lav-deep: #7F3620; }
 html, body, body.au-shop { background: #edd2b4 !important; }
 #site-header, #site-footer, .wrap, .hero-slim, .lux-reel, .how-bar, .section-tight,
 .shop-page, .ck-hero, #admin-root, .admin-login, .admin-shell {
@@ -3640,17 +3640,17 @@ html, body, body.au-shop { background: #edd2b4 !important; }
 .search-chips button.is-on,
 .cat-pill.is-on,
 .shop-chips .filter-link.is-on {
-  background: #ccb1ed !important;
+  background: #9E4728 !important;
   color: #ffffff !important;
-  border-color: #ccb1ed !important;
+  border-color: #9E4728 !important;
 }
 .btn, .welcome-cta, .mini-go {
-  background: #ccb1ed !important;
-  border-color: #ccb1ed !important;
+  background: #9E4728 !important;
+  border-color: #9E4728 !important;
   color: #ffffff !important;
 }
-.btn-line, .btn-ghost { background: #ffffff !important; color: #613f83 !important; border-color: #ccb1ed !important; }
-.add-mini:hover { background: #ccb1ed !important; color: #ffffff !important; border-color: #ccb1ed !important; }
+.btn-line, .btn-ghost { background: #ffffff !important; color: #7B3A1F !important; border-color: #9E4728 !important; }
+.add-mini:hover { background: #9E4728 !important; color: #ffffff !important; border-color: #9E4728 !important; }
 
 /* Just in = 12 products, 3 in a row, not sliding */
 body[data-page="home"] .just-in-grid,
@@ -3904,7 +3904,7 @@ a.btn.lux-explore,
   height: 16px;
   margin-top: -6px;
   border-radius: 2px;
-  background: #ccb1ed;
+  background: #9E4728;
   border: 0;
 }
 .filt-range input[type=range]::-moz-range-thumb {
@@ -3912,7 +3912,7 @@ a.btn.lux-explore,
   width: 16px;
   height: 16px;
   border-radius: 2px;
-  background: #ccb1ed;
+  background: #9E4728;
   border: 0;
 }
 .filt-price-row {
@@ -4145,7 +4145,7 @@ body[data-page="home"] .just-in-grid,
 .admin-h { font-size: 14px; letter-spacing: 0.12em; text-transform: uppercase; margin: 22px 0 10px; }
 .an-bars { display: flex; align-items: flex-end; gap: 8px; height: 160px; padding: 8px 0 4px; }
 .an-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
-.an-bar { width: 100%; max-width: 36px; background: #ccb1ed; border-radius: 6px 6px 0 0; min-height: 4px; }
+.an-bar { width: 100%; max-width: 36px; background: #9E4728; border-radius: 6px 6px 0 0; min-height: 4px; }
 .an-col span { font-size: 10px; color: #887562; }
 .an-col em { font-style: normal; font-size: 11px; font-weight: 600; }
 .an-log { list-style: none; font-size: 13px; color: #665748; }
@@ -4571,8 +4571,8 @@ body[data-page="home"] .cat-slide {
 }
 .shop-banner-inner { display: none !important; }
 .cat-pill.is-on {
-  background: #ccb1ed !important;
-  border-color: #ccb1ed !important;
+  background: #9E4728 !important;
+  border-color: #9E4728 !important;
   color: #ffffff !important;
 }
 .btn.lux-explore { background: #111111 !important; border-color: #111111 !important; color: #ffffff !important; }
@@ -4581,7 +4581,7 @@ body[data-page="home"] .cat-slide {
 .menu-toggle { display: grid !important; place-items: center; }
 .lang-switch button.is-on,
 .currency-switch button.is-on {
-  background: #ccb1ed !important;
+  background: #9E4728 !important;
   color: #ffffff !important;
 }
 .icon-btn svg {
@@ -4601,8 +4601,8 @@ body.au-shop { background: #efe4d7 !important; }
   object-fit: cover !important;
 }
 .cat-pill.is-on {
-  background: #ccb1ed !important;
-  border-color: #ccb1ed !important;
+  background: #9E4728 !important;
+  border-color: #9E4728 !important;
   color: #ffffff !important;
 }
 body.au-shop .product-grid {
@@ -8818,6 +8818,11 @@ body.flash-sale-on .conv-bar { background: #3d1218; color: #ffe9d6; }
 .supplier-alert-banner-main em { font-style: normal; font-weight: 700; font-size: 13px; white-space: nowrap; }
 .adx-badge.is-supplier { background: #b07a12; color: #fff; }
 .adx-badge.is-muted { background: #e9e2d8; color: #6c6157; }
+/* `.adx-badge` sets display: inline-grid, and an author rule beats the user
+   agent's `[hidden] { display: none }`. Without this line the red "0" stayed
+   on the Orders dock and the supplier badge kept a bubble when there was
+   nothing to count (owner directive 2026-12-27: no fake numbers). */
+.adx-badge[hidden] { display: none !important; }
 .supplier-alert-filters {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   margin: 12px 0; padding: 0;
@@ -9470,7 +9475,7 @@ body:not([data-page="admin"]):not([data-page="accounting"]) :focus-visible {
   margin-top: 14px; padding: 14px 16px; border-radius: 16px;
   background: var(--cream); border: 1px solid var(--blush-deep);
 }
-.mn-waiting.is-clear { background: #f3f7f1; border-color: #d9e6d4; }
+.mn-waiting.is-clear { background: #FBF6EC; border-color: #E4D6BE; }
 .mn-waiting h3, .mn-section h3 { margin: 0 0 6px; font-family: var(--serif); font-size: 19px; font-weight: 600; color: var(--espresso); }
 .mn-waiting p { margin: 0; font-size: 13px; color: var(--ink); }
 .mn-wait-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
@@ -9602,3 +9607,18 @@ body.mn-sheet-open { overflow: hidden; }
   display: inline-block; margin-top: 4px; font-style: normal; font-size: 12px;
   font-weight: 600; color: var(--terra-deep);
 }
+
+/* Past-order import review: cost provenance and duplicate rows, at a glance. */
+.aa-csv-costs { margin: 6px 0 4px; font-size: 12.5px; color: var(--ink); }
+.aa-csv-dup { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--terra-soft); font-size: 12.5px; }
+.aa-csv-dup.is-ok { background: #eef5ec; color: var(--money-ok); }
+.aa-csv-dup.is-off { background: #fdeeeb; color: var(--oos-deep); }
+.aa-csv-more { margin: 6px 0 0; font-size: 12px; color: var(--taupe); }
+.aa-cost-tag {
+  display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px;
+  font-style: normal; font-size: 11px; font-weight: 600; vertical-align: 1px;
+}
+.aa-cost-tag.is-est { background: #fdf1dc; color: #8a5a12; }
+.aa-cost-tag.is-missing { background: #fdeeeb; color: var(--oos-deep); }
+.aa-cost-tag.is-dup { background: #efe7dd; color: #6b4a33; }
+.aa-csv-prev-table tr.is-dup td { opacity: .65; }

@@ -5070,6 +5070,14 @@ def admin_accounting_import_historical():
 
     result = importer.import_rows(headers, rows, rate=rate,
                                   default_currency=default_currency)
+    wanted = [order for group in (result["ngn"], result["cfa"])
+              for order, _ in group]
+    dup_ids, dup_fps, dup_problem = _import_duplicates(wanted, importer)
+    duplicate_ids = dup_ids | dup_fps
+    cost_counts = {"sheet": 0, "estimated": 0, "missing": 0}
+    for _order, info in (result["ngn"] + result["cfa"]):
+        key = info.get("costSource") or "missing"
+        cost_counts[key] = cost_counts.get(key, 0) + 1
     payload = {
         "ok": True,
         "dryRun": not confirm,
@@ -5083,30 +5091,34 @@ def admin_accounting_import_historical():
                      for oid, warning in result["warnings"]][:50],
         "mapping": {field: str((result["headers"] or [""])[index:index + 1] or [""])[1:-1]
                     for field, index in (result["mapping"] or {}).items()},
-        "preview": [_preview_row(order, info) for order, info
-                    in (result["ngn"] + result["cfa"])[:12]],
+        "preview": [_preview_row(order, info, str(order.get("id")) in duplicate_ids)
+                    for order, info in (result["ngn"] + result["cfa"])[:12]],
+        # What the owner is about to bring in, by cost provenance.
+        "costs": cost_counts,
+        "duplicates": sorted(duplicate_ids),
+        "duplicateCount": len(duplicate_ids),
+        "duplicateCheck": "unavailable" if dup_problem else "ok",
+        "duplicateProblem": dup_problem,
     }
 
     if not confirm:
         payload["message"] = (
-            f"Dry run: {payload['rows']} order(s) would be staged. "
-            f"Review, then run again with confirm to write.")
+            f"Dry run: {payload['rows']} order(s) would be staged"
+            + (f", {payload['duplicateCount']} of them already in the shop "
+               f"(they will be skipped)" if payload["duplicateCount"] else "")
+            + ". Review, then run again with confirm to write.")
         return jsonify(**payload)
 
     from config import Config
     if not (Config.SUPABASE_URL and Config.SUPABASE_SERVICE_ROLE_KEY):
         return jsonify(ok=False, error=("Supabase is not configured, so "
                                         "nothing can be staged.")), 503
-    wanted = [order for group in (result["ngn"], result["cfa"])
-              for order, _ in group]
-    try:
-        already = importer.existing_ids([order["id"] for order in wanted])
-    except Exception as exc:
-        print(f"[accounting-import] existing-id check failed: {type(exc).__name__}: {str(exc)[:180]}")
+    if dup_problem:
+        # Never write rows while we cannot prove they are not already there.
         return jsonify(ok=False, error=(
-            "Could not check for duplicate order IDs, so no historical rows "
-            "were staged. Check the database connection and retry.")), 503
-    fresh = [order for order in wanted if order["id"] not in already]
+            "Could not check for duplicate historical orders, so nothing was "
+            "staged. " + dup_problem)), 503
+    fresh = [order for order in wanted if order["id"] not in duplicate_ids]
     try:
         stage_result = importer.stage_orders_resilient(fresh)
     except Exception as exc:
@@ -5139,8 +5151,14 @@ def admin_accounting_import_historical():
     return jsonify(**payload)
 
 
-def _preview_row(order, info):
-    """One compact, human-readable row for the import report."""
+def _preview_row(order, info, duplicate=False):
+    """One compact, human-readable row for the import report.
+
+    The owner reads this BEFORE anything is written, so it carries the three
+    things that decide whether the import is honest: the sale, the supplier
+    cost (and whether that cost came from the sheet or was estimated), and
+    whether the same sale is already in the shop.
+    """
     return {
         "id": order.get("id"),
         "date": str(info.get("date") or "")[:10],
@@ -5152,7 +5170,53 @@ def _preview_row(order, info):
         "supplierCostNgn": info.get("supplierCostNgn") or 0,
         "supplierCostCfa": info.get("supplierCostCfa") or 0,
         "transport": info.get("transport") or 0,
+        # "sheet" = read from the file, "estimated" = a real known cost from
+        # the catalogue used to fill a blank one, "missing" = no cost at all
+        # (the order waits in Money instead of showing a fake 100% margin).
+        "costSource": info.get("costSource") or "missing",
+        "costEstimated": bool(info.get("costEstimated")),
+        "duplicate": bool(duplicate),
+        "warnings": [str(w) for w in (info.get("warnings") or [])][:6],
     }
+
+
+def _import_duplicates(wanted, importer):
+    """Which staged orders are already in the shop, by id AND by content.
+
+    Returns ``(duplicate_ids, duplicate_fingerprints, problem)``. ``problem``
+    is a human sentence when the store could not be read - the caller must
+    say so instead of reporting "no duplicates" it cannot prove.
+    """
+    ids = sorted({str(order.get("id") or "") for order in wanted if order.get("id")})
+    if not ids:
+        return set(), set(), ""
+    from config import Config
+    if not (Config.SUPABASE_URL and Config.SUPABASE_SERVICE_ROLE_KEY):
+        # Nothing can be staged without the store, and guessing "no
+        # duplicates" from an unreachable store is exactly the false green
+        # this check exists to prevent.
+        return set(), set(), ("the orders store is not configured on this "
+                              "server, so duplicates cannot be checked")
+    problems = []
+    dup_ids, dup_fps = set(), set()
+    try:
+        dup_ids = {str(x) for x in importer.existing_ids(ids)}
+    except Exception as exc:                     # database not reachable
+        problems.append(f"order ids ({type(exc).__name__}: {str(exc)[:120]})")
+    try:
+        known_fps = importer.existing_fingerprints()
+        dup_fps = {str(order.get("id")) for order in wanted
+                   if importer.fingerprint_for_payload(
+                       json.loads(order.get("payload") or "{}")) in known_fps}
+    except Exception as exc:                     # same
+        problems.append(f"order contents ({type(exc).__name__}: {str(exc)[:120]})")
+    problem = ""
+    if problems:
+        problem = ("Duplicate check could not run for "
+                   + " and ".join(problems)
+                   + ". Nothing is claimed about duplicates; do not confirm "
+                     "until the store can be read.")
+    return dup_ids, dup_fps, problem
 
 
 @api.post("/admin/accounting/expenses")
@@ -10069,6 +10133,18 @@ def admin_backup_now():
 # Sheet on their own. Everything below is the server half of that.
 # =============================================================================
 
+def _no_store(resp):
+    """Attach the strict no-cache contract to an admin JSON answer.
+
+    ``sec.NO_STORE`` is a Cache-Control *value*. Returning it as the second
+    half of ``jsonify(...), sec.NO_STORE`` puts that string in the HTTP status
+    slot, which makes the response invalid on the wire (the browser's fetch
+    never resolves) - so it belongs in a header and only in a header.
+    """
+    resp.headers["Cache-Control"] = sec.NO_STORE
+    return resp
+
+
 def _money_orders():
     """Every stored order, newest first - the profit engine's input."""
     try:
@@ -10137,7 +10213,7 @@ def admin_home():
     except Exception as exc:                # pragma: no cover - defensive
         sheets = {"configured": False, "connected": False,
                   "message": f"Google Sheets status unavailable: {exc}"}
-    return jsonify(ok=True, home=card, sheets=sheets), sec.NO_STORE
+    return _no_store(jsonify(ok=True, home=card, sheets=sheets))
 
 
 @api.get("/admin/money")
@@ -10158,8 +10234,8 @@ def admin_money():
     except Exception as exc:                # pragma: no cover - defensive
         sheets = {"configured": False, "connected": False,
                   "message": f"Google Sheets status unavailable: {exc}"}
-    return jsonify(ok=True, money=report, expenses=in_period,
-                   sheets=sheets), sec.NO_STORE
+    return _no_store(jsonify(ok=True, money=report, expenses=in_period,
+                             sheets=sheets))
 
 
 def _bounds(report):
@@ -10176,11 +10252,12 @@ def admin_money_archive():
     orders = _money_orders()
     expenses = _money_expenses()
     batches = _money_batches()
-    return jsonify(ok=True, archive=profit_mod.archive_summary(
-        batches, expenses, orders), batches=batches,
+    return _no_store(jsonify(
+        ok=True, archive=profit_mod.archive_summary(batches, expenses, orders),
+        batches=batches,
         legacyExpenses=[row for row in expenses
                         if str(row.get("kind") or "").lower()
-                        in profit_mod.LEGACY_EXPENSE_TYPES]), sec.NO_STORE
+                        in profit_mod.LEGACY_EXPENSE_TYPES]))
 
 
 def _expense_repaint():

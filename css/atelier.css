@@ -350,6 +350,13 @@ body[data-page="home"] .bstack-card__copy .price {
   font-size: 17px;
   margin-top: 2px;
 }
+/* The active price on the dark hero card must stay cream. `.price .now` is
+   recoloured to deep terracotta for cream cards, and a child rule beats the
+   inherited colour - so without this line the price on the dark card was dark
+   brown on dark brown (unreadable on a phone). */
+body[data-page="home"] .bstack-card__copy .price .now,
+body[data-page="home"] .bstack-body .price .now,
+body[data-page="home"] .bstack-card__copy .price .was { color: #FFF1D8 !important; }
 body[data-page="home"] .bstack-card__copy .price s { color: #FFC9B4 !important; }
 body[data-page="home"] .bstack-card__copy .add-mini {
   margin-top: 10px;

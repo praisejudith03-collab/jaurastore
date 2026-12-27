@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=269" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=274" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -7002,7 +7002,7 @@ function paintDesk(tab = "home") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=269" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=274" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -7436,7 +7436,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=269", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=274", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
@@ -8639,7 +8639,10 @@ function bindSiteBranding() {
 // is what the browser shows while the portal picks the tab. Deep links keep
 // working exactly as before via ?desk=/?tab= - a path only ever ADDS a way in.
 const ADMIN_PATH_DESKS = {
-  "": "analytics", analytics: "analytics", products: "products",
+  // The portal opens on Home - today's sales, profit, new orders and what is
+  // left to deliver - because that is the page the owner opens on her phone.
+  // Traffic is still one tap away and keeps its own deep link.
+  "": "home", analytics: "analytics", products: "products",
   orders: "orders", sales: "sales", marketing: "marketing",
   "marketing/broadcast": "marketing", categories: "categories",
   delivery: "delivery", settings: "settings", account: "account",
@@ -8647,7 +8650,7 @@ const ADMIN_PATH_DESKS = {
 
 function adminPathDesk(pathname) {
   const raw = String(pathname || "").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, "");
-  if (raw === "admin.html" || raw === "admin") return "analytics";
+  if (raw === "admin.html" || raw === "admin") return "home";
   if (!raw.startsWith("admin")) return "";
   return ADMIN_PATH_DESKS[raw.slice("admin".length).replace(/^\/+/, "")] || "";
 }
@@ -8783,7 +8786,7 @@ async function bootAdmin() {
   const ok = await JA.isAdmin();
   if (ok) {
     const desk = applyAdminDeepLink();
-    paintDesk(TAB_TITLES[desk] ? desk : "analytics");
+    paintDesk(TAB_TITLES[desk] ? desk : "home");
     if (/\/admin\/marketing\/broadcast\/?$/.test(window.location.pathname || "")) {
       // Straight to the hub, the section the URL names.
       try { document.getElementById("mk-hub-card")?.scrollIntoView({ block: "start" }); } catch (e) {}

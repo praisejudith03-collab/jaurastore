@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -861,6 +862,36 @@ def build_order(row, headers, mapping, *, rate, default_currency="NGN",
         row_qty = total_quantity(items, row_qty)
     if not items:
         warnings.append("no items column (quantity defaults to 1)")
+    # A past order whose sheet has no supplier cost is NOT free stock. The
+    # import says where the number came from, and an estimate is only taken
+    # from a REAL known cost (an owner-typed product/variant cost or a supplier
+    # price the watchdog actually saw) - never from a percentage guess. With
+    # no known cost the order keeps cost 0 and shows up in Money's
+    # "waiting for a supplier cost", which is the truth.
+    cost_estimated = False
+    estimated_cost_ngn = 0
+    if supplier_cost_ngn <= 0:
+        try:
+            known = accounting.supplier_cost_source(items)
+            defaults = accounting.saved_supplier_defaults(items)
+            default_amount = accounting.amount(defaults.get("costNgn"))
+            if known in ("product", "watchdog") and default_amount > 0:
+                estimated_cost_ngn = int(default_amount)
+                cost_estimated = True
+                supplier_cost_ngn = estimated_cost_ngn
+                warnings.append(
+                    "supplier cost estimated from the catalogue "
+                    f"({estimated_cost_ngn:,} NGN) - review it")
+        except Exception:
+            estimated_cost_ngn = 0
+    if supplier_cost_ngn <= 0:
+        cost_source_flag = "missing"
+        warnings.append("no supplier cost in the sheet (left out of net profit "
+                        "until you add it)")
+    elif cost_estimated:
+        cost_source_flag = "estimated"
+    else:
+        cost_source_flag = "sheet"
 
     # --- dates -------------------------------------------------------------
     raw_date = cell(row, mapping, "date")
@@ -898,12 +929,22 @@ def build_order(row, headers, mapping, *, rate, default_currency="NGN",
     snapshot["deliveryExpense"] = accounting.amount(transport)
     snapshot["deliveryExpenseNgn"] = accounting.amount(transport_ngn)
     snapshot["notes"] = notes[:NOTE_MAX]
+    # Where this row's supplier cost came from. The profit engine counts an
+    # "estimated" cost but labels it; a "missing" one keeps the order in
+    # "Cost needed" instead of pretending it earned a 100% margin.
+    snapshot["supplierCostSource"] = ("import-estimated" if cost_estimated
+                                      else ("sheet" if supplier_cost_ngn > 0
+                                            else "missing"))
+    snapshot["costEstimated"] = bool(cost_estimated)
+    snapshot["costSuggestedNgn"] = int(estimated_cost_ngn or 0)
 
+    fingerprint_key = fingerprint(currency, date, customer, revenue, items)
     payload = {
         "id": order_id,
         "currency": currency,
         "total": revenue,
         "at": date,
+        "importFingerprint": fingerprint_key,
         "customer": {"name": customer, "phone": phone, "email": email,
                      "country": country, "city": city, "zone": zone,
                      "address": cell(row, mapping, "location")},
@@ -944,6 +985,11 @@ def build_order(row, headers, mapping, *, rate, default_currency="NGN",
             supplier_cost_ngn, rate),
         "transport": transport, "quantity": item_quantity,
         "warnings": warnings,
+        # The review table shows these: a cost read from the sheet, a cost we
+        # ESTIMATED (and said so), or no cost at all ("cost needed" in Money).
+        "costSource": cost_source_flag,
+        "costEstimated": cost_estimated,
+        "fingerprint": fingerprint_key,
     }
     return order, info
 
@@ -1090,6 +1136,77 @@ def existing_ids(order_ids):
         for row in response.data or []:
             if row.get("id"):
                 found.add(str(row["id"]))
+    return found
+
+
+def fingerprint(currency, date, customer, revenue, items):
+    """A stable content key for one historical order.
+
+    The order id alone cannot stop a duplicate: a sheet with no id column is
+    numbered ``HIST-00001...`` in row order, so the same file dropped in again
+    with one extra row at the top would renumber every row and sail past an
+    id-only check. This key is built from what the order IS - currency, date,
+    customer, amount and the items - so the same sale is recognised however the
+    rows are ordered or numbered.
+    """
+    parts = [
+        str(currency or "").upper().strip(),
+        str(date or "")[:10],
+        re.sub(r"\s+", " ", str(customer or "")).strip().casefold(),
+        str(int(accounting.amount(revenue))),
+        ";".join(
+            f"{int(accounting.amount(item.get('qty')) or 0)}x"
+            f"{re.sub(r' +', ' ', str(item.get('name') or '')).strip().casefold()}"
+            for item in (items or []) if isinstance(item, dict)),
+    ]
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def fingerprint_for_payload(payload):
+    """The fingerprint of an already-stored order payload (or "")."""
+    if not isinstance(payload, dict):
+        return ""
+    stored = str(payload.get("importFingerprint") or "").strip()
+    if stored:
+        return stored
+    if str(payload.get("importSource") or "") != "historical-import":
+        return ""
+    return fingerprint(payload.get("currency"), payload.get("at"),
+                       (payload.get("customer") or {}).get("name"),
+                       payload.get("total"), payload.get("items"))
+
+
+def existing_fingerprints():
+    """Fingerprints of the historical orders already in the orders store.
+
+    Read page by page from the same Supabase table the staging writes to, so
+    "import this file once" is enforced against what the shop actually holds.
+    """
+    from supabase_store import client
+    sb = client()
+    if sb is None:
+        raise RuntimeError("Supabase client could not be initialised.")
+    found = set()
+    page = 0
+    while True:
+        response = (sb.table("orders").select("id,payload")
+                    .eq("source", "historical-import")
+                    .range(page * 500, page * 500 + 499).execute())
+        rows = response.data or []
+        if not rows:
+            break
+        for row in rows:
+            raw = row.get("payload")
+            try:
+                payload = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            except ValueError:
+                payload = {}
+            key = fingerprint_for_payload(payload)
+            if key:
+                found.add(key)
+        if len(rows) < 500:
+            break
+        page += 1
     return found
 
 

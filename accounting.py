@@ -516,6 +516,29 @@ def editable_amount(value):
     return validated_amount(value)
 
 
+def mark_typed_supplier_cost(snapshot):
+    """A supplier cost the owner typed IS a cost - say so on the snapshot.
+
+    Staging can only ever guess: ``ratio`` (a percentage of the retail price)
+    or ``none`` (nothing known). ``profit.order_record`` deliberately throws
+    those away, because a guess is not an invoice. The old code kept the stale
+    label after a real figure was typed in Money, so the engine kept discarding
+    the cost: the order sat in "Cost needed" for ever and the money actually
+    spent never reached net profit. Once a real amount exists, the origin is
+    the owner's own entry, and the guess/suggestion is cleared.
+    """
+    if not isinstance(snapshot, dict):
+        return snapshot
+    total = amount(snapshot.get("supplierCostNgn"))
+    snapshot["costEstimated"] = False
+    if total > 0:
+        snapshot["supplierCostSource"] = "invoice"
+        snapshot.pop("costSuggestedNgn", None)
+    else:
+        snapshot["supplierCostSource"] = "none"
+    return snapshot
+
+
 def apply_supplier_fields(snapshot, order, values, *, sale=None):
     """Apply an accounting edit onto a snapshot and return ``(snapshot, error)``.
 
@@ -593,6 +616,9 @@ def apply_supplier_fields(snapshot, order, values, *, sale=None):
 
     snapshot.setdefault("discount", 0)
     snapshot.setdefault("discountPercent", 0.0)
+    if any(key in values for key in ("supplierCostNgn", "supplierUnitPriceNgn",
+                                     "supplierQty")):
+        mark_typed_supplier_cost(snapshot)
     return snapshot, ""
 
 
@@ -947,6 +973,8 @@ def apply_line_items(snapshot, order, values):
         (line.get("supplierLink") for line in lines if line.get("supplierLink")), "")
     snapshot["discountPercent"] = float(percent_from_discount(
         snapshot["saleAmount"], snapshot.get("discount")))
+    # Per-line costs typed by the owner are invoices too, not guesses.
+    mark_typed_supplier_cost(snapshot)
     return snapshot, ""
 
 

@@ -1152,15 +1152,43 @@
       }
       if (!confirm) {
         csvState.dryRun = data;
-        let html2 = `<p><strong>${data.rows} row(s)</strong> parsed · <span style="color:#0a7f2b">${data.ngnCount} NGN</span> · <span style="color:#7d47bd">${data.cfaCount} FCFA</span>`;
+        // The owner reviews this BEFORE anything is written (round 3), so the
+        // table carries the supplier cost and says whether that cost came from
+        // the file or was estimated. "Missing" is a real answer, not a blank.
+        const costs = data.costs || {};
+        const money2 = (v, cur) => `${cur === "CFA" ? "CFA " : "₦ "}${Number(v || 0).toLocaleString("en-US")}`;
+        const costCell = (row) => {
+          const cur = row.currency === "CFA" ? "CFA" : "NGN";
+          const amount = cur === "CFA" ? row.supplierCostCfa : row.supplierCostNgn;
+          const flag = row.costSource === "estimated"
+            ? `<em class="aa-cost-tag is-est">estimated</em>`
+            : row.costSource === "missing"
+              ? `<em class="aa-cost-tag is-missing">cost needed</em>`
+              : "";
+          return `${amount ? money2(amount, cur) : "—"} ${flag}`;
+        };
+        let html2 = `<p><strong>${data.rows} row(s)</strong> parsed · <span style="color:#0a7f2b">${data.ngnCount} NGN</span> · <span style="color:#8c663c">${data.cfaCount} FCFA</span>`;
         if ((data.skipped || []).length) html2 += ` · ${data.skipped.length} skipped`;
         html2 += `</p>`;
+        html2 += `<p class="aa-csv-costs">Supplier cost: <strong>${costs.sheet || 0}</strong> from the sheet · `
+          + `<strong>${costs.estimated || 0}</strong> estimated (marked) · `
+          + `<strong>${costs.missing || 0}</strong> missing (left out of net profit until you add it)</p>`;
+        if (data.duplicateCheck === "unavailable") {
+          html2 += `<p class="aa-csv-dup is-off" role="alert"><strong>Duplicate check unavailable.</strong> ${html(data.duplicateProblem || "")} Nothing will be staged until it can be checked.</p>`;
+        } else if (data.duplicateCount) {
+          html2 += `<p class="aa-csv-dup"><strong>${data.duplicateCount} of these order(s) are already in the shop</strong> — they will be skipped, never imported twice.</p>`;
+        } else {
+          html2 += `<p class="aa-csv-dup is-ok">No duplicate: none of these sales is in the shop yet.</p>`;
+        }
         if ((data.preview || []).length) {
-          html2 += "<table class=\"aa-csv-prev-table\"><thead><tr><th>Date</th><th>Customer</th><th>Cur</th><th>Location</th><th>Revenue</th></tr></thead><tbody>";
+          html2 += "<table class=\"aa-csv-prev-table\"><thead><tr><th>Date</th><th>Customer</th><th>Cur</th><th>Location</th><th>Revenue</th><th>Supplier cost</th></tr></thead><tbody>";
           for (const row of data.preview.slice(0, 8)) {
-            html2 += `<tr><td>${html(String(row.date || "").slice(0,10))}</td><td>${html(row.customer || "")}</td><td>${html(row.currency || "")}</td><td>${html(row.location || "")}</td><td>${html(String(row.revenue || 0))}</td></tr>`;
+            html2 += `<tr class="${row.duplicate ? "is-dup" : ""}"><td>${html(String(row.date || "").slice(0,10))}</td><td>${html(row.customer || "")}</td><td>${html(row.currency || "")}</td><td>${html(row.location || "")}</td><td>${html(String(row.revenue || 0))}</td><td>${costCell(row)}${row.duplicate ? ` <em class="aa-cost-tag is-dup">already imported</em>` : ""}</td></tr>`;
           }
           html2 += "</tbody></table>";
+          if (data.rows > data.preview.length) {
+            html2 += `<p class="aa-csv-more">Showing the first ${data.preview.length} of ${data.rows} rows.</p>`;
+          }
         }
         if (preview) { preview.innerHTML = html2; preview.hidden = false; }
         setCsvStatus(data.message || `Dry run OK: ${data.rows} row(s) ready to stage.`);

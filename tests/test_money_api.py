@@ -375,3 +375,52 @@ def test_archive_is_read_only_and_labels_legacy_rows(admin):
     assert "note" in body["archive"]
     assert set(body["archive"]["currencies"]) == {"NGN", "CFA"}
     assert "Money counts your orders and expenses" in body["archive"]["note"]
+
+
+def test_home_and_money_are_real_http_200s_and_never_cached(admin):
+    """The Home and Money answers must be valid HTTP, not just valid JSON.
+
+    These three routes once returned ``jsonify(...), sec.NO_STORE``: the
+    Cache-Control *value* landed in the status slot, so every response left the
+    server with no status code at all. ``.get_json()`` still worked inside the
+    test client, which is why the fake-DOM tests stayed green - but in a real
+    browser the fetch never resolved and the owner's Home page sat on "…".
+    """
+    for path in ("/api/admin/home", "/api/admin/money", "/api/admin/money?period=month",
+                 "/api/admin/money/archive"):
+        response = admin.get(path)
+        assert response.status_code == 200, (path, response.status_code)
+        assert "no-store" in response.headers.get("Cache-Control", ""), path
+        assert response.get_json()["ok"] is True, path
+
+
+def test_a_cost_typed_on_the_order_counts_even_when_staging_only_guessed(admin):
+    """Typing a supplier cost must turn a guessed order into a costed one.
+
+    Confirmation stores where the cost came from: ``product``/``watchdog`` are
+    real figures, ``ratio`` is a percentage of the retail price and ``none`` is
+    nothing at all - and the profit engine refuses to count either guess. When
+    the owner then types the real amount in Money, the old code left the stale
+    ``ratio`` label on the snapshot, so ``profit.order_record`` kept zeroing the
+    cost: the order stayed in "Cost needed" for ever and the money the owner
+    really spent never reached net profit.
+    """
+    _clear_orders()
+    row = _order("JA-TYPED1", cost=0)
+    payload = json.loads(row["payload"])
+    payload["accounting"]["supplierCostSource"] = "ratio"
+    payload["accounting"].pop("lineItems", None)
+    row["payload"] = json.dumps(payload)
+    _store([row])
+    before = admin.get("/api/admin/money").get_json()["money"]["currencies"]["NGN"]
+    assert before["costNeeded"]["orders"] == 1, before["costNeeded"]
+
+    typed = admin.patch("/api/admin/accounting/orders/JA-TYPED1",
+                        json={"supplierCostNgn": 7000, "supplierQty": 1})
+    assert typed.status_code == 200, typed.get_json()
+
+    after = admin.get("/api/admin/money").get_json()["money"]["currencies"]["NGN"]
+    assert after["costNeeded"]["orders"] == 0, after["costNeeded"]
+    assert after["supplierCost"] == 7000, after
+    assert after["profitComplete"] is True
+    assert after["netProfit"] == 20000 - 7000, after

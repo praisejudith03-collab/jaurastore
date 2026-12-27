@@ -2,6 +2,7 @@
 import datetime as dt
 import os
 import sys
+import urllib.parse
 
 import pytest
 
@@ -317,3 +318,88 @@ def test_best_seller_decoration_uses_sales_volumes_and_clears_stale_badges(monke
     assert mapped["product-second"]["badge"] == "bestseller"
     assert mapped["product-none"]["bestSeller"] is False
     assert mapped["product-none"]["badge"] == ""
+
+
+def _fake_workbook(monkeypatch):
+    """An in-memory spreadsheet that behaves like the two tabs we write to.
+
+    There is no Google account in this sandbox, so a real test workbook cannot
+    be touched from here. This stand-in answers the exact calls the sync makes
+    (batched read, append, targeted update) so the duplicate-row question can be
+    answered against real sync code: push the same order twice and count rows.
+    """
+    import re
+    store = {
+        "Orders": [google_sheets._headers("NGN")],
+        google_sheets.ORDER_LINES_TAB: [list(google_sheets.ORDER_LINE_HEADERS)],
+    }
+    writes = []
+
+    def tab_of(url):
+        match = re.search(r"'([^']+)'!", urllib.parse.unquote(url))
+        return match.group(1) if match else ""
+
+    def values_batch_get(sheet_id, ranges):
+        out = []
+        for range_name in ranges:
+            tab = range_name.split("'")[1]
+            out.append([list(row) for row in store.get(tab, [])])
+        return out
+
+    def google_request(method, url, body=None):
+        writes.append((method, urllib.parse.unquote(url)))
+        tab = tab_of(url)
+        if method == "GET":
+            return {"values": [list(row) for row in store.get(tab, [])]}
+        if ":append" in url:
+            for row in (body or {}).get("values") or []:
+                store.setdefault(tab, []).append(list(row))
+            return {}
+        if method == "PUT":
+            match = re.search(r"![A-Z]+(\d+):", urllib.parse.unquote(url))
+            position = int(match.group(1)) if match else 0
+            rows = (body or {}).get("values") or []
+            if position and rows:
+                sheet = store.setdefault(tab, [])
+                while len(sheet) < position:
+                    sheet.append([])
+                sheet[position - 1] = list(rows[0])
+            return {}
+        return {}
+
+    monkeypatch.setattr(google_sheets, "_values_batch_get", values_batch_get)
+    monkeypatch.setattr(google_sheets, "_google_request", google_request)
+    monkeypatch.setattr(google_sheets, "_spreadsheet_id", lambda currency: "sheet-test")
+    return store, writes
+
+
+def test_syncing_the_same_order_twice_leaves_one_row(monkeypatch):
+    store, writes = _fake_workbook(monkeypatch)
+    order = {
+        "id": "JA-DUP-1", "status": "confirmed", "total": 12_000,
+        "currency": "NGN", "at": "2026-12-27T09:15:00Z",
+        "payload": {"customer": {"name": "Customer"},
+                    "items": [{"id": "wix-001", "name": "Power bank", "qty": 1}],
+                    "accounting": {"currency": "NGN", "saleAmount": 12_000,
+                                   "confirmedAt": "2026-12-27T09:15:00Z",
+                                   "supplierCostNgn": 7_000, "supplierQty": 1,
+                                   "exchangeRate": 0.44}},
+    }
+    assert google_sheets.sync_order(order) is True
+    first = [row for row in store["Orders"][1:] if str(row[1]) == "JA-DUP-1"]
+    assert len(first) == 1
+    assert google_sheets.sync_order(order) is True
+    second = [row for row in store["Orders"][1:] if str(row[1]) == "JA-DUP-1"]
+    assert len(second) == 1, "a re-sync must update the row, never add a second"
+    assert writes[-1][0] == "PUT"
+
+
+def test_order_line_upsert_never_duplicates_a_line(monkeypatch):
+    store, _ = _fake_workbook(monkeypatch)
+    rows = [["2026-12-27", "JA-DUP-1", "line-01", "Power bank", "", 1, 12_000,
+             7_000, "", "", "", "", ""]]
+    google_sheets._upsert_order_line_rows("sheet-test", google_sheets.ORDER_LINES_TAB, rows)
+    google_sheets._upsert_order_line_rows("sheet-test", google_sheets.ORDER_LINES_TAB, rows)
+    lines = [row for row in store[google_sheets.ORDER_LINES_TAB][1:]
+             if str(row[1]) == "JA-DUP-1" and str(row[2]) == "line-01"]
+    assert len(lines) == 1
