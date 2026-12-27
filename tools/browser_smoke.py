@@ -105,8 +105,8 @@ with sync_playwright() as pw:
                         f"French mode must hide the currency pill on {base + path}")
                     assert page.evaluate("JA.currency()") == "CFA", (
                         f"French mode must lock FCFA on {base + path}")
-                # The two golden butterflies stay in the header, untouched.
-                assert page.locator("#site-header .header-flies .hfly").count() == 2
+                # 2026-12-27: no butterflies anywhere on the storefront.
+                assert page.locator("#site-header .header-flies .hfly").count() == 0
                 assert logo.evaluate("img => img.complete && img.naturalWidth > 0")
                 selector = "[data-shop-grid] > *" if path == "/shop.html" else "[data-cat-list] > *"
                 if path != "/faq.html":

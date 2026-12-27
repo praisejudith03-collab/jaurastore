@@ -55,7 +55,7 @@ vm.createContext(sandbox);
 const pieces = [stubs];
 for (const fn of ["wish", "isWished", "escape", "asset", "mediaKind",
                   "thumbFor", "galleryOf", "displayName", "publicProductSlug",
-                  "productUrl", "mediaHTML", "cardHTML"]) {
+                  "productUrl", "mediaHTML", "stockFold", "stockFor", "cardHTML"]) {
   pieces.push(grab(fn));
 }
 vm.runInContext(pieces.join("\n"), sandbox);

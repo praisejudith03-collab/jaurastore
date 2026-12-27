@@ -196,22 +196,22 @@ def test_stale_locale_storage_is_migrated_away():
 
 def test_i18n_carries_the_hero_greeting_and_verbatim_headline():
     src = _read(os.path.join("js", "i18n.js"))
-    assert '"home.kicker": "Welcome. Ready to shop?"' in src
-    assert '"home.kicker": "Bienvenue. Prêt à faire vos achats ?"' in src
+    assert '"home.kicker": "Welcome to Jaura Store"' in src
+    assert '"home.kicker": "Bienvenue chez Jaura Store"' in src
     assert '"home.heroLine": "Experience effortless elegance and curated essentials"' in src, (
         "the main hero headline must stay verbatim")
 
 
 def test_most_viewed_heading_is_translatable():
-    """'Most viewed right now' must follow the active locale like every
+    """'Trending right now' must follow the active locale like every
     other storefront string, not stay hard-coded in English."""
     i18n = _read(os.path.join("js", "i18n.js"))
-    assert '"home.mostViewed": "Most viewed right now"' in i18n
-    assert '"home.mostViewed": "Les plus consultés en ce moment"' in i18n
+    assert '"home.mostViewed": "Trending right now"' in i18n
+    assert '"home.mostViewed": "Tendances du moment"' in i18n
     app = _read(os.path.join("js", "app.js"))
     assert 't("home.mostViewed")' in app, (
         "paintMostViewed must render the heading through the i18n table")
-    assert "Most viewed right now" not in app.split("function paintMostViewed", 1)[1][:600], (
+    assert "Trending right now" not in app.split("function paintMostViewed", 1)[1][:600], (
         "the heading must not be hard-coded English inside paintMostViewed")
 
 

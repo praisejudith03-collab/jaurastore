@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=255";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=255";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=258";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=258";
 }
 
 function renderCategories() {
@@ -186,6 +186,10 @@ function startAutoplay(vid) {
 }
 
 function mountHeroVideo() {
+  // The homepage slot is the swipeable 3D best-seller stack now (see
+  // renderBestStack); the video-era plumbing stays dormant for any other
+  // page that still carries the old slot.
+  if (document.querySelector("[data-best-stack]")) return;
   const vid = document.getElementById("hero-video");
   const scrim = document.getElementById("hero-scrim");
   const promo = document.querySelector(".home-promo");
@@ -314,6 +318,7 @@ function renderHome() {
       best.scrollTo({ left: next >= max - 6 ? 0 : next, behavior: "smooth" });
     }, 3000);
   }
+  renderBestStack();
 }
 
 /* The shop's filter state.
@@ -685,7 +690,7 @@ function renderShop() {
           // keep default static if no custom
           const curSrc = bannerImg.getAttribute("src") || "";
           if (curSrc.includes("categories/") || curSrc.startsWith("/uploads/")) {
-            bannerImg.src = "images/brand/wordmark-bg.jpg";
+            bannerImg.src = "images/banners/wordmark-bg.jpg";
           }
         }
       }
@@ -773,28 +778,160 @@ function paintMostViewed(host, items) {
   if (live.length < 4) return false;
   host.dataset.done = "1";
   host.__jaMostViewedItems = live.map((p) => ({ productId: p.id }));
+  // The trending shelf: the store's own standard product cards, so every
+  // tile shares the grid's height, width, full-bleed photo, bold
+  // single-currency price and Add to Cart geometry - no slim bespoke tiles.
   host.innerHTML = `
     <div class="mv-head">
       <h2 class="serif-title">${t("home.mostViewed")}</h2>
       <a class="mv-more" href="shop.html">${t("home.shopAllArrow")}</a>
     </div>
-    <div class="mv-rail">${live.map((p) => {
-      const sold = !(Number(p.stock) > 0);
-      return `<article class="mv-card${sold ? " is-oos" : ""}">
-        <a class="mv-card-link" href="${JA.productUrl ? JA.productUrl(p) : ("/products/" + encodeURIComponent(p.slug || p.name || "product"))}">
-          <img src="${JA.asset(p.image)}" alt="" loading="lazy" onerror="fallbackImg(event)" />
-          <strong>${JA.escape(JA.displayName(p))}</strong>
-          ${(() => {
-            const displayCur = Number(p.priceNgn) > 0 ? cur : "CFA";
-            const range = JA.priceRangeOf && JA.priceRangeOf(p, displayCur);
-            const text = range ? (JA.moneyRange ? JA.moneyRange(range, displayCur) : `${JA.money(range.min, displayCur)} – ${JA.money(range.max, displayCur)}`) : JA.money(JA.priceOf(p, displayCur), displayCur);
-            return `<span class="price" data-mv-price-for="${JA.escape(p.id)}"><span class="now">${JA.escape(text)}</span></span>`;
-          })()}
-        </a>
-        <button class="add-mini mv-add" ${sold ? "disabled" : ""} data-add="${JA.escape(p.id)}">${sold ? t("card.oos") : t("card.add")}</button>
-      </article>`;
-    }).join("")}</div>`;
+    <div class="mv-rail trending-rail">${live.map((p) => JA.cardHTML(p)).join("")}</div>`;
+  startTrendingAutoScroll(host);
   return true;
+}
+
+function startTrendingAutoScroll(host) {
+  const rail = host && host.querySelector ? host.querySelector(".mv-rail") : null;
+  if (!rail) return;
+  if (host.__jaTr) { cancelAnimationFrame(host.__jaTr); host.__jaTr = null; }
+  if ((document.body.dataset.page || "") !== "home") return;
+  if (typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (typeof requestAnimationFrame !== "function") return;
+  let pausedUntil = 0;
+  const pause = () => { pausedUntil = performance.now() + 2500; };
+  ["pointerdown", "touchstart", "wheel"].forEach((ev) => {
+    try { rail.addEventListener(ev, pause, { passive: true }); } catch (e) {}
+  });
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(50, Math.max(0, now - last));
+    last = now;
+    if (rail.isConnected && document.visibilityState === "visible" && now >= pausedUntil) {
+      const max = rail.scrollWidth - rail.clientWidth;
+      if (max > 8) {
+        rail.scrollLeft += dt * 0.045;
+        if (rail.scrollLeft >= max - 1) rail.scrollLeft = 0;
+      }
+    }
+    host.__jaTr = requestAnimationFrame(step);
+  };
+  host.__jaTr = requestAnimationFrame(step);
+}
+
+function renderBestStack() {
+  const host = document.querySelector("[data-best-stack]");
+  if (!host) return;
+  clearInterval(host.__jaStackTimer);
+  if (host.__jaStackAbort) { try { host.__jaStackAbort.abort(); } catch (e) {} }
+  let ac = null;
+  try { ac = new AbortController(); } catch (e) {}
+  host.__jaStackAbort = ac;
+  const sig = ac ? { signal: ac.signal } : {};
+  const seen = new Set();
+  const row = [];
+  const push = (prod) => { if (prod && !seen.has(prod.id) && row.length < 6) { seen.add(prod.id); row.push(prod); } };
+  try { JA.products().filter((prod) => prod.badge === "bestseller").forEach(push); } catch (e) {}
+  try { JA.products().filter((prod) => prod.featured || prod.badge === "sale").forEach(push); } catch (e) {}
+  if (!row.length) { try { JA.products().slice(0, 4).forEach(push); } catch (e) {} }
+  if (!row.length) { host.innerHTML = ""; return; }
+  const urlOf = (prod) => JA.productUrl ? JA.productUrl(prod) : ("/products/" + encodeURIComponent(prod.slug || prod.name || "product"));
+  const priceText = (prod) => {
+    const cur = JA.currency();
+    const displayCur = Number(prod.priceNgn) > 0 ? cur : "CFA";
+    const range = JA.priceRangeOf ? JA.priceRangeOf(prod, displayCur) : null;
+    if (range) return JA.moneyRange ? JA.moneyRange(range, displayCur) : JA.money(range.min, displayCur);
+    return JA.money(JA.priceOf(prod, displayCur), displayCur);
+  };
+  host.innerHTML = row.map((prod) => {
+    const url = urlOf(prod);
+    const nm = JA.displayName(prod);
+    const sold = JA.stockFor ? JA.stockFor(prod, "") <= 0 : !(Number(prod.stock) > 0);
+    return `<article class="bstack-card${sold ? " is-oos" : ""}" data-pos="9">
+      <a class="bstack-media" href="${url}">${JA.mediaHTML ? JA.mediaHTML(prod.image, { alt: nm }) : `<img src="${JA.asset(prod.image)}" alt="" loading="lazy" onerror="fallbackImg(event)" />`}</a>
+      <div class="bstack-body">
+        <h3><a href="${url}">${JA.escape(nm)}</a></h3>
+        <span class="price"><span class="now">${JA.escape(priceText(prod))}</span></span>
+        <button type="button" class="add-mini" data-add="${JA.escape(prod.id)}"${sold ? " disabled" : ""}>${sold ? t("card.oos") : t("card.add")}</button>
+      </div>
+    </article>`;
+  }).join("");
+  const cards = [...host.querySelectorAll(".bstack-card")];
+  if (!cards.length) return;
+  const wrap = (host.closest ? host.closest(".home-promo") : null) || host.parentElement;
+  const dotsBox = wrap && wrap.querySelector ? wrap.querySelector("[data-bstack-dots]") : null;
+  let top = 0;
+  let resumeAt = 0;
+  const paint = () => {
+    cards.forEach((card, i) => {
+      const off = (i - top + cards.length) % cards.length;
+      card.dataset.pos = String(off);
+      card.style.zIndex = String(100 - off);
+      if (off > 2) card.setAttribute("aria-hidden", "true"); else card.removeAttribute("aria-hidden");
+    });
+    if (dotsBox) {
+      dotsBox.innerHTML = cards.map((_, i) =>
+        `<button type="button" class="bstack-dot${i === top ? " is-on" : ""}" data-bstack-dot="${i}" aria-label="Best seller ${i + 1}"></button>`).join("");
+      dotsBox.querySelectorAll("[data-bstack-dot]").forEach((b) => {
+        b.addEventListener("click", () => { top = Number(b.dataset.bstackDot) || 0; paint(); resumeAt = Date.now() + 6000; }, sig);
+      });
+    }
+  };
+  const stepBy = (d) => { if (cards.length < 2) return; top = (top + d + cards.length) % cards.length; paint(); };
+  paint();
+  const prevBtn = wrap && wrap.querySelector ? wrap.querySelector("[data-bstack-prev]") : null;
+  const nextBtn = wrap && wrap.querySelector ? wrap.querySelector("[data-bstack-next]") : null;
+  prevBtn?.addEventListener("click", () => { stepBy(-1); resumeAt = Date.now() + 6000; }, sig);
+  nextBtn?.addEventListener("click", () => { stepBy(1); resumeAt = Date.now() + 6000; }, sig);
+  /* Swipe/drag: the front card leans with the pointer, then the stack
+     settles on the next card (or springs back) at release. */
+  let dragX = null;
+  const frontCard = () => host.querySelector('.bstack-card[data-pos="0"]');
+  host.addEventListener("pointerdown", (e) => {
+    if (cards.length < 2) return;
+    dragX = e.clientX;
+    resumeAt = Date.now() + 6000;
+    try { host.setPointerCapture(e.pointerId); } catch (err) {}
+    const front = frontCard();
+    if (front) front.style.transition = "none";
+  }, sig);
+  host.addEventListener("pointermove", (e) => {
+    if (dragX === null) return;
+    const dx = e.clientX - dragX;
+    const front = frontCard();
+    if (front) front.style.transform = `translateX(${dx * 0.35}px) rotateY(${dx * 0.05}deg)`;
+  }, sig);
+  const endDrag = (e) => {
+    if (dragX === null) return;
+    const dx = e.clientX - dragX;
+    dragX = null;
+    const front = frontCard();
+    if (front) { front.style.transition = ""; front.style.transform = ""; }
+    if (Math.abs(dx) > 45) {
+      host.dataset.dragged = "1";
+      stepBy(dx < 0 ? 1 : -1);
+      setTimeout(() => { delete host.dataset.dragged; }, 60);
+    }
+  };
+  host.addEventListener("pointerup", endDrag, sig);
+  host.addEventListener("pointercancel", endDrag, sig);
+  host.addEventListener("click", (e) => {
+    if (host.dataset.dragged && e.target.closest && e.target.closest("a")) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, { ...sig, capture: true });
+  const reduceMotion = typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduceMotion && cards.length > 1) {
+    host.__jaStackTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() < resumeAt) return;
+      if (host.matches && host.matches(":hover")) return;
+      stepBy(1);
+    }, 3800);
+  }
 }
 
 async function renderMostViewed() {
@@ -988,7 +1125,7 @@ function paintProduct(root, p) {
           url,
           priceCurrency: cur,
           price: String(price || 0),
-          availability: Number(p.stock) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+          availability: (JA.stockFor ? JA.stockFor(p, "") : Number(p.stock) || 0) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
           seller: { "@type": "Organization", name: "Jaura Store" }
         }
       }
@@ -1044,7 +1181,7 @@ function paintProduct(root, p) {
     ? `<label class="pdp-product-note"><span>${JA.escape(notePrompt || t("pdp.productNote"))}</span><input type="text" name="productNote" maxlength="300" autocomplete="off" enterkeyhint="done" placeholder="${JA.escape(notePrompt ? "" : t("pdp.productNote"))}" /></label>`
     : "";
   const gallery = (JA.galleryOf ? JA.galleryOf(p) : ((p.images && p.images.length ? p.images : [p.image]) || [])).filter(Boolean).slice(0, 20);
-  const stockN = Number(p.stock) || 0;
+  const stockN = JA.stockFor ? JA.stockFor(p, "") : (Number(p.stock) || 0);
   const rev = (JA.reviews && JA.reviews(p.id)) || [];
   const revStats = (JA.reviewStats && JA.reviewStats(p.id)) || { n: 0, avg: 0 };
   let reviewSort = "newest";
@@ -1053,7 +1190,8 @@ function paintProduct(root, p) {
   const reviewSummary = (list) => {
     const n = list.length;
     const avg = n ? list.reduce((sum, r) => sum + Number(r.rating != null ? r.rating : r.stars) || 0, 0) / n : 0;
-    return n ? starsOf(avg) + ` ${avg.toFixed(1)} · ` + t(n === 1 ? "rev.count" : "rev.countMany", { n }) : t(reviewFilter ? "rev.noMatch" : "rev.empty");
+    if (!n) return reviewFilter ? t("rev.noMatch") : "";
+    return starsOf(avg) + ` ${avg.toFixed(1)} · ` + t(n === 1 ? "rev.count" : "rev.countMany", { n });
   };
   // A document in the gallery must not turn the PDP into a download page:
   // the PDP shows the product photo/video, and a doc renders as a plain
@@ -1091,8 +1229,7 @@ function paintProduct(root, p) {
       <p class="pdp-flash" data-flash-hint role="status" aria-live="polite" hidden></p>
       <p class="pdp-bulk" data-bulk-hint role="status" aria-live="polite" hidden></p>
       <div class="pdp-actions">
-        <button class="btn" data-buy ${p.stock <= 0 ? "disabled" : ""}>${p.stock <= 0 ? t("pdp.oos") : t("pdp.add")}</button>
-        <a class="btn btn-line" href="checkout.html">${t("pdp.payIn", { cur: JA.currency() === "NGN" ? "₦" : "CFA" })}</a>
+        <button class="btn" data-buy ${stockN <= 0 ? "disabled" : ""}>${stockN <= 0 ? t("pdp.oos") : t("pdp.add")}</button>
       </div>
       <section class="pdp-reviews" id="reviews" data-reviews="${JA.escape(p.id)}">
         <h3>${t("rev.title")}</h3>
@@ -2846,17 +2983,16 @@ function renderCheckout() {
       // the original 5,000/12,000 default. A special-cased static phrase
       // here used to silently diverge in wording (and drop the Naira
       // equivalent / Togo) the moment anything about the live copy changed.
+      // One currency at a time: quote only the figure the shopper is paying
+      // in, built from the live admin setting on both sides.
       if (cur_ === "CFA") {
         return _fr
-          ? `Bénin & Togo : commande minimum ${_grp(minOrderCfa)} CFA (environ ${_grp(minOrderNgn)} nairas). Ajoutez quelques articles de plus.`
-          : `Benin & Togo: minimum order ${_grp(minOrderCfa)} CFA (about ${_grp(minOrderNgn)} naira). Please add more items.`;
+          ? `Bénin & Togo : commande minimum ${_grp(minOrderCfa)} CFA. Ajoutez quelques articles de plus.`
+          : `Benin & Togo: minimum order ${_grp(minOrderCfa)} CFA. Please add more items.`;
       }
-      // The Naira line is ALWAYS built from the live figure: it must quote
-      // the exact floor the server enforces (the old static phrase claimed
-      // 12,000 naira while the server floor is derived from the rate).
       return _fr
-        ? `Bénin & Togo : commande minimum ${_grp(minOrderNgn)} nairas (environ ${_grp(minOrderCfa)} CFA). Ajoutez quelques articles de plus.`
-        : `Benin & Togo: minimum order ${_grp(minOrderNgn)} naira (about ${_grp(minOrderCfa)} CFA). Please add more items.`;
+        ? `Bénin & Togo : commande minimum ${_grp(minOrderNgn)} nairas. Ajoutez quelques articles de plus.`
+        : `Benin & Togo: minimum order ${_grp(minOrderNgn)} naira. Please add more items.`;
     };
     const showMinWarn = (cur_) => {
       const msg = minOrderMsg(cur_);

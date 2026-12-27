@@ -12,35 +12,31 @@
   <meta property="og:title" content="Checkout · Jaura Store" />
   <meta property="og:description" content="Jaura Store checkout — pay by UBA Naira or MoMo CFA, then upload your receipt." />
   <meta property="og:url" content="https://jaurastore.com.ng/checkout.html" />
-  <meta property="og:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=255" />
+  <meta property="og:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=258" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Checkout · Jaura Store" />
   <meta name="twitter:description" content="Jaura Store checkout — pay by UBA Naira or MoMo CFA, then upload your receipt." />
-  <meta name="twitter:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=255" />
+  <meta name="twitter:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=258" />
   <!-- brand icons: Supabase public-assets bucket (tools/upload_brand_assets.py) -->
   <link rel="icon" type="image/png" sizes="32x32" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="48x48" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/favicon-48.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/apple-touch-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/icon-192.png" />
   <!-- same-origin fallback: still a legible mark if the bucket is unreachable -->
-  <link rel="icon" type="image/png" sizes="16x16" href="/images/brand/favicon-16.png?v=255" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/brand/favicon-16.png?v=258" />
   <!-- /brand icons -->
-  <link rel="stylesheet" href="css/fonts.css?v=255" />
+  <link rel="stylesheet" href="css/fonts.css?v=258" />
   <!-- product photos live in the shop's Supabase storage bucket:
        open that connection while the HTML is still parsing so the
        first photo starts the moment the grid renders -->
   <link rel="preconnect" href="https://rvkweyipqgsggcnimhxf.supabase.co" />
-  <link rel="stylesheet" href="css/style.css?v=255" />
+  <link rel="stylesheet" href="css/style.css?v=258" />
 </head>
 <body data-page="checkout">
   <div id="site-header"></div>
 
   <div class="ck-hero">
     <div class="wrap">
-      <ol class="ck-steps">
-        <li><a href="cart.html" data-i18n="cart.stepCart">Shopping cart</a></li>
-        <li class="is-on" data-i18n="cart.stepCheck">Checkout</li>
-      </ol>
       <h1 data-i18n="ck.title">Checkout</h1>
     </div>
   </div>
@@ -48,13 +44,13 @@
   <div class="wrap" data-checkout-root>
     <p class="empty" data-empty hidden><span data-i18n="ck.empty">Your cart is currently empty. Add products before checkout.</span> <a href="shop.html" data-i18n="ck.return">Return to shop</a></p>
 
-    <p class="ck-form-instruction" data-form-instruction data-i18n="ck.formInstruction">Please fill this form before checking out.</p>
+    <p class="ck-form-instruction" data-form-instruction data-i18n="ck.formInstruction">Fill in your details to place your order.</p>
     <form class="ck-grid" data-checkout>
       <div class="ck-main">
         <h2 data-i18n="ck.billing">Billing details</h2>
         <section class="ck-guest-capture" aria-labelledby="ck-guest-title">
           <h3 id="ck-guest-title" data-i18n="ck.guestTitle">Checking out as a guest?</h3>
-          <p data-i18n="ck.guestIntro">No account is needed. Enter your email below and we’ll use it to send your order confirmation and any cart reminder.</p>
+          <p data-i18n="ck.guestIntro">No account needed — your confirmation is sent by email.</p>
           <a href="account.html" data-i18n="ck.guestAccountLink">Want an account? Sign in or create one</a>
         </section>
         <div class="form-grid">
@@ -105,14 +101,17 @@
             <div class="ck-ship-note-dynamic" data-shipping-note hidden style="margin-top:10px;padding:10px 12px;background:#fdfaf7;border:1px dashed #c8ac7f;border-radius:8px;font-size:13px;line-height:1.5;"></div>
             <div data-ck-min-warn hidden style="margin-top:10px;padding:10px 12px;background:#fff3cd;border:1px solid #ffc107;border-radius:8px;color:#664d03;font-size:13px;"></div>
           </div>
-          <div class="field full ck-ship-notices">
-            <p data-i18n="ck.shipLagos">Lagos (Mainland &amp; Island): within 24 to 72 hours.</p>
-            <p data-i18n="ck.shipNigeria">Other Nigerian states &amp; hubs (Ogun, Abuja, Rivers, Edo, Delta, Ekiti, Osun, Oyo, Kwara, Abia, Anambra and more): within 3 to 7 business days.</p>
-            <p data-i18n="ck.shipBenin">Benin Republic 🇧🇯 (Cotonou, Abomey-Calavi, Porto-Novo): within 4 to 12 business days.</p>
-            <p data-i18n="ck.shipTogo">Togo 🇹🇬 (Lomé): within 4 to 12 business days.</p>
-          </div>
+          <details class="field full ck-delivery-times">
+            <summary data-i18n="ck.deliveryTimes">Delivery times</summary>
+            <div class="ck-ship-notices">
+              <p data-i18n="ck.shipLagos">Lagos (Mainland &amp; Island): within 24 to 72 hours.</p>
+              <p data-i18n="ck.shipNigeria">Other Nigerian states &amp; hubs (Ogun, Abuja, Rivers, Edo, Delta, Ekiti, Osun, Oyo, Kwara, Abia, Anambra and more): within 3 to 7 business days.</p>
+              <p data-i18n="ck.shipBenin">Benin Republic 🇧🇯 (Cotonou, Abomey-Calavi, Porto-Novo): within 4 to 12 business days.</p>
+              <p data-i18n="ck.shipTogo">Togo 🇹🇬 (Lomé): within 4 to 12 business days.</p>
+            </div>
+          </details>
           <div class="field"><label for="ck-phone" data-i18n="ck.phone">Phone *</label><input id="ck-phone" name="phone" required autocomplete="tel" inputmode="tel" /></div>
-          <div class="field"><label for="ck-email" data-i18n="ck.email">Email address *</label><input id="ck-email" name="email" type="email" required autocomplete="email" inputmode="email" /><small class="ck-field-hint" data-i18n="ck.guestEmailHint">Required for guest checkout confirmations and reminders. We won’t create an account.</small></div>
+          <div class="field"><label for="ck-email" data-i18n="ck.email">Email address *</label><input id="ck-email" name="email" type="email" required autocomplete="email" inputmode="email" /><small class="ck-field-hint" data-i18n="ck.guestEmailHint">For your order confirmation. No account is created.</small></div>
           <div class="field full"><label data-i18n="ck.notes">Order notes (optional)</label><textarea name="note" rows="3" data-i18n-placeholder="ck.notesPh" placeholder="Notes about your order, e.g. special delivery instructions."></textarea></div>
         </div>
       </div>
@@ -256,12 +255,12 @@
   </div>
 
   <div id="site-footer"></div>
-  <script src="js/products-data.js?v=255"></script>
-  <script src="js/i18n-phrases.js?v=255"></script>
-  <script src="js/i18n.js?v=255"></script>
-  <script src="js/net.js?v=255"></script>
-  <script src="js/meta-pixel.js?v=255"></script>
-  <script src="js/store.js?v=255"></script>
-  <script src="js/app.js?v=255"></script>
+  <script src="js/products-data.js?v=258"></script>
+  <script src="js/i18n-phrases.js?v=258"></script>
+  <script src="js/i18n.js?v=258"></script>
+  <script src="js/net.js?v=258"></script>
+  <script src="js/meta-pixel.js?v=258"></script>
+  <script src="js/store.js?v=258"></script>
+  <script src="js/app.js?v=258"></script>
 </body>
 </html>

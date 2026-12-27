@@ -20,8 +20,8 @@ Past drift that must never come back:
     or its white/nude/espresso styling (owner retheme 2026-09-28: the
     lavender/violet version is retired),
   * the WhatsApp bubble drifting from bottom:20px right:20px z-index:9998,
-  * the two golden butterflies (.header-flies/.hfly1/.hfly2) being removed
-    or stopped - the owner wants the animation left exactly the way it is.
+  * the golden butterflies (.header-flies/.hfly1/.hfly2) returning - the
+    owner removed ALL flying/floating butterflies on 2026-12-27.
 
 The browser-level pixel check lives in tests/test_browser_smoke.py (real
 Chromium, CI) and tools/browser_smoke.py (deployed site after every push);
@@ -120,9 +120,10 @@ def test_header_template_is_menu_left_logo_centre_search_cart_right():
         "logo centred, search+cart right)")
     assert '<div class="header-slot header-slot--left">' in tpl
     assert 'data-open-search' in tpl and 'data-cart-icon' in tpl
-    # The butterflies stay in the header, exactly as the owner left them.
-    assert '<div class="header-flies" aria-hidden="true">' in tpl
-    assert tpl.count('class="hfly') == 2
+    # 2026-12-27: ALL flying/floating butterflies were removed - the header
+    # template carries none (and no goldFly helper at all).
+    assert "header-flies" not in tpl and "hfly" not in tpl
+    assert "goldFly" not in tpl
 
 
 def test_no_language_or_currency_switches_in_the_header_or_menu():
@@ -239,10 +240,11 @@ def test_normal_phones_keep_the_single_row():
 def test_currency_pill_position_and_palette_are_pinned():
     """Owner spec 2026-09-28 (supersedes the 2026-09-27 purple spec): fixed
     bottom-right, stacked directly above the WhatsApp bubble - right:20px
-    z-index:9999 - a pure-white pill (#FFFFFF) with a thin NUDE border
-    (#E8CDAC, the store's blush tan), a soft espresso shadow, and the active
-    currency bold white on rich espresso brown (#33251A). The earlier
-    lavender/purple (#D8B4FE / #7C3AED) must never come back."""
+    z-index:9999. The 2026-12-27 warm-editorial pass re-paletted it: a
+    sand-cream pill (#F8EFDC) with a champagne-gold border (#D4AF6A), a soft
+    warm shadow, and the active currency bold warm-cream on terracotta-rust
+    (#9E4728). Geometry is unchanged; the earlier lavender/purple
+    (#D8B4FE / #7C3AED) must never come back."""
     top_rules = [r for r in _all_rules() if r[0] is None]
     pos = _last_setting(top_rules, ".cur-float", "position")
     assert pos and pos[1] == "fixed", ".cur-float must stay position:fixed"
@@ -256,19 +258,29 @@ def test_currency_pill_position_and_palette_are_pinned():
         f".cur-float must stay right:20px, got {right!r}")
     z = _last_setting(top_rules, ".cur-float", "z-index")
     assert z and z[1] == "9999", f".cur-float must stay z-index:9999, got {z!r}"
-    bg = _last_setting(top_rules, ".cur-float", "background")
-    assert bg and bg[1] == "#ffffff", ".cur-float must stay a pure-white pill"
-    border = _last_setting(top_rules, ".cur-float", "border")
-    assert border and "#e8cdac" in border[1], (
-        ".cur-float must keep its thin nude border (#E8CDAC)")
-    shadow = _last_setting(top_rules, ".cur-float", "box-shadow")
+    def last_ends(suffix, prop):
+        """Last top-level rule whose selector part ENDS with suffix - resolves
+        the cascade winner including the body-scoped 2026-12-27 layer."""
+        found = None
+        for media, sel, props in top_rules:
+            parts = [pp.strip() for pp in sel.split(",")]
+            if any(pp.endswith(suffix) for pp in parts) and prop in props:
+                found = (media, props[prop])
+        return found
+
+    bg = last_ends(".cur-float", "background")
+    assert bg and bg[1] == "#f8efdc", ".cur-float must be the sand-cream pill (#F8EFDC)"
+    border = last_ends(".cur-float", "border")
+    assert border and "#d4af6a" in border[1], (
+        ".cur-float must keep its champagne-gold border (#D4AF6A)")
+    shadow = last_ends(".cur-float", "box-shadow")
     assert shadow and "rgba(" in shadow[1], ".cur-float must keep its soft shadow"
-    on = _last_setting(top_rules, ".cur-float button.is-on", "background")
-    assert on and on[1] == "#33251a", (
-        "the active currency is filled rich espresso brown (#33251A)")
-    on_color = _last_setting(top_rules, ".cur-float button.is-on", "color")
-    assert on_color and on_color[1] == "#ffffff", "active currency text stays white"
-    on_weight = _last_setting(top_rules, ".cur-float button.is-on", "font-weight")
+    on = last_ends(".cur-float button.is-on", "background")
+    assert on and on[1] == "#9e4728", (
+        "the active currency is filled terracotta-rust (#9E4728)")
+    on_color = last_ends(".cur-float button.is-on", "color")
+    assert on_color and on_color[1] == "#fff3dc", "active currency text stays warm cream"
+    on_weight = last_ends(".cur-float button.is-on", "font-weight")
     assert on_weight and on_weight[1] in ("700", "bold"), "active currency stays bold"
 
 
@@ -353,19 +365,13 @@ def test_whatsapp_bubble_position_is_pinned_under_the_pill():
 
 # ------------------------------------------------------------- butterflies
 
-def test_header_butterflies_are_untouched():
-    """'Leave the butterfly animation the way it is' - the two golden
-    butterflies keep their positions, sizes and meet-in-the-middle paths."""
-    top_rules = _all_rules()
-    flies = _last_setting(top_rules, ".header-flies", "position")
-    assert flies and flies[1] == "absolute", (
-        ".header-flies must stay absolutely positioned inside the header")
-    hfly1 = _last_setting(top_rules, ".hfly1", "animation")
-    hfly2 = _last_setting(top_rules, ".hfly2", "animation")
-    assert hfly1 and "meetleft" in hfly1[1], ".hfly1 must keep the meetLeft animation"
-    assert hfly2 and "meetright" in hfly2[1], ".hfly2 must keep the meetRight animation"
-    css = _css()
-    assert "@keyframes meetLeft" in css and "@keyframes meetRight" in css
+def test_no_flying_butterflies_remain_on_the_storefront():
+    """2026-12-27 owner directive: ALL flying/floating butterflies removed.
+    The header/footer templates render none and the gold motif helper no
+    longer ships in the bundle (its old CSS classes stay dormant)."""
+    src = _store_js()
+    assert "goldFly" not in src and "gold-bf" not in src
+    assert "header-flies" not in src and "foot-flies" not in src
 
 
 # ---------------------------------------- the two floats can never collide

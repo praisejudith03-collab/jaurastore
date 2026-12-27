@@ -215,7 +215,7 @@ emit({
         assert ".400w.webp" not in html, f"{url} has no .400w.webp companion: {html}"
         assert f'src="{url}"' in html, f"{url} must be the img src: {html}"
     # a committed repo asset still gets its hand-made webp companion
-    assert '<source srcset="images/products/x.400w.webp"' in out["repo"], \
+    assert '<source type="image/webp" srcset="images/products/x.400w.webp 400w,' in out["repo"], \
         f"repo-relative images keep their .400w.webp companion: {out['repo']}"
 
 

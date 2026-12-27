@@ -134,7 +134,7 @@ check("a below-the-fold photo is NOT marked low priority",
 check("a below-the-fold photo is not promoted to high",
   !/fetchpriority="high"/i.test(lazyMedia), lazyMedia.slice(0, 160));
 check("the WebP <picture> source is kept",
-  /<picture><source srcset="images\/products\/_placeholder\.400w\.webp"/.test(lazyMedia),
+  /<picture><source type="image\/webp" srcset="images\/products\/_placeholder\.400w\.webp( 400w,|")/.test(lazyMedia),
   lazyMedia.slice(0, 200));
 
 const heroMedia = JA.mediaHTML("images/products/_placeholder.jpg", { alt: "x", eager: true });

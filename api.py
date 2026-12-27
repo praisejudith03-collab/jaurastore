@@ -509,26 +509,54 @@ def _public_product(p):
     manual_lock = manually_locked or row_locked
     qty = 0 if manual_lock else catalog_mod.stock_of(p)
     os_map = p.get("optionStock") if isinstance(p, dict) else None
+    cleaned = {}
     if isinstance(os_map, dict) and os_map:
         # Variant quantities are authoritative; keep the product total equal
         # to their sum, and publish the exact per-variant remainder so the
         # storefront can strictly cap each selection (and the server can give
         # an accurate "Only N items remaining" message). A durable manual lock
         # is the exception: retain variant names but never expose sellable stock.
-        cleaned = {}
+        # Null/blank counts are "not counted separately", never a false zero:
+        # those keys are simply not published as quantities.
         for k, v in os_map.items():
-            try:
-                cleaned[str(k)] = 0 if manually_locked else max(0, int(v or 0))
-            except (TypeError, ValueError):
+            if manual_lock:
                 cleaned[str(k)] = 0
-        if manual_lock:
-            cleaned = {key: 0 for key in cleaned}
-        out["option_stock_available"] = cleaned
-        out["option_stock_status"] = {k: ("in" if v > 0 else "out")
-                                      for k, v in cleaned.items()}
-        qty = sum(cleaned.values())
+                continue
+            if v is None or (isinstance(v, str) and not v.strip()):
+                continue
+            try:
+                cleaned[str(k)] = max(0, int(str(v).strip()))
+            except (TypeError, ValueError):
+                continue
+        if cleaned:
+            out["option_stock_available"] = cleaned
+            out["option_stock_status"] = {k: ("in" if v > 0 else "out")
+                                          for k, v in cleaned.items()}
+            qty = sum(cleaned.values())
     if manual_lock:
         qty = 0
+    elif not cleaned:
+        # No counted variants on this row: the product columns are the real
+        # stored numbers. Read the FIRST column that actually carries a
+        # number (an explicit 0 stays 0 - sold out); a null/blank canonical
+        # column no longer shadows a real legacy count beside it. When NO
+        # column carries a number the piece is untracked, not sold out:
+        # publish the storefront sentinel (9999) so it stays buyable while
+        # checkout/reservation enforce the canonical columns.
+        def _scan_count(row):
+            for key in ("stock_quantity", "stock"):
+                if key not in row:
+                    continue
+                raw = row.get(key)
+                if raw is None or (isinstance(raw, str) and not raw.strip()):
+                    continue
+                try:
+                    return max(0, int(str(raw).strip()))
+                except (TypeError, ValueError):
+                    continue
+            return None
+        scanned = _scan_count(p)
+        qty = scanned if scanned is not None else 9999
     out["stock_available"] = qty
     out["stock_status"] = "out" if manual_lock else ("in" if qty > 0 else "out")
     return out
@@ -1453,37 +1481,63 @@ def _variant_values(variant):
 
 
 def _stock_available(product, variant="__default__"):
-    """Integer availability; a selected but unassigned variant is zero stock."""
+    """Integer availability for one product/variant line at checkout.
+
+    The ORIGINAL fail-closed shape is kept where the catalogue deliberately
+    tracks per-variant allocation (a selected variant with no assigned key,
+    or no allocation map at all, is zero stock - the product page must not
+    borrow the product total for a choice the row never allocated). Two
+    false "Out of Stock" reads are fixed on top of it:
+
+    * a variant's own EXPLICIT count is authoritative - the old
+      ``min(product_total, variant)`` let a stale product total of 0 zero
+      out a variant that really has stock;
+    * a variant carrying NO number (null/blank) on a row where NO variant
+      is counted at all falls back to the product total - the row simply
+      was never variant-tracked, so the total is its real stored number.
+      When siblings ARE counted, an uncounted variant stays unassigned (0).
+    """
     if not isinstance(product, dict):
         return 0
     # Checkout must agree with the storefront: the owner's manual Out of stock
-    # lock — store-wide or mirrored onto the row — is absolute, whatever
-    # quantity a stale mirror still carries.
+    # lock (either spelling) means zero availability whatever the counters say.
     try:
-        if (catalog_mod._manual_stock_lock(product)
-                or catalog_mod.is_stock_locked(product.get("id"))):
+        if catalog_mod.is_stock_locked(product.get("id")) or \
+                catalog_mod._manual_stock_lock(product):
             return 0
     except Exception:
         pass
     base = catalog_mod.stock_of(product)
     selected = str(variant or "").strip()
     os_map = product.get("optionStock")
+    has_map = isinstance(os_map, dict) and bool(os_map)
     if not selected or selected == "__default__":
-        if (isinstance(os_map, dict) and os_map) or product.get("options"):
+        if has_map or product.get("options"):
             return 0
         return base
-    # A variant quantity cannot be inferred from the product total. Missing
-    # maps/keys are unassigned inventory and therefore fail closed.
-    if not isinstance(os_map, dict) or not os_map:
+    # A variant quantity cannot be inferred from the product total when the
+    # row tracks allocation. Missing maps/keys are unassigned inventory.
+    if not has_map:
         return 0
     key = catalog_mod._option_stock_key_for(product, selected)
     if key is None:
         return 0
-    try:
-        variant_stock = max(0, int(str(os_map.get(key, "")).strip()))
-    except (TypeError, ValueError):
-        variant_stock = 0
-    return min(base, variant_stock)
+
+    def _counted(raw):
+        """The explicit numeric count in a cell, or None when uncounted."""
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return None
+        try:
+            return max(0, int(str(raw).strip()))
+        except (TypeError, ValueError):
+            return None
+
+    own = _counted(os_map.get(key))
+    if own is not None:
+        return own
+    if any(_counted(v) is not None for v in os_map.values()):
+        return 0
+    return base
 
 
 

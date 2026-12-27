@@ -217,8 +217,8 @@ def test_english_always_opens_in_naira():
     src = _store_js()
     body = src.split("function currency()", 1)[1][:400]
     assert 'currencyLocked()) return "CFA"' in body, "the French lock comes first"
-    assert 'if (!manualCurrency()) return "NGN"' in body, (
-        "without a manual choice in THIS visit, English opens in Naira")
+    assert "if (!manualCurrency()) return localeCurrency()" in body, (
+        "without a manual choice in THIS visit, the locale rules (en -> NGN)")
     assert 'localStorage.getItem(KEYS.currency) || "NGN"' in body, (
         "the manual choice still resolves through the stored currency")
 

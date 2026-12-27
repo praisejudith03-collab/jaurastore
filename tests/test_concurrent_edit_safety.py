@@ -161,7 +161,11 @@ def _py_code(path, strip_strings=False):
             line = out[r - 1]
             lo = c0 if r == r0 else 0
             hi = c1 if r == r1 else len(line)
-            out[r - 1] = line[:lo] + " " * max(0, hi - lo) + line[hi:]
+            # Blank the token but KEEP its newlines: stripping must not move
+            # lines, or AST line spans slice the wrong lines afterwards.
+            seg = line[lo:hi]
+            blank = "".join("\n" if ch == "\n" else " " for ch in seg)
+            out[r - 1] = line[:lo] + blank + line[hi:]
     return "".join(out)
 
 

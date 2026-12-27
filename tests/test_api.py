@@ -1326,14 +1326,12 @@ def test_supabase_growth_mirrors_are_safe_noops_when_disabled(client):
 # =================================================== homepage & shop polish
 def test_homepage_hero_video_and_single_wave_layer(client):
     html = client.get("/index.html").get_data(as_text=True)
-    # hero video: autoplay muted loop inline, aggressive preload, no PiP
-    assert 'id="hero-video"' in html
-    for attr in ("autoplay", "muted", "loop", "playsinline",
-                 'preload="auto"', "disablepictureinpicture"):
-        assert attr in html, f"hero video is missing {attr}"
-    # centered overlay statement + Explore button
-    assert 'id="hero-video-copy"' in html
-    assert 'data-i18n="home.standard"' in html and 'data-i18n="home.explore"' in html
+    # 2026-12-27: the homepage video is replaced by the swipeable 3D
+    # best-seller stack in the same slot.
+    assert 'data-best-stack' in html
+    assert 'id="hero-video"' not in html
+    assert 'data-bstack-prev' in html and 'data-bstack-next' in html
+    assert 'data-i18n="home.kicker"' in html
     # the payment-upload widget is gone from the homepage
     assert "how-upload" not in html and "uploadProofText" not in html
     # only ONE wave layer remains: the footer wave, not the fixed overlay
@@ -1668,8 +1666,8 @@ def test_the_retired_delivery_window_cannot_be_written(client):
 def test_homepage_video_in_lower_card_container_and_fixes():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     html = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-    # video is in .home-promo, not floating at top center #home-hero
-    assert 'id="hero-video"' in html
+    # the 3D stack is in .home-promo, not floating at top center #home-hero
+    assert 'data-best-stack' in html
     assert 'home-promo' in html
     # css check for .home-promo rounded corners and borders
     css = open(os.path.join(root, "css", "style.css"), encoding="utf-8").read()
@@ -1890,25 +1888,24 @@ def test_product_photos_are_compressed_and_time_out_quickly():
 
 # ================================================= homepage hero video autoplay
 
-def test_hero_video_autoplays_and_fills_a_bigger_stage():
+def test_homepage_hero_is_the_3d_best_seller_stack():
+    """2026-12-27: the homepage video slot is now a compact, swipeable 3D
+    best-seller card stack (rendered by renderBestStack), honouring
+    prefers-reduced-motion; the video-era plumbing stays dormant."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     html = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-    # the element itself carries every attribute a phone needs to autoplay
-    for attr in ("id=\"hero-video\"", "muted", "loop", "playsinline", "autoplay"):
-        assert attr in html
+    assert 'data-best-stack' in html
+    assert 'id="hero-video"' not in html
+    assert 'data-bstack-prev' in html and 'data-bstack-next' in html
 
     app_js = open(os.path.join(root, "js", "app.js"), encoding="utf-8").read()
-    assert "function startAutoplay" in app_js
-    assert "vid.defaultMuted = true" in app_js
-    assert "visibilitychange" in app_js
-    assert "IntersectionObserver" in app_js
-    # a paused video restarts itself instead of sitting on a frozen frame
-    assert 'vid.addEventListener("pause"' in app_js
+    assert "function renderBestStack" in app_js
+    assert "prefers-reduced-motion" in app_js
 
     css = open(os.path.join(root, "css", "style.css"), encoding="utf-8").read()
-    # the hero stage is bigger than the old clamp(462px, 77vh, 836px)
-    assert "min-height: clamp(560px, 92vh, 1040px);" in css
-    assert "min-height: clamp(462px, 77vh, 836px);" not in css
+    assert ".bstack-card" in css
+    assert '.bstack-card[data-pos="1"]' in css
+    assert '.bstack-card[data-pos="2"]' in css
 
 
 # ============================================ homepage hero: the brand reel
