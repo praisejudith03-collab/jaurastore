@@ -33,6 +33,8 @@ import meta_capi
 # same reason: a checkout wakes its task, and the handler must be registered on
 # the worker that will run it (see inventory_alerts.py).
 import inventory_alerts
+# The flexible Deals engine (campaign types, occasions, countdown, storage).
+import deals as deals_mod
 
 api = Blueprint("api", __name__, url_prefix="/api")
 
@@ -979,6 +981,92 @@ def admin_homepage_featured_save():
                    featured=saved,
                    featured_products=saved.get("featured_products", []),
                    groups=[_featured_group_payload(g, public=False) for g in groups])
+
+# ==================================================================== deals
+# The flexible Deals engine (deals.py) is the single source of truth for what
+# /deals shows: any occasion, any deal type, an optional countdown, and a warm
+# empty state when nothing is running. The storefront never hard-codes an
+# occasion, and the admin composer never invents a stored shape - both speak
+# the one payload deals.public_payload / deals.admin_payload produce.
+def _deals_public_products():
+    """The live catalogue the fallback shelf is drawn from (never hidden)."""
+    try:
+        return [{k: v for k, v in dict(p or {}).items()
+                 if k in ("id", "name", "online", "hidden", "featured", "badge",
+                          "bulkQty", "bulkPercent")}
+                for p in catalog_mod.merged()]
+    except Exception:
+        return []
+
+
+@api.get("/deals")
+def deals_public():
+    """Live campaigns + the empty-state copy + the fallback shelf."""
+    try:
+        payload = deals_mod.public_payload(_deals_public_products())
+    except Exception as exc:
+        print(f"[deals] public payload failed: {exc}")
+        payload = {"ok": False, "activeCount": 0, "campaigns": [],
+                   "empty": {"title": "Gift a little joy",
+                             "message": deals_mod.EMPTY_COPY,
+                             "ctaLabel": "Browse All Products",
+                             "ctaHref": "shop.html"},
+                   "fallback": {"bulk": [], "gifts": []},
+                   "presets": {"types": [], "occasions": [],
+                               "countdownModes": []}}
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    etag = 'W/"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:28] + '"'
+    return _etag_response(body, etag, sec.NO_STORE)
+
+
+@api.get("/admin/deals")
+@authmod.require_admin
+def admin_deals():
+    """Every campaign, live or not, plus the composer's presets."""
+    return jsonify(deals_mod.admin_payload(_deals_public_products()))
+
+
+@api.post("/admin/deals")
+@api.post("/admin/deals/save")
+@authmod.require_admin
+@sec.require_csrf
+def admin_deals_save():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="A campaign object is required."), 400
+    if isinstance(data.get("campaign"), dict):
+        data = data["campaign"]
+    try:
+        saved = deals_mod.save_campaign(data, authmod.current_admin())
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    except Exception as exc:
+        print(f"[deals] save failed: {exc}")
+        return jsonify(ok=False,
+                       error="The campaign could not be saved. Please try again."), 503
+    return jsonify(ok=True, campaign=saved,
+                   message="Campaign saved — it is live on /deals as configured.",
+                   **{k: v for k, v in deals_mod.admin_payload(
+                       _deals_public_products()).items() if k != "ok"})
+
+
+@api.post("/admin/deals/delete")
+@authmod.require_admin
+@sec.require_csrf
+def admin_deals_delete():
+    data = request.get_json(silent=True) or {}
+    campaign_id = data.get("id") if isinstance(data, dict) else ""
+    try:
+        removed = deals_mod.delete_campaign(campaign_id, authmod.current_admin())
+    except Exception as exc:
+        print(f"[deals] delete failed: {exc}")
+        return jsonify(ok=False, error="The campaign could not be removed."), 503
+    if not removed:
+        return jsonify(ok=False, error="That campaign no longer exists."), 404
+    return jsonify(ok=True, message="Campaign removed.",
+                   **{k: v for k, v in deals_mod.admin_payload(
+                       _deals_public_products()).items() if k != "ok"})
+
 
 # ========================================================== public: categories
 @api.get("/categories")
@@ -7967,6 +8055,11 @@ def site_config():
         # bulk discounts).
         promos_on = bool(_growth.get("promosEnabled", 1))
         site["promosEnabled"] = promos_on
+        # Seasonal décor preset (Admin -> Marketing -> Seasonal storefront
+        # décor). The storefront paints pine/bell/snow ONLY while this says
+        # "christmas_new_year"; switching it to "off" strips every piece on
+        # the next page load - nothing is baked into the HTML or the CSS.
+        site["seasonalDecor"] = str(_growth.get("seasonalDecor") or "off")
         # Global / store-wide BULK TIERS ARE GONE (owner directive
         # 2026-12-10): a product is discounted for quantity ONLY from its own
         # bulkQty + bulkPercent. The key is still served as an empty list so

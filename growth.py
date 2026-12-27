@@ -57,6 +57,11 @@ DEFAULTS = {
     "marketingRecentPicks": {},
     "marketingRotationSegment": "all",   # all | newest | category
     "marketingRotationCategory": "",      # used when the segment is "category"
+    # Seasonal storefront décor preset. "christmas_new_year" dresses the home
+    # hero (pine, brass bell, clipped snow) and the shop's welcome plaque
+    # (ribbon, swinging bell, snow); "off" removes every one of those pieces on
+    # the next page load, with no rebuild and no countdown timer anywhere.
+    "seasonalDecor": "christmas_new_year",
 }
 
 INT_KEYS = ("referralEnabled", "promosEnabled", "minimumOrderEnabled", "minOrderCfa", "minSpendNgn",
@@ -68,7 +73,12 @@ JSON_KEYS = ("marketingRecentPicks",)
 # String keys are handled by the generic branch in save_settings(); listed
 # here for documentation / validation.
 STR_KEYS = ("flashSaleStart", "flashSaleEnd", "flashSaleBanner",
-            "marketingRotationSegment", "marketingRotationCategory")
+            "marketingRotationSegment", "marketingRotationCategory",
+            "seasonalDecor")
+
+# Only these presets exist. Anything else (a typo, an old value) means OFF, so
+# a bad string can never half-dress the storefront.
+SEASONAL_PRESETS = ("off", "christmas_new_year")
 
 
 def _utcnow():
@@ -107,6 +117,8 @@ def _cap(s):
     s["minSpendNgn"] = max(0, min(int(s.get("minSpendNgn", 20000)), 10**9))
     s["referralEnabled"] = 1 if int(s.get("referralEnabled", 1)) else 0
     s["promosEnabled"] = 1 if int(s.get("promosEnabled", 1)) else 0
+    decor = str(s.get("seasonalDecor", DEFAULTS["seasonalDecor"]) or "").strip()
+    s["seasonalDecor"] = decor if decor in SEASONAL_PRESETS else "off"
     s["minimumOrderEnabled"] = 1 if int(s.get("minimumOrderEnabled", 1)) else 0
     # 5,000 F CFA is the house default; an admin may lower it, raise it, or
     # set 0 to switch the Benin & Togo minimum-order rule off completely.

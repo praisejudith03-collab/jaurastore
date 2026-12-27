@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=258";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=258";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=262";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=262";
 }
 
 function renderCategories() {
@@ -300,24 +300,8 @@ function renderHome() {
     }).join("");
     startCatSlide();
   }
-  const best = document.querySelector("[data-bestsellers]");
-  if (best) {
-    const picks = JA.products().filter((p) => p.badge === "bestseller");
-    const extra = JA.products().filter((p) => p.featured || p.badge === "sale");
-    const seen = new Set();
-    const row = [];
-    picks.concat(extra).forEach((p) => {
-      if (!seen.has(p.id) && row.length < 12) { seen.add(p.id); row.push(p); }
-    });
-    best.innerHTML = row.map(JA.cardHTML).join("");
-    clearInterval(window.__jaBest);
-    window.__jaBest = setInterval(() => {
-      const max = best.scrollWidth - best.clientWidth;
-      if (max <= 8) return;
-      const next = best.scrollLeft + Math.max(140, best.clientWidth * 0.5);
-      best.scrollTo({ left: next >= max - 6 ? 0 : next, behavior: "smooth" });
-    }, 3000);
-  }
+  // There is deliberately NO second "Bestsellers" shelf under the hero: the
+  // one best-seller stack above carries every pick (owner directive).
   renderBestStack();
 }
 
@@ -738,10 +722,13 @@ function renderShop() {
 
   const filters = document.querySelector("[data-filters]");
   if (filters) {
+    // The owner's EXISTING category names, unchanged - the strip only gets a
+    // continuous, pausable drift so a long list stays reachable on a phone.
     filters.innerHTML = `<a class="cat-pill ${cat === "all" ? "is-on" : ""}" href="shop.html">${t("shop.all")}</a>` +
       shopCategoryIds().map((id) =>
         `<a class="cat-pill ${cat === id ? "is-on" : ""}" href="shop.html?cat=${encodeURIComponent(id)}">${JA.categoryName(id)}</a>`
       ).join("");
+    startCatStripDrift(filters);
   }
 
   const grid = document.querySelector("[data-shop-grid]");
@@ -768,6 +755,38 @@ function renderShop() {
     });
     if (window.I18N && typeof window.I18N.apply === "function") try { window.I18N.apply(pager); } catch (e) {}
   } else if (pager) pager.innerHTML = "";
+}
+
+/* A slow, continuous drift along the shop's category strip.
+ *
+ * Long category lists used to end off-screen with no affordance that there
+ * was more; this walks the strip gently and stops the moment the shopper
+ * touches, drags or wheels it (for a beat, then resumes). Reduced-motion
+ * visitors keep a plain, manually scrollable strip. */
+function startCatStripDrift(strip) {
+  if (!strip || strip.__jaDrift) return;
+  if (typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (typeof requestAnimationFrame !== "function") return;
+  let pausedUntil = 0;
+  const pause = () => { pausedUntil = performance.now() + 3200; };
+  ["pointerdown", "touchstart", "wheel", "focusin"].forEach((ev) => {
+    try { strip.addEventListener(ev, pause, { passive: true }); } catch (e) {}
+  });
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(50, Math.max(0, now - last));
+    last = now;
+    if (strip.isConnected && document.visibilityState === "visible" && now >= pausedUntil) {
+      const max = strip.scrollWidth - strip.clientWidth;
+      if (max > 12) {
+        strip.scrollLeft += dt * 0.012;
+        if (strip.scrollLeft >= max - 1) strip.scrollLeft = 0;
+      }
+    }
+    strip.__jaDrift = requestAnimationFrame(step);
+  };
+  strip.__jaDrift = requestAnimationFrame(step);
 }
 
 function paintMostViewed(host, items) {
@@ -848,12 +867,25 @@ function renderBestStack() {
     const url = urlOf(prod);
     const nm = JA.displayName(prod);
     const sold = JA.stockFor ? JA.stockFor(prod, "") <= 0 : !(Number(prod.stock) > 0);
+    // Each slide carries ITS OWN product photo on ONE side of the card and
+    // the copy on the other - never one repeated backdrop behind every slide.
+    const photo = JA.mediaHTML
+      ? JA.mediaHTML(prod.image, { alt: nm, ph: prod.placeholderImage })
+      : `<img src="${JA.asset(prod.image)}" alt="${JA.escape(nm)}" loading="lazy" decoding="async" onerror="fallbackImg(event)" />`;
+    const money = JA.priceHTML
+      ? JA.priceHTML(prod)
+      : `<span class="price"><span class="now">${JA.escape(priceText(prod))}</span></span>`;
     return `<article class="bstack-card${sold ? " is-oos" : ""}" data-pos="9">
-      <a class="bstack-media" href="${url}">${JA.mediaHTML ? JA.mediaHTML(prod.image, { alt: nm }) : `<img src="${JA.asset(prod.image)}" alt="" loading="lazy" onerror="fallbackImg(event)" />`}</a>
-      <div class="bstack-body">
-        <h3><a href="${url}">${JA.escape(nm)}</a></h3>
-        <span class="price"><span class="now">${JA.escape(priceText(prod))}</span></span>
-        <button type="button" class="add-mini" data-add="${JA.escape(prod.id)}"${sold ? " disabled" : ""}>${sold ? t("card.oos") : t("card.add")}</button>
+      <div class="bstack-card__inner">
+        <div class="bstack-card__copy">
+          <span class="bstack-card__kicker">${t("badge.bestseller")}</span>
+          <div class="bstack-body">
+            <h3><a href="${url}">${JA.escape(nm)}</a></h3>
+            ${money}
+            <button type="button" class="add-mini" data-add="${JA.escape(prod.id)}"${sold ? " disabled" : ""}>${sold ? t("card.oos") : t("card.add")}</button>
+          </div>
+        </div>
+        <a class="bstack-card__photo" href="${url}" aria-label="${JA.escape(nm)}">${photo}</a>
       </div>
     </article>`;
   }).join("");
@@ -968,6 +1000,24 @@ function namedSwatch(val) {
   };
   const key = v.toLowerCase().replace(/\s+/g, " ").trim();
   return map[key] || "";
+}
+
+/* The colour a variant pill should show as its dot.
+ *
+ * A "Colour & Size" option stores "Black / L": the pill must show the BLACK
+ * dot beside the full written name (owner request 2026-12-27), so the first
+ * recognisable colour token wins. A value with no colour at all (a plain
+ * size) returns "" and the pill renders a small brass ring instead - never a
+ * made-up colour. */
+function swatchDotFor(val) {
+  const direct = namedSwatch(val);
+  if (direct) return direct;
+  const parts = String(val || "").split(/[\/|,·]|\s-\s/).map((s) => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    const hex = namedSwatch(part);
+    if (hex) return hex;
+  }
+  return "";
 }
 
 function starsOf(n, pick) {
@@ -1150,15 +1200,17 @@ function paintProduct(root, p) {
       } catch (e) { return false; }
     };
     const btns = (opt.values || []).map((v) => {
-      const hex = namedSwatch(v);
-      const showDot = isColor && hex;
+      const hex = swatchDotFor(v);
       const sold = soldOutVal(v);
       // data-val carries the RAW value - it is the variant's identity (the key
       // of optionStock, the cart line, the order row). Only the visible <span>
       // is translated, so a French shopper reads "Noir" while the shop still
       // sells and stocks the variant stored as "Black".
-      return `<button type="button" class="opt-chip${showDot ? " has-dot" : ""}${sold ? " is-oos" : ""}" data-opt="${oi}" data-val="${JA.escape(JA.displayOptionRaw(v))}"${sold ? ' title="Out of stock"' : ""}>
-        ${showDot ? `<i class="opt-dot" style="background:${hex}"></i>` : ""}
+      // Every pill carries a dot: the real colour when the value names one
+      // (including "Black / L"), a brass ring when it is a plain size, so the
+      // swatch and the written name are always read together.
+      return `<button type="button" class="opt-chip has-dot${sold ? " is-oos" : ""}" data-opt="${oi}" data-val="${JA.escape(JA.displayOptionRaw(v))}"${sold ? ' aria-disabled="true" title="Out of stock"' : ""}>
+        ${hex ? `<i class="opt-dot" style="background:${hex}"></i>` : '<i class="opt-dot is-ring"></i>'}
         <span>${JA.escape(JA.displayOptionValue(opt, v))}</span>
       </button>`;
     }).join("");
@@ -1196,26 +1248,34 @@ function paintProduct(root, p) {
   // A document in the gallery must not turn the PDP into a download page:
   // the PDP shows the product photo/video, and a doc renders as a plain
   // label chip with no download link (owner request 2026-10-05).
-  const mainHTML = (idx) => JA.mediaHTML(gallery[idx], {
-    full: true, eager: idx === 0, alt: p.name, ph: p.placeholderImage,
-    docLink: false, attrs: { "data-main-img": "" },
-  });
+  // ---- the cinema stage -------------------------------------------------
+  // EVERY photo is rendered once, stacked in the same frame, and the active
+  // one fades/zooms in (see .pdp-slide in atelier.css). The old code replaced
+  // the whole <img> on each step, which meant a blank frame while the next
+  // file loaded and no crossfade at all - the opposite of the smooth gallery
+  // a 10-photo product needs.
+  const stageHTML = gallery.map((src, i) => `
+    <figure class="pdp-slide${i === 0 ? " is-on is-kb" : ""}" data-gal-slide="${i}"${i === 0 ? "" : ' aria-hidden="true"'}>
+      ${JA.mediaHTML(src, {
+        full: true, eager: i === 0, alt: `${p.name}${gallery.length > 1 ? " - " + (i + 1) : ""}`,
+        ph: p.placeholderImage, docLink: false, attrs: { "data-main-img": "" },
+      })}
+    </figure>`).join("");
   root.innerHTML = `
     <div class="pdp-gallery">
       <div class="pdp-img" data-media-slot>
         ${gallery.length > 1 ? `<button type="button" class="pdp-nav pdp-prev" data-gal="-1" aria-label="Previous">‹</button>` : ""}
-        ${mainHTML(0)}
+        <div class="pdp-stage" data-pdp-stage>${stageHTML}</div>
         ${gallery.length > 1 ? `<button type="button" class="pdp-nav pdp-next" data-gal="1" aria-label="Next">›</button>` : ""}
       </div>
-      ${gallery.length > 1 ? `<div class="pdp-thumbs">${gallery.map((src, i) => `<button type="button" class="pdp-thumb${i === 0 ? " is-on" : ""}" data-src="${JA.escape(JA.asset(src))}" data-thumb="${i}">${JA.mediaHTML(src, { alt: p.name, ph: p.placeholderImage, docLink: false })}</button>`).join("")}</div>` : ""}
+      ${gallery.length > 1 ? `<div class="pdp-thumbs" data-pdp-thumbs>${gallery.map((src, i) => `<button type="button" class="pdp-thumb${i === 0 ? " is-on" : ""}" data-src="${JA.escape(JA.asset(src))}" data-thumb="${i}" aria-label="${JA.escape(p.name)} ${i + 1}">${JA.mediaHTML(src, { alt: p.name, ph: p.placeholderImage, docLink: false })}</button>`).join("")}</div>` : ""}
     </div>
-    <div>
-      <div class="kicker">${JA.categoryName(p.category)}</div>
+    <div class="pdp-detail">
+      <a class="kicker pdp-cat" href="shop.html?cat=${encodeURIComponent(p.category || "")}">${JA.categoryName(p.category)}</a>
       <h1>${JA.escape(JA.displayName(p))}</h1>
       ${JA.priceHTML(p)}
       ${stockN > 0 ? "" : `<p class="stock-line is-low">${t("pdp.oos")}</p>`}
       <p class="stock-line" data-stock-line role="status" aria-live="polite"></p>
-      <button type="button" class="wish-btn pdp-wish ${JA.isWished(p.id) ? "is-on" : ""}" data-wish="${p.id}"><svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span>${t("nav.wishlist")}</span></button>
       ${showDesc ? `<p class="pdp-desc">${JA.escape(desc)}</p>` : ""}
       ${optHTML}
       ${productNoteHTML}
@@ -1229,8 +1289,10 @@ function paintProduct(root, p) {
       <p class="pdp-flash" data-flash-hint role="status" aria-live="polite" hidden></p>
       <p class="pdp-bulk" data-bulk-hint role="status" aria-live="polite" hidden></p>
       <div class="pdp-actions">
-        <button class="btn" data-buy ${stockN <= 0 ? "disabled" : ""}>${stockN <= 0 ? t("pdp.oos") : t("pdp.add")}</button>
+        <button class="btn pdp-add" data-buy ${stockN <= 0 ? "disabled" : ""}><span data-buy-label>${stockN <= 0 ? t("pdp.oos") : t("pdp.add")}</span></button>
+        <button type="button" class="wish-btn pdp-wish ${JA.isWished(p.id) ? "is-on" : ""}" data-wish="${p.id}" aria-label="${t("nav.wishlist")}"><svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button>
       </div>
+      <button type="button" class="btn pdp-buy-now" data-buy-now ${stockN <= 0 ? "disabled" : ""}>${t("pdp.buyNow")}</button>
       <section class="pdp-reviews" id="reviews" data-reviews="${JA.escape(p.id)}">
         <h3>${t("rev.title")}</h3>
         <p class="rev-avg">${reviewSummary(initialReviews)}</p>
@@ -1279,14 +1341,41 @@ function paintProduct(root, p) {
     paintReviews((JA.reviews && JA.reviews(p.id)) || []);
   });
   const showSlide = (i) => {
-    const slot = root.querySelector("[data-media-slot]");
     const thumbs = [...root.querySelectorAll("[data-thumb]")];
-    if (!gallery.length || !slot) return;
+    const slides = [...root.querySelectorAll("[data-gal-slide]")];
+    if (!gallery.length || !slides.length) return;
     const n = ((i % gallery.length) + gallery.length) % gallery.length;
-    // swap the whole media element so a video/document thumb replaces the
-    // image instead of trying to load a video into an <img>.
-    slot.innerHTML = mainHTML(n);
+    const stage = root.querySelector("[data-pdp-stage]");
+    // Crossfade, never a re-mount: each frame stays in the DOM, so the next
+    // photo is already decoded when it is revealed and the transition is a
+    // real dissolve instead of a white flash.
+    slides.forEach((slide, si) => {
+      const on = si === n;
+      slide.classList.toggle("is-on", on);
+      if (on) {
+        slide.removeAttribute("aria-hidden");
+        // restart the Ken Burns drift from its first frame
+        slide.classList.remove("is-kb");
+        void slide.offsetWidth;
+        slide.classList.add("is-kb");
+      } else {
+        slide.setAttribute("aria-hidden", "true");
+      }
+    });
+    if (stage) {
+      stage.classList.remove("is-zoom");
+      stage.style.removeProperty("--zoom-x");
+      stage.style.removeProperty("--zoom-y");
+    }
     thumbs.forEach((th, ti) => th.classList.toggle("is-on", ti === n));
+    // keep the active thumbnail in view on a long (10+) strip
+    const strip = root.querySelector("[data-pdp-thumbs]");
+    const active = thumbs[n];
+    if (strip && active && strip.scrollWidth > strip.clientWidth + 4) {
+      try {
+        strip.scrollTo({ left: active.offsetLeft - strip.clientWidth / 2 + active.offsetWidth / 2, behavior: "smooth" });
+      } catch (e) { strip.scrollLeft = Math.max(0, active.offsetLeft - strip.clientWidth / 2); }
+    }
     root.dataset.slide = String(n);
   };
   root.dataset.slide = "0";
@@ -1391,7 +1480,17 @@ function paintProduct(root, p) {
     if (buyBtn) {
       const inStock = avail > 0 && left > 0;
       buyBtn.disabled = !inStock;
-      buyBtn.textContent = inStock ? t("pdp.add") : t("pdp.oos");
+      // "Add to Cart — ₦17,000.00": the price the shopper is about to pay,
+      // read from the live price block (so a variant choice or the store-wide
+      // flash sale updates the button with it).
+      const label = buyBtn.querySelector("[data-buy-label]") || buyBtn;
+      const priceEl = root.querySelector(`[data-price-for="${p.id}"] .now`);
+      const priceText = priceEl ? priceEl.textContent.trim() : "";
+      label.textContent = inStock
+        ? (priceText ? `${t("pdp.add")} — ${priceText}` : t("pdp.add"))
+        : t("pdp.oos");
+      const buyNow = root.querySelector("[data-buy-now]");
+      if (buyNow) buyNow.disabled = !inStock;
     }
   };
   window.addEventListener("ja:stock-limit", (event) => {
@@ -1450,11 +1549,14 @@ function paintProduct(root, p) {
   qty?.addEventListener("input", () => updateStockUI(true));
   qty?.addEventListener("change", () => updateStockUI(false));
   updateStockUI();
-  root.querySelector("[data-buy]")?.addEventListener("click", () => {
+  // One add path for both buttons: the same option gate, the same stock
+  // guard, the same note. "Buy It Now" simply takes the shopper straight to
+  // the checkout once the (server-validated) line is in the bag.
+  const addCurrentToCart = () => {
     for (let i = 0; i < opts.length; i += 1) {
       if (!chosen[i]) {
         JA.toast(t("pdp.needOpt", { name: opts[i].title }));
-        return;
+        return Promise.resolve(false);
       }
     }
     const variant = variantFull();
@@ -1463,9 +1565,63 @@ function paintProduct(root, p) {
     // checkout atomically verifies/reserves the same boundary on the server.
     const want = Math.max(1, parseInt(qty.value, 10) || 1);
     const productNote = root.querySelector("[name=productNote]")?.value || "";
-    JA.addToCart(p.id, want, variant, productNote);
+    const result = JA.addToCart(p.id, want, variant, productNote);
     setTimeout(updateStockUI, 50);
+    return Promise.resolve(result).catch(() => false);
+  };
+  root.querySelector("[data-buy]")?.addEventListener("click", () => { addCurrentToCart(); });
+  root.querySelector("[data-buy-now]")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+    addCurrentToCart().then((ok) => {
+      if (ok === false) { if (btn) btn.disabled = false; return; }
+      window.location.href = "checkout.html";
+    });
   });
+  // Tap the photo to inspect it (a second tap, or a swipe, puts it back), and
+  // let a mouse drag step the gallery exactly like a finger does.
+  const stage = root.querySelector("[data-pdp-stage]");
+  if (stage) {
+    let downX = 0, downY = 0, dragged = false;
+    stage.addEventListener("pointerdown", (e) => {
+      downX = e.clientX; downY = e.clientY; dragged = false;
+    }, { passive: true });
+    stage.addEventListener("pointermove", (e) => {
+      if (Math.abs(e.clientX - downX) > 9 || Math.abs(e.clientY - downY) > 9) dragged = true;
+    }, { passive: true });
+    stage.addEventListener("click", (e) => {
+      if (dragged) return;
+      const box = stage.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const zoomed = stage.classList.contains("is-zoom");
+      if (zoomed) {
+        stage.classList.remove("is-zoom");
+        return;
+      }
+      // zoom around the point the shopper actually touched
+      const x = Math.max(0, Math.min(100, ((e.clientX - box.left) / box.width) * 100));
+      const y = Math.max(0, Math.min(100, ((e.clientY - box.top) / box.height) * 100));
+      stage.style.setProperty("--zoom-x", x.toFixed(1) + "%");
+      stage.style.setProperty("--zoom-y", y.toFixed(1) + "%");
+      stage.classList.add("is-zoom");
+    });
+    stage.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") stage.classList.remove("is-zoom");
+    });
+    if (gallery.length > 1) {
+      let px = null;
+      stage.addEventListener("pointerdown", (e) => { px = e.clientX; });
+      stage.addEventListener("pointerup", (e) => {
+        if (px === null) return;
+        const dx = e.clientX - px;
+        px = null;
+        if (Math.abs(dx) < 48) return;
+        showSlide((Number(root.dataset.slide) || 0) + (dx < 0 ? 1 : -1));
+      });
+      stage.addEventListener("pointercancel", () => { px = null; });
+    }
+  }
   const frame = root.querySelector(".pdp-img");
   if (frame && gallery.length > 1) {
     let x0 = 0;

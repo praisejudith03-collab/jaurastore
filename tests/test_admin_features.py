@@ -96,6 +96,10 @@ EXPECTED_ADMIN_ROUTES = {
     ("POST", "/api/admin/customer-care"),
     ("GET", "/api/admin/growth/settings"), ("POST", "/api/admin/growth/settings"),
     ("GET", "/api/admin/homepage-featured"), ("POST", "/api/admin/homepage-featured"),
+    # The flexible Deals engine (any occasion, any deal type, optional
+    # countdown). /deals itself is public; these four are the campaign manager.
+    ("GET", "/api/admin/deals"), ("POST", "/api/admin/deals"),
+    ("POST", "/api/admin/deals/save"), ("POST", "/api/admin/deals/delete"),
     ("GET", "/api/admin/featured-products"), ("POST", "/api/admin/featured-products"),
     ("GET", "/api/admin/live"),
     ("GET", "/api/admin/needs-attention"),
