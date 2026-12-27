@@ -9,6 +9,7 @@ sent to the browser.
 from __future__ import annotations
 
 import base64
+import datetime
 import datetime as _dt
 import hashlib
 import json
@@ -269,6 +270,48 @@ def _annotate_error(message):
 def configured():
     return bool((os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
                 and (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip())
+
+
+def token_key_ready():
+    """Can a Google token be encrypted for storage on this server?"""
+    try:
+        _cipher()
+        return True
+    except GoogleSheetsError:
+        return False
+
+
+def auto_sync_enabled():
+    """Owner switch: push confirmed orders + expenses to her Sheet on their own.
+
+    Default ON. Reads the growth settings row so it survives restarts and can be
+    turned off from the admin without a deploy.
+    """
+    try:
+        import growth
+        value = growth.settings().get("sheetsAutoSync", 1)
+    except Exception:
+        return True
+    try:
+        return bool(int(value))
+    except (TypeError, ValueError):
+        return bool(value)
+
+
+# The last real outcome, so the admin can say what actually happened instead of
+# a generic "not connected". Never stores tokens or customer data.
+_SYNC_STATE = {"at": "", "ok": None, "item": "", "detail": ""}
+
+
+def record_sync(ok, item="", detail=""):
+    _SYNC_STATE.update({
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "ok": bool(ok), "item": str(item)[:120], "detail": str(detail)[:400]})
+    return _SYNC_STATE
+
+
+def last_sync():
+    return dict(_SYNC_STATE)
 
 
 def redirect_uri():
@@ -833,6 +876,14 @@ def integration_status():
         workbooks.get(currency) for currency in CURRENCIES))
     if not base["connected"]:
         base["message"] = "Finish setting up the NGN and FCFA spreadsheets by reconnecting Google Sheets."
+    # The four-step checklist and the last real outcome: the admin must never
+    # have to guess why it says "not connected".
+    try:
+        base["diagnostics"] = diagnostics()
+    except Exception as exc:            # pragma: no cover - defensive
+        base["diagnostics"] = {"ok": False, "steps": [], "error": str(exc)}
+    base["lastSync"] = last_sync()
+    base["autoSync"] = auto_sync_enabled()
     return base
 
 
@@ -1223,6 +1274,14 @@ def _order_row(order, batch="", include_net=False):
         extras.append(f"Supplier link: {link}")
     if entry.get("profitOverrideActive"):
         extras.append(f"Manual net profit override: {entry.get('profitOverride')}")
+    # The owner must be able to see, in her own sheet, which rows still need a
+    # real supplier cost - a blank cost is never a 100% margin.
+    if not supplier and revenue:
+        extras.append("Cost needed — not counted in net profit yet")
+    elif payload.get("costEstimated") or any(
+            isinstance(line, dict) and line.get("costEstimated")
+            for line in (entry.get("lineItems") or [])):
+        extras.append("Cost estimated")
     if extras:
         notes = (notes + " · " if notes else "") + " · ".join(extras)
     net_profit = (entry.get("profitOverride")
@@ -1570,6 +1629,17 @@ def sync_order(order):
     """Idempotently write one confirmed order, preserving every manual cell."""
     if str((order or {}).get("status") or "") != "confirmed":
         return False
+    try:
+        _sync_one_order(order)
+        record_sync(True, "order " + str((order or {}).get("id") or ""))
+        return True
+    except Exception as exc:
+        record_sync(False, "order " + str((order or {}).get("id") or ""),
+                    f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def _sync_one_order(order):
     import accounting
     currency = _currency(accounting.order_currency(order))
     row = _order_row(order)
@@ -1591,15 +1661,15 @@ def sync_order(order):
 
 
 def sync_order_async(order):
-    """Manual/diagnostic single-order sync (not called on confirmation).
+    """Push one confirmed order in the background; True when it was scheduled.
 
-    The owner's ledger is updated by the accounting desk's manual batch push
-    only (POST /admin/accounting/push), after shipping and transport
-    adjustments. This helper is retained for explicit admin tooling and
-    tests; nothing in the order-status path calls it.
+    Called the moment the owner confirms an order (owner directive 2026-12-27):
+    a confirmed order reaches her Sheet on its own, idempotently by order id,
+    with retries, and a Sheets outage can never roll back the confirmation.
     """
     if not configured():
-        return
+        record_sync(False, "order", "Google Sheets is not configured on the server.")
+        return False
 
     def _run():
         # Credential status may involve a Supabase round trip, so even this
@@ -1621,9 +1691,12 @@ def sync_order_async(order):
                     time.sleep(0.5 * (2 ** attempt))
     try:
         threading.Thread(target=_run, name="jaura-sheets-order-sync", daemon=True).start()
+        return True
     except Exception as exc:
         # Confirmation remains successful if the worker pool is unavailable.
         print(f"[google-sheets] order sync worker could not start: {type(exc).__name__}")
+        record_sync(False, "order", f"worker could not start: {exc}")
+        return False
 
 
 def _do_backfill(orders):
@@ -1739,3 +1812,255 @@ def revoke_and_disconnect():
     if not _save_blob(""):
         raise GoogleSheetsError("The saved Google connection could not be removed.")
     return True
+
+# --------------------------------------------------------------------- Expenses
+EXPENSES_TAB = "Expenses"
+EXPENSE_ID_HEADER = "Expense ID"
+
+
+def _expense_row(expense):
+    """One sheet row for a manual expense, keyed by its own id in column G."""
+    import accounting
+    day = str(expense.get("at") or expense.get("date") or "")[:10]
+    kind = accounting.expense_kind_label(expense.get("kind") or expense.get("type"))
+    currency = _currency(expense.get("currency")) or "NGN"
+    value = _number(expense.get("amount"))
+    note = str(expense.get("note") or "")[:300]
+    return [day, "", kind, f"{note} · {currency}" if note else currency, value,
+            "auto-synced", str(expense.get("id") or "")]
+
+
+def _existing_expense_rows(spreadsheet_id, tab=EXPENSES_TAB):
+    """expense id -> row position, so a re-sync updates instead of duplicating."""
+    try:
+        values = _values_batch_get(spreadsheet_id, [f"'{tab}'!A:G"])[0]
+    except GoogleSheetsError:
+        return {}
+    result = {}
+    for position, row in enumerate(values[1:], start=2):
+        if not isinstance(row, list) or len(row) < 7:
+            continue
+        key = str(row[6] or "").strip()
+        if key:
+            result[key] = position
+    return result
+
+
+def _ensure_expense_id_header(spreadsheet_id):
+    try:
+        _google_request(
+            "PUT",
+            f"{SHEETS_API}/spreadsheets/{urllib.parse.quote(spreadsheet_id, safe='')}"
+            f"/values/'{EXPENSES_TAB}'!G1?valueInputOption=RAW",
+            {"majorDimension": "ROWS", "values": [[EXPENSE_ID_HEADER]]})
+    except GoogleSheetsError:
+        pass
+
+
+def sync_expense(expense):
+    """Idempotently write one manual expense (key = its own id)."""
+    expense = dict(expense or {})
+    if not expense.get("id") or not expense.get("currency"):
+        return False
+    import accounting
+    currency = _currency(expense.get("currency"))
+    if currency not in CURRENCIES:
+        return False
+    row = _expense_row(expense)
+    spreadsheet_id = _spreadsheet_id(currency)
+    with _lock:
+        _ensure_expense_id_header(spreadsheet_id)
+        existing = _existing_expense_rows(spreadsheet_id)
+        position = existing.get(str(expense["id"]))
+        if position is None:
+            try:
+                _append_rows_to(spreadsheet_id, EXPENSES_TAB, [row])
+            except GoogleSheetsError:
+                # Older sheets were created without the key column: make sure
+                # the tab can take a seventh column, then retry once.
+                _ensure_expense_columns(spreadsheet_id)
+                _append_rows_to(spreadsheet_id, EXPENSES_TAB, [row])
+        else:
+            encoded_range = urllib.parse.quote(
+                f"'{EXPENSES_TAB}'!A{position}:G{position}", safe="!':")
+            _google_request(
+                "PUT",
+                f"{SHEETS_API}/spreadsheets/{urllib.parse.quote(spreadsheet_id, safe='')}"
+                f"/values/{encoded_range}?valueInputOption=RAW",
+                {"majorDimension": "ROWS", "values": [row]})
+        record_sync(True, f"expense {expense['id']}")
+        return True
+
+
+def _ensure_expense_columns(spreadsheet_id):
+    """Grow an older Expenses tab to seven columns, once."""
+    try:
+        tabs = _spreadsheet_tab_properties(spreadsheet_id)
+    except GoogleSheetsError:
+        return False
+    gid = next((tab.get("sheetId") for tab in tabs
+                if tab.get("title") == EXPENSES_TAB), None)
+    if gid is None:
+        return False
+    url = (f"{SHEETS_API}/spreadsheets/"
+           f"{urllib.parse.quote(spreadsheet_id, safe='')}:batchUpdate")
+    try:
+        _google_request("POST", url, {"requests": [{"appendDimension": {
+            "sheetId": gid, "dimension": "COLUMNS", "length": 1}}]})
+        return True
+    except GoogleSheetsError:
+        return False
+
+
+def sync_expense_async(expense):
+    """Fire-and-forget expense sync with a couple of retries."""
+    if not configured() or not expense:
+        return False
+
+    def _run():
+        try:
+            if not integration_status().get("connected"):
+                return
+        except Exception:
+            return
+        for attempt in range(3):
+            try:
+                sync_expense(dict(expense))
+                return
+            except Exception as exc:
+                record_sync(False, "expense", f"{type(exc).__name__}: {exc}")
+                if attempt < 2:
+                    time.sleep(0.5 * (2 ** attempt))
+
+    try:
+        threading.Thread(target=_run, name="jaura-sheets-expense-sync",
+                         daemon=True).start()
+        return True
+    except Exception as exc:            # pragma: no cover - defensive
+        record_sync(False, "expense", f"worker could not start: {exc}")
+        return False
+
+
+def remove_expense_async(expense_id):
+    """Remove a deleted expense's row so the sheet matches the app."""
+    expense_id = str(expense_id or "").strip()
+    if not configured() or not expense_id:
+        return False
+
+    def _run():
+        try:
+            if not integration_status().get("connected"):
+                return
+        except Exception:
+            return
+        for currency in CURRENCIES:
+            try:
+                spreadsheet_id = _spreadsheet_id(currency)
+                existing = _existing_expense_rows(spreadsheet_id)
+                position = existing.get(expense_id)
+                if position is None:
+                    continue
+                gid = next((tab.get("sheetId")
+                            for tab in _spreadsheet_tab_properties(spreadsheet_id)
+                            if tab.get("title") == EXPENSES_TAB), None)
+                if gid is None:
+                    continue
+                url = (f"{SHEETS_API}/spreadsheets/"
+                       f"{urllib.parse.quote(spreadsheet_id, safe='')}:batchUpdate")
+                _google_request("POST", url, {"requests": [{"deleteDimension": {
+                    "range": {"sheetId": gid, "dimension": "ROWS",
+                              "startIndex": position - 1,
+                              "endIndex": position}}}]})
+                record_sync(True, f"expense {expense_id} removed")
+                return True
+            except Exception as exc:
+                record_sync(False, "expense remove", f"{type(exc).__name__}: {exc}")
+        return False
+
+    try:
+        threading.Thread(target=_run, name="jaura-sheets-expense-remove",
+                         daemon=True).start()
+        return True
+    except Exception:
+        return False
+
+
+# ------------------------------------------------------------------ diagnostics
+def diagnostics(verify=False):
+    """The four real steps behind "is it connected?", with the actual reason.
+
+    ``verify`` additionally asks Google for the sheet metadata, which is the only
+    way to prove the token still works and the ledger is reachable. It is off by
+    default so the admin can render the panel instantly and on demand.
+    """
+    steps = []
+
+    def step(key, label, ok, detail="", action=""):
+        steps.append({"key": key, "label": label, "ok": bool(ok),
+                      "detail": str(detail)[:400], "action": action})
+
+    have_keys = configured()
+    step("keys", "Server keys", have_keys,
+         "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set."
+         if have_keys else
+         "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are missing in the server "
+         "environment (Render → Environment).",
+         "" if have_keys else "Add the two keys in Render, then redeploy.")
+    key_ok = token_key_ready()
+    step("token-key", "Token storage", key_ok,
+         "A stable encryption key is available."
+         if key_ok else
+         "Set GOOGLE_SHEETS_TOKEN_KEY to a long random value so the connection "
+         "can be stored safely.",
+         "" if key_ok else "Add GOOGLE_SHEETS_TOKEN_KEY in Render.")
+    if not have_keys:
+        step("connection", "Google connection", False,
+             "Not attempted: the server keys are missing.", "Add the keys first.")
+        return {"ok": False, "steps": steps, "lastSync": last_sync(),
+                "autoSync": auto_sync_enabled()}
+    try:
+        credentials = _load_credentials()
+    except GoogleSheetsError as exc:
+        step("connection", "Google connection", False, str(exc), "Reconnect Google.")
+        return {"ok": False, "steps": steps, "lastSync": last_sync(),
+                "autoSync": auto_sync_enabled()}
+    email = str((credentials or {}).get("email") or "")
+    step("connection", "Google connection", bool(email),
+         f"Connected as {email}." if email else
+         "No Google account is connected yet.",
+         "" if email else "Tap Connect Google and approve access.")
+    ledger_ok = False
+    ledger_detail = "Connect Google first."
+    if email:
+        sheets = (credentials or {}).get("sheets") or {}
+        ids = {currency: str((sheets.get(currency) or {}).get("id") or "")
+               for currency in CURRENCIES}
+        if all(ids.values()):
+            ledger_ok = True
+            ledger_detail = "Both ledgers exist in the connected Drive."
+            if verify:
+                title = ""
+                try:
+                    meta = _sheet_metadata(ids["NGN"])
+                    title = str(meta.get("properties", {}).get("title") or "")
+                    ledger_ok = bool(title)
+                    ledger_detail = (f"Reached the NGN ledger ({title})."
+                                     if title else "The ledger answered but is empty.")
+                except GoogleSheetsError as exc:
+                    ledger_ok = False
+                    ledger_detail = str(exc)[:400]
+        else:
+            ledger_detail = ("Connect again to finish creating the NGN and F CFA "
+                             "ledgers." if email else ledger_detail)
+    step("ledger", "Ledger reachable", ledger_ok, ledger_detail,
+         "" if ledger_ok else "Reconnect / Retry")
+    state = last_sync()
+    if state.get("ok") is False:
+        steps.append({"key": "last-sync", "label": "Last sync", "ok": False,
+                      "detail": (state.get("detail") or "The last sync failed.")
+                                + (f" ({state.get('item')})" if state.get("item") else ""),
+                      "action": "Retry sync"})
+    return {"ok": all(item["ok"] for item in steps),
+            "steps": steps, "lastSync": state,
+            "autoSync": auto_sync_enabled()}
+

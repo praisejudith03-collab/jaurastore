@@ -170,6 +170,20 @@ EXPECTED_ADMIN_ROUTES = {
     ("POST", "/api/admin/uploads/image"), ("POST", "/api/admin/uploads/product"),
     ("DELETE", "/api/admin/uploads/purge"), ("POST", "/api/admin/uploads/video"),
     ("POST", "/api/admin/storage/cleanup"),
+    # Round 3: the Money desk, refunds, expenses and manual orders.
+    ("GET", "/api/admin/home"),
+    ("GET", "/api/admin/money"),
+    ("GET", "/api/admin/money/archive"),
+    ("POST", "/api/admin/money/expenses"),
+    ("PATCH", "/api/admin/money/expenses/<eid>"),
+    ("DELETE", "/api/admin/money/expenses/<eid>"),
+    ("POST", "/api/admin/money/cost"),
+    ("POST", "/api/admin/orders/<oid>/refund"),
+    ("DELETE", "/api/admin/orders/<oid>/refund/<rid>"),
+    ("POST", "/api/admin/orders/<oid>/cancel"),
+    ("POST", "/api/admin/orders/<oid>/paid"),
+    ("POST", "/api/admin/orders/<oid>/delivered"),
+    ("POST", "/api/admin/orders/manual"),
 }
 
 
@@ -790,8 +804,9 @@ def test_every_endpoint_the_portal_calls_is_a_real_route(app):
     live_x = {re.sub(r"/<[^>]+>", "/X", r) for r in live}
     missing = []
     for call in called:
-        # strip a template expression or a trailing id
-        path = re.sub(r"\$\{[^}]*\}", "X", call)
+        # strip a template expression, a trailing id and any query string
+        # (a query parameter is not part of the route being asked for)
+        path = re.sub(r"\$\{[^}]*\}", "X", call).split("?")[0]
         path = "/" + path.lstrip("/")
         if not path.startswith("/api/"):
             path = "/api/" + path

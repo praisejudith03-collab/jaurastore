@@ -987,10 +987,15 @@ def test_delivery_tracking_is_removed(client):
                      headers={"X-CSRF-Token": tok})
     assert r.status_code == 400
     assert one("SELECT status FROM orders WHERE id=?", (oid,))["status"] == "pending"
-    # the admin panel offers no delivered button / filter either
+    # The admin panel offers no delivered BUTTON or filter: no status route,
+    # no "mark delivered" action. (Round 3's Home card counts the orders still
+    # to deliver — /api/admin/orders/<id>/delivered is a Money-era action with
+    # its own endpoint, never a status change through this PATCH.)
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "js", "admin.js")).read()
-    assert "delivered" not in src
+    assert 'status: "delivered"' not in src
+    assert "mark-delivered" not in src
+    assert "/delivered" in src, "the Money-era delivered action is expected"
     # confirmed / pending / declined still work
     r = client.patch(f"/api/admin/orders/{oid}", json={"status": "confirmed"},
                      headers={"X-CSRF-Token": tok})

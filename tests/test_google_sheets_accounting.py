@@ -182,7 +182,13 @@ def test_sheet_order_row_keeps_order_facts_and_manual_cost_fields():
     row = google_sheets._order_row(order)
     assert row[:6] == ["2026-10-06", "JA-SHEET-001", "Amina Buyer",
                        "2× Body Lotion · Vanilla", "NGN", 45_000]
-    assert row[6:11] == ["", "", "", "", ""]
+    # Supplier cost, transport, net profit and batch stay blank: those are the
+    # owner's own cells (a formula or her typing), never the app's.
+    assert row[6:8] == ["", ""]
+    assert row[8:10] == ["", ""]
+    # The Notes column now says when a row still needs a real cost, so the
+    # sheet can never look complete while Money is waiting for it.
+    assert "cost needed" in str(row[10]).lower()
 
 
 def test_order_line_sheet_preserves_each_product_price_cost_and_supplier_url():

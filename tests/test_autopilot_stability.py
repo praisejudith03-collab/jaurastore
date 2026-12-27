@@ -62,7 +62,7 @@ SAVE_BUDGET_MS = 100.0
 # the tests keep skipping with a printed reason (`pytest -rs`).
 REQUIRE_BROWSER = os.environ.get("JA_REQUIRE_BROWSER", "").strip().lower() not in (
     "", "0", "false", "no", "off")
-DRAWER_SIM = os.path.join(ROOT, "tests", "_admin_attention_drawer_sim.mjs")
+HOME_MONEY_SIM = os.path.join(ROOT, "tests", "_admin_home_money_sim.mjs")
 CART_SIM = os.path.join(ROOT, "tests", "_stock_bounds_cart_sim.mjs")
 
 
@@ -416,16 +416,27 @@ def test_mobile_card_prices_measure_as_one_line(live_shop, width):
 
 
 # =====================================================================
-# c) Compact dashboard queues + drawer
+# c) Home + Money (round 3): the pages that replaced the attention boxes
 # =====================================================================
-def test_the_dashboard_drawer_simulation_passes():
+def test_the_home_and_money_simulation_passes():
     node = shutil.which("node")
     if not node:
-        pytest.skip("node is not installed (dashboard sim needs Node >= 18)")
-    proc = subprocess.run([node, DRAWER_SIM], cwd=ROOT, capture_output=True,
+        pytest.skip("node is not installed (Home/Money sim needs Node >= 18)")
+    proc = subprocess.run([node, HOME_MONEY_SIM], cwd=ROOT, capture_output=True,
                           text=True, timeout=180)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "all admin dashboard checks passed" in proc.stdout
+    assert "all admin Home/Money checks passed" in proc.stdout
+    # The checks that carry the owner's rules must be listed, so deleting one
+    # from the simulation is a red build rather than a silent green.
+    for phrase in ("Home no longer contains the needs-attention boxes",
+                   "today's sales show N naira and F CFA side by side, never added",
+                   "an incomplete profit says so instead of pretending",
+                   "Home names the orders and money waiting for a supplier cost",
+                   "each currency keeps its own net profit",
+                   "the waiting card shows the count, the money and a per-product fixer",
+                   "the waiting note's jump to Money is actually clickable",
+                   "retired batches are shown in Archive only, with their note"):
+        assert phrase in proc.stdout, phrase
 
 
 def test_the_needs_attention_endpoint_ships_every_queue_with_counts(client):
@@ -444,26 +455,35 @@ def test_the_needs_attention_endpoint_ships_every_queue_with_counts(client):
         assert key in counts, f"counts.{key} is missing (the bar needs a true total)"
 
 
-def test_the_dashboard_renders_compact_bars_not_expanded_lists():
+def test_the_dashboard_summary_bars_and_drawer_are_gone():
+    """Round 3 retired the five "needs attention" boxes AND the stock drawer.
+
+    Home answers four numbers; Supplier Alerts owns the stock queues. Keeping
+    the old markup/styles around "just in case" is how a dashboard grows back.
+    """
     admin = _read("js/admin.js")
-    assert "attentionSummaryBar" in admin and "data-attention-bar" in admin, (
-        "stock queues must render as compact summary bars")
-    assert "Tap to view" in admin, "each bar must invite the tap"
-    assert "attention-drawer" in admin and "openAttentionDrawer" in admin, (
-        "the list must live in a drawer, not on the dashboard")
-    assert "productsStateFromUrl" in admin and "attentionProductHref" in admin
+    for gone in ("attentionSummaryBar", "data-attention-bar", "openAttentionDrawer",
+                 "attentionProductHref", "fillNeedsAttention"):
+        assert gone not in admin, f"{gone} is retired and must not come back"
     css = _read("css/style.css")
-    for needle in (".attention-bar", ".attention-drawer", ".attention-drawer-row"):
-        assert needle in css, f"{needle} styling is missing"
+    for gone in (".attention-bar", ".attention-drawer", ".attention-drawer-row",
+                 ".needs-attention"):
+        assert gone not in css, f"{gone} styling is retired"
+    # The deep link itself is a Products-desk feature and stays.
+    assert "productsStateFromUrl" in admin
 
 
-def test_a_low_stock_row_links_straight_into_the_editor():
-    """The four queues must all be reachable as /admin/products?id=<ID>."""
+def test_a_products_deep_link_still_opens_that_editor():
+    """/admin/products?id=<ID> must still open the product itself.
+
+    The dashboard drawer that used to generate these links is retired, but the
+    reader stays: a bookmark, a supplier alert or a link sent to the owner's
+    own phone must never land on an empty "new product" form.
+    """
     admin = _read("js/admin.js")
-    assert 'return onAdminPath ? `/admin/products?${query}`' in admin
-    assert 'const query = "id=" + encodeURIComponent(id);' in admin
-    # And the products desk must honour that query when it loads.
-    assert 'search.get("id")' in admin and 'editingId = wantedId' in admin
+    assert "function productsStateFromUrl(" in admin
+    assert 'search.get("id")' in admin and "editingId = wantedId" in admin
+    assert "That product is no longer in the catalogue." in admin
 
 
 # =====================================================================

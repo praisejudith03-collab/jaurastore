@@ -24,6 +24,9 @@ DEFAULTS = {
     # bulkPercent (see catalog.bulk_discount_for). The scheduled store-wide
     # Flash Sale below is a separate, explicitly labelled mechanism.
     "promosEnabled": 1,
+    # Push confirmed orders + expenses to the owner's Google Sheet on their own.
+    # Default ON; she can switch it off without a deploy.
+    "sheetsAutoSync": 1,
     # The Benin & Togo delivery minimum in F CFA. The Naira floor is derived
     # from it at the live cfaRate (api.benin_togo_min_ngn). 0 disables the
     # minimum-order rule entirely; the storefront reads the live value from
@@ -68,7 +71,8 @@ DEFAULTS = {
 }
 
 INT_KEYS = ("referralEnabled", "promosEnabled", "minimumOrderEnabled", "minOrderCfa", "minSpendNgn",
-            "buyerPercent", "referrerPercent", "milestone", "flashSaleEnabled", "flashSalePercent")
+            "buyerPercent", "referrerPercent", "milestone", "flashSaleEnabled", "flashSalePercent",
+            "sheetsAutoSync")
 FLOAT_KEYS = ("cfaRate",)
 # List OR dict values, stored as JSON in growth_settings (and mirrored to
 # Supabase the same way).
@@ -150,6 +154,7 @@ def _cap(s):
     s["minSpendNgn"] = max(0, min(int(s.get("minSpendNgn", 20000)), 10**9))
     s["referralEnabled"] = 1 if int(s.get("referralEnabled", 1)) else 0
     s["promosEnabled"] = 1 if int(s.get("promosEnabled", 1)) else 0
+    s["sheetsAutoSync"] = 1 if int(s.get("sheetsAutoSync", 1)) else 0
     decor = str(s.get("seasonalDecor", DEFAULTS["seasonalDecor"]) or "").strip()
     s["seasonalDecor"] = decor if decor in SEASONAL_PRESETS else "off"
     # A custom season's dressing. Only ever a short label, a #rrggbb accent

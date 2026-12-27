@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=265" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=269" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -2538,14 +2538,622 @@ function dashListToggle(key, total) {
   return `<button type="button" class="au-link-btn adx-list-more" data-dash-more="${esc(key)}" aria-expanded="${Boolean(dashShowAll[key])}">${esc(label)}</button>`;
 }
 
+/* =====================================================================
+ * ROUND 3 · HOME AND MONEY (owner directive 2026-12-27)
+ *
+ * The admin is meant to answer two questions on a phone, in one glance:
+ *
+ *   Home  - how much did I sell today, what did I keep, what came in, what
+ *           still has to leave the shop.
+ *   Money - sales, supplier cost, expenses and net profit for today / week /
+ *           month / year, with N naira and F CFA ALWAYS kept apart.
+ *
+ * Both pages are painted from the server answers (/api/admin/home and
+ * /api/admin/money), never from numbers this browser made up: the owner
+ * checks the shop from two phones and the desk from a laptop, and they must
+ * agree. The one rule that shapes every card below: an order with no supplier
+ * cost never looks like pure profit. It is counted as "waiting for a cost",
+ * with how many orders and how much money are waiting, until the owner types
+ * the cost in.
+ * ===================================================================== */
+const HOME_SECTIONS = [["sales", "Today's sales"], ["profit", "Net profit"],
+  ["newOrders", "New orders"], ["toDeliver", "To deliver"]];
+const MONEY_PERIODS = [["today", "Today"], ["week", "Week"],
+  ["month", "Month"], ["year", "Year"]];
+let moneyPeriod = "month";
+let moneyCache = null;
+let moneyExpenses = [];
+let moneyBusy = false;
+
+function cashText(value, currency) {
+  const n = Math.round(Number(value) || 0);
+  const sign = n < 0 ? "−" : "";
+  const body = Math.abs(n).toLocaleString("en-US");
+  return `${sign}${currency === "CFA" ? "F CFA" : "₦"} ${body}`;
+}
+function todayLong() {
+  return new Date().toLocaleDateString(undefined,
+    { weekday: "long", day: "numeric", month: "long" });
+}
+function shortDay(iso) {
+  const raw = String(iso || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "";
+  const d = new Date(raw + "T00:00:00");
+  return isNaN(d.getTime()) ? ""
+    : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+/* ------------------------------------------------------------------- home */
+function homePanel() {
+  return `
+    <section class="hm">
+      <p class="hm-today">${esc(todayLong())}</p>
+      <div class="hm-cards" id="home-cards">
+        ${HOME_SECTIONS.map(([key, label]) => `<article class="hm-card" data-card="${key}">
+          <span>${esc(label)}</span><b>…</b><i></i></article>`).join("")}
+      </div>
+      <div class="hm-actions">
+        <button type="button" class="btn hm-primary" data-open-add-order>Add order</button>
+        <button type="button" class="btn btn-line" data-tab="orders">See orders</button>
+      </div>
+      <div class="hm-note" id="home-note" role="status" aria-live="polite"></div>
+      <div class="hm-sheets" id="home-sheets"></div>
+    </section>`;
+}
+function homeCardSet(key, main, sub, note) {
+  const card = document.querySelector(`#home-cards [data-card="${key}"]`);
+  if (!card) return;
+  card.innerHTML = `<span>${esc((HOME_SECTIONS.find((s) => s[0] === key) || [])[1] || "")}</span>`
+    + `<b>${esc(main)}</b><i>${esc(sub || "")}</i>${note ? `<em>${esc(note)}</em>` : ""}`;
+}
+function sheetsLine(sheets) {
+  if (!sheets) return "";
+  const connected = sheets.connected || (sheets.token && sheets.token.ready);
+  const when = sheets.lastSync && sheets.lastSync.at
+    ? ` · last sync ${esc(String(sheets.lastSync.at).slice(0, 16).replace("T", " "))}`
+    : "";
+  const auto = sheets.autoSync === false
+    ? "Automatic sync is off." : "New orders and expenses sync by themselves.";
+  // The line is also the door to the four-step checklist: "Drive is not
+  // connected" is only useful if the owner can see WHICH step failed.
+  return connected
+    ? `<p class="hm-sheet-line"><span class="hm-dot is-ok" aria-hidden="true"></span>Google Sheets connected${when}. ${esc(auto)} <button type="button" class="au-link-btn" data-sheets-check>Check</button></p>`
+    : `<p class="hm-sheet-line is-off"><span class="hm-dot" aria-hidden="true"></span>Google Sheets is not connected. ${esc(auto)} <button type="button" class="au-link-btn" data-sheets-check>Why? Fix it →</button></p>`;
+}
+function sheetsStepHTML(step) {
+  const ok = !!step.ok;
+  return `<li class="gs-step${ok ? " is-ok" : " is-off"}">
+    <i aria-hidden="true">${ok ? "✓" : "!"}</i>
+    <div><strong>${esc(step.label || step.key || "Check")}</strong>
+      <span>${esc(step.detail || "")}</span>
+      ${step.action && !ok ? `<em>${esc(step.action)}</em>` : ""}</div>
+  </li>`;
+}
+async function openSheetsSheet() {
+  const sheet = moneySheet("Google Sheets sync", `
+    <div id="sheets-check" class="gs-check"><p class="empty">Checking the connection…</p></div>
+    <div class="mn-form-actions" style="margin-top:14px">
+      <a class="btn hm-primary" href="/api/admin/accounting/google/connect">Connect Google</a>
+      <button type="button" class="btn btn-line" data-sheets-rerun>Check again</button>
+    </div>
+    <p class="mn-hint">Orders and expenses are written to your sheets automatically, once each,
+      as soon as the four checks below pass. Nothing is written twice.</p>`);
+  const run = async () => {
+    const host = sheet.querySelector("#sheets-check");
+    if (host) host.innerHTML = `<p class="empty">Checking the connection…</p>`;
+    let data = null;
+    try {
+      data = await window.JA_NET.api("api/admin/accounting/google/verify");
+    } catch (err) {
+      if (host) host.innerHTML = `<p class="mn-error" role="alert">The check could not run: ${esc(String((err && err.message) || "network error"))}</p>`;
+      return;
+    }
+    const check = (data && (data.verification || data.google)) || {};
+    const steps = check.steps || [];
+    if (host) {
+      host.innerHTML = steps.length
+        ? `<ul class="gs-steps">${steps.map(sheetsStepHTML).join("")}</ul>`
+        : `<p class="mn-error">Google Sheets returned no checks. This is not an all-clear.</p>`;
+    }
+    if (data && data.google) {
+      const line = $("#home-sheets");
+      if (line) line.innerHTML = sheetsLine(data.google);
+    }
+  };
+  sheet.querySelectorAll("[data-sheets-rerun]").forEach((b) => { b.onclick = run; });
+  await run();
+}
+async function fillHome() {
+  const cards = $("#home-cards");
+  if (!cards) return;
+  let data = null;
+  try {
+    data = await window.JA_NET.api("api/admin/home");
+  } catch (err) {
+    const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
+    const note = $("#home-note");
+    if (note) note.innerHTML = `<p class="hm-error" role="alert"><strong>Today's numbers could not load.</strong> ${esc(detail || "Check the connection and try again.")} This is not an all-clear.</p>`;
+    return;
+  }
+  const home = (data && data.home) || {};
+  const sales = home.sales || {}, profit = home.profit || {};
+  const done = home.profitComplete || {};
+  const waiting = home.costNeeded || { orders: 0, sales: {} };
+  const today = shortDay(home.date) || "";
+  homeCardSet("sales", cashText(sales.NGN, "NGN"), cashText(sales.CFA, "CFA"),
+    home.confirmedToday ? `${home.confirmedToday} order(s) confirmed` : "No confirmed order yet");
+  homeCardSet("profit", cashText(profit.NGN, "NGN"), cashText(profit.CFA, "CFA"),
+    done.NGN === false ? "Not final — a cost is missing" : "Sales − supplier cost − expenses");
+  homeCardSet("newOrders", String(Number(home.newOrders) || 0), "waiting for you",
+    (Number(home.newOrders) || 0) ? "Confirm or decline" : "Nothing pending");
+  homeCardSet("toDeliver", String(Number(home.toDeliver) || 0), "confirmed, not delivered",
+    (Number(home.toDeliver) || 0) ? "Tap Orders to deliver" : "All delivered");
+  const note = $("#home-note");
+  if (note) {
+    const count = Number(waiting.orders) || 0;
+    note.innerHTML = count
+      ? `<p class="hm-waiting" role="status"><strong>${count} order(s) have no supplier cost.</strong>
+           ${esc(cashText((waiting.sales || {}).NGN, "NGN"))} and ${esc(cashText((waiting.sales || {}).CFA, "CFA"))}
+           of sales are left out of net profit until you add it.
+           <button type="button" class="au-link-btn" data-tab="money">Add the cost →</button></p>`
+      : `<p class="hm-clear">${today ? esc(today) + " is fully costed" : "Everything is costed"} — every confirmed sale has its supplier cost.</p>`;
+    // The waiting note paints AFTER paintDesk() bound the docks, so its own
+    // "Add the cost →" jump has to be wired here.
+    note.querySelectorAll("[data-tab]").forEach((b) => {
+      b.onclick = () => paintDesk(b.dataset.tab);
+    });
+  }
+  const sheets = $("#home-sheets");
+  if (sheets) {
+    sheets.innerHTML = sheetsLine(data && data.sheets);
+    sheets.querySelectorAll("[data-sheets-check]").forEach((b) => { b.onclick = openSheetsSheet; });
+  }
+}
+
+/* ------------------------------------------------------------------ money */
+function moneyPanel() {
+  return `
+    <section class="mn">
+      <div class="mn-top">
+        <div class="mn-periods" role="group" aria-label="Money period">
+          ${MONEY_PERIODS.map(([key, label]) => `<button type="button" class="mn-chip${moneyPeriod === key ? " is-on" : ""}" data-money-period="${key}">${esc(label)}</button>`).join("")}
+        </div>
+      </div>
+      <div class="mn-actions">
+        <button type="button" class="btn hm-primary" data-open-add-expense>Add expense</button>
+        <button type="button" class="btn btn-line" data-open-add-order>Add order</button>
+      </div>
+      <div id="money-body"><p class="empty">Adding up…</p></div>
+    </section>`;
+}
+function moneyCurrencyBlock(cur, block, money) {
+  const waiting = (block.costNeeded || { orders: 0 });
+  const rows = [
+    ["Sales", block.sales],
+    ["Supplier cost", block.supplierCost],
+    ["Expenses", block.expenses],
+  ];
+  if (Number(block.refunds)) rows.push(["Refunds returned", -Math.abs(Number(block.refunds))]);
+  const flags = [];
+  if (Number(waiting.orders)) {
+    flags.push(`<p class="mn-flag">${Number(waiting.orders)} order(s) waiting for a supplier cost: ${esc(cashText((waiting.sales || 0), cur))} left out of profit.</p>`);
+  }
+  if (Number(block.refundDue)) {
+    flags.push(`<p class="mn-flag is-due">Refund due: ${esc(cashText(block.refundDue, cur))} — paid money not yet returned.</p>`);
+  }
+  if (Number(block.costEstimated && block.costEstimated.orders)) {
+    flags.push(`<p class="mn-flag">${Number(block.costEstimated.orders)} order(s) use an estimated cost.</p>`);
+  }
+  return `<article class="mn-block" data-currency="${cur}">
+      <header>
+        <div><span class="mn-cur">${cur === "CFA" ? "F CFA" : "Naira"}</span><small>${esc(money.periodLabel || "")}</small></div>
+        <div class="mn-net"><b>${esc(cashText(block.netProfit, cur))}</b><small>Net profit</small></div>
+      </header>
+      <dl>${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(cashText(value, cur))}</dd></div>`).join("")}
+        <div class="mn-net-row"><dt>Net profit</dt><dd>${esc(cashText(block.netProfit, cur))}</dd></div>
+      </dl>
+      ${flags.join("")}
+    </article>`;
+}
+function moneyWaitingHTML(waiting) {
+  const count = Number((waiting || {}).orders) || 0;
+  if (!count) {
+    return `<section class="mn-waiting is-clear"><h3>Supplier costs</h3>
+      <p>Every confirmed sale has a cost, so net profit is complete.</p></section>`;
+  }
+  const money = waiting.sales || {};
+  const rows = (waiting.products || []).slice(0, 40).map((row) => {
+    const sales = row.sales || {};
+    const amount = ["NGN", "CFA"].filter((c) => Number(sales[c]))
+      .map((c) => cashText(sales[c], c)).join(" · ");
+    const suggested = Number(row.suggested) || 0;
+    return `<li data-cost-row="${esc(row.productId)}" data-cost-variant="${esc(row.variant || "")}">
+      <div><strong>${esc(row.name || row.productId || "Item")}</strong>
+        <small>${row.variant ? esc(row.variant) + " · " : ""}${Number(row.orders) || 0} order(s) · ${Number(row.qty) || 0} item(s)</small>
+        <small class="mn-wait-amount">${esc(amount)} of sales</small></div>
+      <div class="mn-cost-form">
+        <input type="number" min="0" step="1" inputmode="numeric"
+               placeholder="${suggested ? "e.g. " + suggested : "Cost in NGN"}"
+               aria-label="Supplier cost per item in NGN for ${esc(row.name || row.productId)}" />
+        <button type="button" class="btn btn-line" data-save-cost="${esc(row.productId)}">Save</button>
+      </div>
+    </li>`;
+  }).join("");
+  return `<section class="mn-waiting">
+      <h3>Waiting for a supplier cost</h3>
+      <p><strong>${count} order(s)</strong> · ${esc(cashText(money.NGN, "NGN"))} and ${esc(cashText(money.CFA, "CFA"))}
+        of sales are <em>not</em> counted in net profit yet. Type the cost once per product — every order that
+        used it is costed at the same time.</p>
+      <ul class="mn-wait-list">${rows}</ul>
+    </section>`;
+}
+function moneyExpenseHTML(rows, money) {
+  const labels = (money && money.expenseLabels) || {};
+  if (!rows.length) {
+    return `<p class="empty">No expense in this period. Transport, data, ads and anything else you paid for belong here.</p>`;
+  }
+  return `<ul class="mn-exp">${rows.map((row) => `<li data-expense="${esc(row.id)}">
+      <div><strong>${esc(labels[row.kind] || row.note || "Expense")}</strong>
+        <small>${esc(shortDay(row.at))}${row.note && labels[row.kind] ? " · " + esc(row.note) : ""}</small></div>
+      <b>${esc(cashText(row.amount, row.currency))}</b>
+      <div class="mn-exp-actions">
+        <button type="button" data-edit-expense="${esc(row.id)}">Edit</button>
+        <button type="button" data-del-expense="${esc(row.id)}">Delete</button>
+      </div>
+    </li>`).join("")}</ul>`;
+}
+async function fillMoney(period) {
+  const body = $("#money-body");
+  if (!body) return;
+  if (period) moneyPeriod = period;
+  let data = null;
+  try {
+    data = await window.JA_NET.api(`api/admin/money?period=${encodeURIComponent(moneyPeriod)}`);
+  } catch (err) {
+    const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
+    body.innerHTML = `<p class="mn-error" role="alert"><strong>Money could not load.</strong> ${esc(detail || "Check the connection and try again.")}</p>
+      <button type="button" class="btn btn-line" data-money-retry>Try again</button>`;
+    const retry = body.querySelector("[data-money-retry]");
+    if (retry) retry.onclick = () => { body.innerHTML = `<p class="empty">Adding up…</p>`; fillMoney(moneyPeriod); };
+    return;
+  }
+  moneyCache = data;
+  const money = (data && data.money) || {};
+  const currencies = money.currencies || {};
+  moneyExpenses = (data && data.expenses) || [];
+  const range = `${shortDay(money.periodStart)} – ${shortDay(money.periodEnd)}`;
+  body.innerHTML = `
+    <p class="mn-range">${esc(money.periodLabel || "")} · ${esc(range)}</p>
+    <div class="mn-blocks">
+      ${["NGN", "CFA"].map((cur) => moneyCurrencyBlock(cur, currencies[cur] || {}, money)).join("")}
+    </div>
+    ${moneyWaitingHTML(money.costNeeded)}
+    <section class="mn-section">
+      <div class="mn-section-head"><h3>Expenses</h3>
+        <button type="button" class="btn btn-line" data-open-add-expense>Add</button></div>
+      <div id="money-expenses">${moneyExpenseHTML(moneyExpenses, money)}</div>
+    </section>
+    <section class="mn-section">
+      <div class="mn-section-head"><h3>Archive</h3></div>
+      <div id="money-archive"><p class="empty">Loading old records…</p></div>
+    </section>
+    ${sheetsLine(data && data.sheets)}`;
+  body.querySelectorAll("[data-open-add-expense]").forEach((b) => { b.onclick = openAddExpense; });
+  body.querySelectorAll("[data-sheets-check]").forEach((b) => { b.onclick = openSheetsSheet; });
+  body.querySelectorAll("[data-save-cost]").forEach((b) => {
+    b.onclick = () => saveProductCost(b);
+  });
+  body.querySelectorAll("[data-edit-expense]").forEach((b) => {
+    b.onclick = () => openAddExpense(b.dataset.editExpense);
+  });
+  body.querySelectorAll("[data-del-expense]").forEach((b) => {
+    b.onclick = () => deleteExpense(b.dataset.delExpense);
+  });
+  fillMoneyArchive($("#money-archive"));
+}
+async function fillMoneyArchive(host) {
+  if (!host) return;
+  try {
+    const data = await window.JA_NET.api("api/admin/money/archive");
+    const archive = (data && data.archive) || {};
+    const totals = archive.currencies || {};
+    const rows = ["NGN", "CFA"].filter((cur) => Number((totals[cur] || {}).batches))
+      .map((cur) => {
+        const block = totals[cur] || {};
+        return `<li><strong>${cur === "CFA" ? "F CFA" : "Naira"}</strong>
+          <small>${esc(String(block.batches))} batch(es) · sales ${esc(cashText(block.sales, cur))} ·
+          supplier ${esc(cashText(block.supplierCost, cur))} · transport ${esc(cashText(block.transport, cur))}</small></li>`;
+      }).join("");
+    host.innerHTML = `<p class="mn-note">${esc(archive.note || "Old batches and trips are kept here for reference.")}</p>`
+      + (rows ? `<ul class="mn-archive">${rows}</ul>` : `<p class="empty">No retired batch to show.</p>`);
+  } catch (err) {
+    host.innerHTML = `<p class="empty">Old records could not load right now.</p>`;
+  }
+}
+
+/* -------------------------------------------------------------- the sheet */
+function moneySheet(title, bodyHTML) {
+  let sheet = document.getElementById("money-sheet");
+  if (!sheet) {
+    sheet = document.createElement("div");
+    sheet.id = "money-sheet";
+    sheet.className = "mn-sheet";
+    sheet.hidden = true;
+    sheet.innerHTML = `<div class="mn-sheet-card" role="dialog" aria-modal="true" aria-labelledby="money-sheet-title">
+      <div class="mn-sheet-head"><h2 id="money-sheet-title"></h2>
+        <button type="button" class="mn-sheet-close" aria-label="Close" data-sheet-close>×</button></div>
+      <div class="mn-sheet-body"></div></div>`;
+    document.body.appendChild(sheet);
+    sheet.addEventListener("click", (ev) => {
+      if (ev.target === sheet || (ev.target.closest && ev.target.closest("[data-sheet-close]"))) closeMoneySheet();
+    });
+  }
+  sheet.querySelector("#money-sheet-title").textContent = title;
+  sheet.querySelector(".mn-sheet-body").innerHTML = bodyHTML;
+  sheet.hidden = false;
+  document.body.classList.add("mn-sheet-open");
+  const first = sheet.querySelector("input, select, textarea");
+  if (first) setTimeout(() => first.focus(), 30);
+  return sheet;
+}
+function closeMoneySheet() {
+  const sheet = document.getElementById("money-sheet");
+  if (sheet) sheet.hidden = true;
+  document.body.classList.remove("mn-sheet-open");
+}
+function sheetError(sheet, message) {
+  if (!sheet) return;
+  const box = sheet.querySelector("[data-sheet-error]");
+  if (!box) return;
+  box.textContent = message;
+  box.hidden = !message;
+}
+function expenseTypes() {
+  const labels = (moneyCache && moneyCache.money && moneyCache.money.expenseLabels) || {};
+  const keys = Object.keys(labels);
+  const fallback = [["transport", "Transport"], ["data", "Data / airtime"],
+    ["ads", "Ads"], ["other", "Other"]];
+  const options = keys.length ? keys.map((key) => [key, labels[key]]) : fallback;
+  return options.map(([key, label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join("");
+}
+function openAddExpense(expenseId) {
+  const row = expenseId ? moneyExpenses.find((e) => e.id === expenseId) : null;
+  const today = new Date().toISOString().slice(0, 10);
+  const sheet = moneySheet(row ? "Edit expense" : "Add expense", `
+    <form class="mn-form" id="expense-form">
+      <label>What did you pay for?
+        <select name="type" required>${expenseTypes()}</select></label>
+      <div class="mn-pair">
+        <label>Currency
+          <select name="currency"><option value="NGN">₦ Naira</option><option value="CFA">F CFA</option></select></label>
+        <label>Amount
+          <input name="amount" type="number" min="1" step="1" inputmode="numeric" required
+                 value="${row ? esc(String(row.amount)) : ""}" placeholder="0" /></label>
+      </div>
+      <label>Date
+        <input name="date" type="date" value="${esc(row ? String(row.at || "").slice(0, 10) : today)}" /></label>
+      <label>Note (optional)
+        <input name="note" maxlength="300" value="${row ? esc(row.note || "") : ""}" placeholder="e.g. bike to Cotonou" /></label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary">${row ? "Save expense" : "Add expense"}</button>
+        <button type="button" class="btn btn-line" data-sheet-close>Cancel</button>
+      </div>
+    </form>`);
+  if (row) {
+    sheet.querySelector('[name="type"]').value = row.kind;
+    sheet.querySelector('[name="currency"]').value = row.currency;
+  }
+  sheet.querySelector("#expense-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (moneyBusy) return;
+    const form = ev.target;
+    const payload = {
+      type: form.type.value, currency: form.currency.value,
+      amount: Number(form.amount.value), date: form.date.value,
+      note: form.note.value.trim(),
+    };
+    if (!(payload.amount > 0)) {
+      sheetError(sheet, "Type the amount you paid — it must be more than zero.");
+      return;
+    }
+    moneyBusy = true;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      const url = row ? `api/admin/money/expenses/${encodeURIComponent(row.id)}` : "api/admin/money/expenses";
+      await window.JA_NET.api(url, { method: row ? "PATCH" : "POST", body: payload });
+      closeMoneySheet();
+      JA.success(row ? "Expense updated." : "Expense added.");
+      fillMoney(moneyPeriod);
+      if (document.querySelector("#home-cards")) fillHome();
+    } catch (err) {
+      sheetError(sheet, String((err && (err.message || (err.data && err.data.error))) || "That expense could not be saved."));
+    } finally {
+      moneyBusy = false;
+      if (submit) submit.disabled = false;
+    }
+  });
+}
+async function deleteExpense(expenseId) {
+  const row = moneyExpenses.find((e) => e.id === expenseId);
+  if (!row) return;
+  if (!window.confirm(`Delete this ${cashText(row.amount, row.currency)} expense? Money totals will go back up by it.`)) return;
+  try {
+    await window.JA_NET.api(`api/admin/money/expenses/${encodeURIComponent(expenseId)}`, { method: "DELETE" });
+    JA.success("Expense deleted.");
+    fillMoney(moneyPeriod);
+  } catch (err) {
+    JA.error(String((err && (err.message || (err.data && err.data.error))) || "That expense could not be deleted."));
+  }
+}
+async function saveProductCost(button) {
+  const row = button.closest("[data-cost-row]");
+  if (!row) return;
+  const input = row.querySelector("input");
+  const value = Math.round(Number(input && input.value));
+  if (!(value >= 0) || !input || input.value === "") {
+    JA.error("Type the supplier cost in NGN for one item.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const payload = { id: row.dataset.costRow, costNgn: value };
+    if (row.dataset.costVariant) payload.variant = row.dataset.costVariant;
+    await window.JA_NET.api("api/admin/money/cost", { method: "POST", body: payload });
+    JA.success("Cost saved — the waiting orders are in profit now.");
+    fillMoney(moneyPeriod);
+    if (document.querySelector("#home-cards")) fillHome();
+  } catch (err) {
+    JA.error(String((err && (err.message || (err.data && err.data.error))) || "That cost could not be saved."));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* -------------------------------------------------------- add order sheet */
+let manualItems = [];
+function manualOrderProducts() {
+  // The admin catalogue (reloaded after sign-in) already carries hidden rows:
+  // a voice order can be for something the shop has taken off the site.
+  try { return (JA.products ? JA.products() : []) || []; } catch (e) { return []; }
+}
+function manualPrice(product, currency, variant) {
+  try {
+    if (JA.priceOf) return Number(JA.priceOf(product, currency, variant)) || 0;
+  } catch (e) { /* fall through */ }
+  return Number(currency === "CFA" ? product.priceCfa : product.priceNgn) || 0;
+}
+function manualItemRow(item, index) {
+  return `<li class="mn-item" data-item-index="${index}">
+    <span>${esc(item.name || item.id)}${item.variant ? " · " + esc(item.variant) : ""}</span>
+    <small>${esc(String(item.qty))} × ${esc(cashText(item.price, item.currency))}</small>
+    <button type="button" data-item-remove="${index}" aria-label="Remove ${esc(item.name || item.id)}">×</button>
+  </li>`;
+}
+function manualItemsHTML() {
+  if (!manualItems.length) return `<p class="empty">No item yet. Pick the product your customer ordered.</p>`;
+  return `<ul class="mn-items">${manualItems.map(manualItemRow).join("")}</ul>`;
+}
+function openAddOrder() {
+  manualItems = [];
+  const products = manualOrderProducts();
+  const options = products.map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join("");
+  const sheet = moneySheet("Add order", `
+    <form class="mn-form" id="manual-order-form">
+      <label>How did it come in?
+        <select name="channel">
+          <option value="whatsapp">WhatsApp</option>
+          <option value="voice">Voice call</option>
+          <option value="other">Other</option>
+        </select></label>
+      <div class="mn-pair">
+        <label>Customer name
+          <input name="name" required maxlength="120" placeholder="Awa" /></label>
+        <label>Phone (optional)
+          <input name="phone" maxlength="40" inputmode="tel" placeholder="+229 90 00 00 00" /></label>
+      </div>
+      <label>Currency
+        <select name="currency"><option value="NGN">₦ Naira</option><option value="CFA">F CFA</option></select></label>
+      <fieldset class="mn-items-field">
+        <legend>Items</legend>
+        <div id="manual-items">${manualItemsHTML()}</div>
+        <div class="mn-item-add">
+          <select id="manual-product" ${products.length ? "" : "disabled"}>${options || `<option value="">No product yet</option>`}</select>
+          <input id="manual-qty" type="number" min="1" step="1" value="1" inputmode="numeric" aria-label="Quantity" />
+          <input id="manual-price" type="number" min="0" step="1" inputmode="numeric" placeholder="Price" aria-label="Unit price" />
+          <button type="button" class="btn btn-line" id="manual-add-item">Add</button>
+        </div>
+        <p class="mn-hint">The price fills itself from the catalogue. Change it when you agreed something else.</p>
+      </fieldset>
+      <label>Delivery fee (optional)
+        <input name="deliveryFee" type="number" min="0" step="1" inputmode="numeric" placeholder="0" /></label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary" name="confirm" value="1">Save &amp; confirm</button>
+        <button type="submit" class="btn btn-line" name="pending" value="1">Save as pending</button>
+      </div>
+    </form>`);
+  const form = sheet.querySelector("#manual-order-form");
+  const paintItems = () => { const host = sheet.querySelector("#manual-items"); if (host) host.innerHTML = manualItemsHTML(); bindItemRemove(); };
+  const bindItemRemove = () => {
+    sheet.querySelectorAll("[data-item-remove]").forEach((b) => {
+      b.onclick = () => { manualItems.splice(Number(b.dataset.itemRemove), 1); paintItems(); };
+    });
+  };
+  bindItemRemove();
+  const field = (name) => form.querySelector(`[name="${name}"]`);
+  const currencySelect = field("currency");
+  const productSelect = sheet.querySelector("#manual-product");
+  const priceInput = sheet.querySelector("#manual-price");
+  const fillPrice = () => {
+    const product = products.find((p) => String(p.id) === String(productSelect.value));
+    if (!product) return;
+    priceInput.value = String(manualPrice(product, currencySelect.value) || "");
+  };
+  productSelect.onchange = fillPrice;
+  currencySelect.onchange = () => {
+    fillPrice();
+    manualItems.forEach((item) => {
+      const product = products.find((p) => String(p.id) === String(item.id));
+      if (product) { item.currency = currencySelect.value; item.price = manualPrice(product, currencySelect.value, item.variant); }
+    });
+    paintItems();
+  };
+  fillPrice();
+  sheet.querySelector("#manual-add-item").onclick = () => {
+    const product = products.find((p) => String(p.id) === String(productSelect.value));
+    if (!product) { sheetError(sheet, "Add the product to the catalogue first, then record this order."); return; }
+    const qty = Math.max(1, Math.round(Number(sheet.querySelector("#manual-qty").value) || 1));
+    const price = Math.max(0, Math.round(Number(priceInput.value) || 0));
+    manualItems.push({ id: String(product.id), name: product.name || String(product.id),
+      qty, price, currency: currencySelect.value, variant: "" });
+    sheet.querySelector("#manual-qty").value = "1";
+    sheetError(sheet, "");
+    paintItems();
+  };
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (moneyBusy) return;
+    if (!manualItems.length) { sheetError(sheet, "Add at least one item to this order."); return; }
+    const confirm = !!(ev.submitter && ev.submitter.name === "confirm");
+    const payload = {
+      channel: (field("channel") || {}).value || "whatsapp",
+      customer: { name: String((field("name") || {}).value || "").trim(),
+                  phone: String((field("phone") || {}).value || "").trim() },
+      currency: (field("currency") || {}).value || "NGN",
+      items: manualItems.map((item) => ({ id: item.id, qty: item.qty,
+        price: item.price, variant: item.variant || "" })),
+      deliveryFee: Math.max(0, Math.round(Number((field("deliveryFee") || {}).value) || 0)),
+      confirm,
+    };
+    if (!payload.customer.name) { sheetError(sheet, "Type the customer's name."); return; }
+    moneyBusy = true;
+    const buttons = [...form.querySelectorAll('button[type="submit"]')];
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const answer = await window.JA_NET.api("api/admin/orders/manual", { method: "POST", body: payload });
+      closeMoneySheet();
+      const id = (answer && (answer.id || (answer.order && answer.order.id))) || "";
+      JA.success(confirm ? `Order ${id} saved and confirmed.` : `Order ${id} saved as pending.`);
+      fillMoney(moneyPeriod);
+      if (document.querySelector("#home-cards")) fillHome();
+      fillOrders();
+    } catch (err) {
+      sheetError(sheet, String((err && (err.message || (err.data && err.data.error))) || "That order could not be saved."));
+    } finally {
+      moneyBusy = false;
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  });
+}
+
 function analyticsPanel() {
+  // Owner directive 2026-12-27: the five "needs attention" boxes are GONE.
+  // Home now answers today's sales, profit, new orders and orders to deliver,
+  // and Orders carries the pending work. This page is traffic only.
   return `
     <div class="supplier-alert-banner" id="supplier-alert-banner" hidden role="status" aria-live="polite"></div>
-    <section class="needs-attention" id="needs-attention">
-      <div class="needs-attention-head"><div><h2>Needs attention</h2><p>Keep today’s most important work in one place.</p></div><button type="button" class="btn btn-line" id="needs-attention-refresh">Refresh</button></div>
-      <div id="needs-attention-box"><p class="empty">Checking orders and stock…</p></div>
-    </section>
-    ${attentionDrawerHTML()}
     <div class="an-top">
       <h3 class="admin-h" style="margin:0">Store insights</h3>
       <div class="an-range">
@@ -2587,13 +3195,13 @@ function svgBarChart(series, bars) {
   return `<div class="an-svg-scroll"><svg class="an-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Analytics bar chart">${grid}${marks}</svg></div><p class="admin-note an-legend">${bars.map((b) => `<span style="--key:${b.color}"></span>${esc(b.label)}`).join(" &nbsp; ")}</p>`;
 }
 function trafficChart(series) {
-  return svgBarChart(series, [{key:"views",label:"Page views",color:"#7d47bd"},{key:"visitors",label:"Unique visitors",color:"#d5b8f1"}]);
+  return svgBarChart(series, [{key:"views",label:"Page views",color:"#b4552f"},{key:"visitors",label:"Unique visitors",color:"#e2c8a8"}]);
 }
 function tableHTML(headers, rows) { return `<div class="table-wrap"><table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`; }
 function salesChart(series) {
   if (!series || !series.length) return `<p class="empty">No sales in this period yet.</p>`;
   const total = series.reduce((n, d) => n + (d.revenue || 0), 0), orders = series.reduce((n, d) => n + (d.orders || 0), 0);
-  return svgBarChart(series, [{key:"revenue",label:"Revenue",color:"#7d47bd"}]) + `<p class="admin-note">${orders} order(s) · ${esc(JA.money(total, "NGN"))} in this period.</p>`;
+  return svgBarChart(series, [{key:"revenue",label:"Revenue",color:"#b4552f"}]) + `<p class="admin-note">${orders} order(s) · ${esc(JA.money(total, "NGN"))} in this period.</p>`;
 }
 function timeAgo(iso) {
   if (!iso) return "";
@@ -2642,181 +3250,12 @@ async function fillLiveFeed() {
     renderLive(d.visitors || [], d.activity || []);
   } catch (e) {}
 }
-/* ========================================== compact stock queues + drawer
- * Owner request 2026-10-05: the dashboard must never be crowded by long
- * low-stock / supplier lists. Every stock queue is ONE compact summary line
- * ("⚠️ 236 Low Stock Items — Tap to view"); tapping it opens a scrollable
- * drawer, and tapping a row deep-links straight into that product's editor
- * (/admin/products?id=<ID>) for instant editing.
- *
- * The queues are keyed by the API's field names so a row can never drift from
- * the summary that opened it.
- */
-const ATTENTION_QUEUES = {
-  lowStock: {
-    title: "Low stock",
-    icon: "⚠️",
-    noun: "Low Stock Item",
-    note: "Products at five or fewer units. Tap a row to edit that product straight away.",
-    emptyText: "No products at five or fewer units.",
-    alert: false,
-  },
-  outOfStock: {
-    title: "Out of stock",
-    icon: "⛔",
-    noun: "Out of Stock Item",
-    note: "Nothing left on the shelf. Tap a row to restock or hide the product.",
-    emptyText: "Nothing is sold out right now.",
-    alert: true,
-  },
-  supplierLow: {
-    title: "Supplier-linked · low stock",
-    icon: "🔗",
-    noun: "Supplier-linked Low Stock Item",
-    note: "New supplier drops only, for products you are still selling. Tap a row to edit or reorder, or mark it as seen once handled.",
-    emptyText: "No new supplier drops to review.",
-    alert: false,
-  },
-  supplierOut: {
-    title: "Supplier-linked · out of stock",
-    icon: "🔗",
-    noun: "Supplier-linked Out of Stock Item",
-    note: "New supplier drops only, for products you are still selling. Tap a row to reorder, or mark it as seen once handled.",
-    emptyText: "No new supplier drops to review.",
-    alert: true,
-  },
-};
+// The old five "needs attention" queues, their summary bars and the stock
+// drawer are retired (owner directive 2026-12-27). Home carries today's
+// sales, profit, new orders and orders to deliver; Orders carries the
+// pending work; Supplier Alerts carries stock. Marking a supplier alert as
+// seen therefore no longer has a dashboard to repaint.
 
-// Rows currently behind each summary bar, keyed like ATTENTION_QUEUES.
-let attentionQueues = {};
-// How many rows the open drawer is currently painting (paged, never all at
-// once) and which queue it belongs to.
-let attentionDrawerKey = "";
-let attentionDrawerShown = 0;
-const ATTENTION_DRAWER_PAGE = 60;
-
-function attentionDrawerHTML() {
-  return `<div class="attention-drawer" id="attention-drawer" hidden>
-    <section class="attention-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="attention-drawer-title">
-      <header class="attention-drawer-head">
-        <h3 id="attention-drawer-title">Low stock</h3>
-        <button type="button" class="attention-drawer-close" id="attention-drawer-close" aria-label="Close this list">✕</button>
-      </header>
-      <p class="admin-note" id="attention-drawer-note"></p>
-      <ul class="attention-drawer-list" id="attention-drawer-list"></ul>
-      <div class="attention-drawer-foot">
-        <button type="button" class="btn btn-line" id="attention-drawer-more" hidden>Show more</button>
-        <button type="button" class="btn btn-line" id="attention-drawer-manage">Manage products →</button>
-      </div>
-    </section>
-  </div>`;
-}
-
-/** The exact deep link the owner asked for: /admin/products?id=<ID>.
- *
- *  On an /admin/... URL (production, and the SPA route) the canonical
- *  absolute path is used, so the link also works when the dashboard is
- *  opened from a bookmark or shared. A file-based admin.html preview keeps
- *  the same query parameters locally. */
-function attentionProductHref(productId) {
-  const id = String(productId == null ? "" : productId);
-  const query = "id=" + encodeURIComponent(id);
-  let onAdminPath = false;
-  try { onAdminPath = /^\/admin(\/|$)/.test(String(window.location.pathname || "")); } catch (e) { onAdminPath = false; }
-  return onAdminPath ? `/admin/products?${query}` : `admin.html?desk=products&${query}`;
-}
-
-function attentionStockRowHTML(row, withSeen) {
-  const id = String((row && (row.product_id || row.productId || row.id)) || "");
-  const name = String((row && (row.name || row.variant_label)) || id || "Product");
-  const variant = String((row && (row.variant_label || row.variant_key)) || "");
-  const qty = Math.max(0, Number((row && row.qty) || 0));
-  const qtyLabel = qty <= 0 ? "Out of stock" : `${qty} left`;
-  // The mark-as-seen button sits beside the link, never inside it (a button
-  // inside an anchor is invalid HTML and would fire the link too).
-  const seenBtn = withSeen && id
-    ? `<button type="button" class="au-link-btn attention-seen-btn" data-supplier-seen="${esc(id)}">Mark as seen</button>`
-    : "";
-  return `<li><a class="attention-drawer-row" href="${esc(attentionProductHref(id))}" data-attention-product="${esc(id)}">`
-    + `<span><strong>${esc(name)}</strong>${variant && variant !== name ? `<small>${esc(variant)}</small>` : ""}</span>`
-    + `<b class="${qty <= 0 ? "is-out" : "is-low"}">${esc(qtyLabel)}</b><em>Edit →</em></a>${seenBtn}</li>`;
-}
-
-function attentionDrawerBodyHTML(key, shown) {
-  const queue = attentionQueues[key] || {};
-  const rows = queue.rows || [];
-  if (!rows.length) return `<li class="attention-drawer-empty"><p class="empty">${esc(queue.emptyText || "Nothing to show.")}</p></li>`;
-  const page = Math.max(1, Math.min(rows.length, Number(shown) || ATTENTION_DRAWER_PAGE));
-  const withSeen = key === "supplierLow" || key === "supplierOut";
-  return rows.slice(0, page).map((row) => attentionStockRowHTML(row, withSeen)).join("");
-}
-
-function openAttentionDrawer(key) {
-  const queue = attentionQueues[key];
-  const drawer = document.getElementById("attention-drawer");
-  if (!queue || !drawer) return;
-  attentionDrawerKey = key;
-  attentionDrawerShown = ATTENTION_DRAWER_PAGE;
-  const title = document.getElementById("attention-drawer-title");
-  const note = document.getElementById("attention-drawer-note");
-  const list = document.getElementById("attention-drawer-list");
-  const total = (queue.rows || []).length;
-  if (title) title.textContent = queue.title || "Stock";
-  if (note) note.textContent = (queue.note || "") + (total > attentionDrawerShown ? ` Showing the first ${attentionDrawerShown} of ${total}.` : "");
-  if (list) list.innerHTML = attentionDrawerBodyHTML(key, attentionDrawerShown);
-  paintAttentionDrawerMore();
-  drawer.hidden = false;
-  paintAttentionBarState();
-  try { document.body.classList.add("attention-drawer-open"); } catch (e) {}
-  const close = document.getElementById("attention-drawer-close");
-  if (close) close.focus();
-}
-
-function paintAttentionDrawerMore() {
-  const btn = document.getElementById("attention-drawer-more");
-  const queue = attentionQueues[attentionDrawerKey] || {};
-  const total = (queue.rows || []).length;
-  if (!btn) return;
-  const remaining = Math.max(0, total - attentionDrawerShown);
-  btn.hidden = remaining <= 0;
-  if (remaining > 0) btn.textContent = `Show more (${remaining} left)`;
-  const note = document.getElementById("attention-drawer-note");
-  if (note && total > attentionDrawerShown) note.textContent = `${queue.note || ""} Showing the first ${attentionDrawerShown} of ${total}.`;
-}
-
-function paintAttentionBarState() {
-  const drawer = document.getElementById("attention-drawer");
-  const drawerOpen = !!drawer && !drawer.hidden;
-  document.querySelectorAll("[data-attention-bar]").forEach((bar) => {
-    const isOpen = drawerOpen && bar.dataset.attentionBar === attentionDrawerKey;
-    bar.setAttribute("aria-expanded", isOpen ? "true" : "false");
-  });
-}
-
-function closeAttentionDrawer() {
-  const drawer = document.getElementById("attention-drawer");
-  if (drawer) drawer.hidden = true;
-  attentionDrawerKey = "";
-  attentionDrawerShown = 0;
-  paintAttentionBarState();
-  try { document.body.classList.remove("attention-drawer-open"); } catch (e) {}
-}
-
-/** One compact line per non-empty queue: "⚠️ 236 Low Stock Items — Tap to view". */
-function attentionSummaryBar(key, count) {
-  const queue = ATTENTION_QUEUES[key] || {};
-  const noun = `${queue.noun || "Item"}${Number(count) === 1 ? "" : "s"}`;
-  return `<button type="button" class="attention-bar${queue.alert ? " is-alert" : ""}" data-attention-bar="${esc(key)}" aria-expanded="false">`
-    + `<i aria-hidden="true">${queue.icon || "⚠️"}</i>`
-    + `<span><b>${Number(count).toLocaleString()}</b> ${esc(noun)}</span>`
-    + `<em>Tap to view</em></button>`;
-}
-
-/**
- * Mark one supplier alert as seen. It leaves the New list and moves to
- * Previously Seen on the Supplier Alerts page and the dashboard drawer.
- * The shop itself is never changed by this.
- */
 async function markSupplierSeen(pid, button) {
   if (!pid) return;
   if (button) button.disabled = true;
@@ -2826,15 +3265,6 @@ async function markSupplierSeen(pid, button) {
     const result = await response.json();
     if (!response.ok || result.ok === false) throw new Error(result.error || "Could not mark as seen");
     JA.success("Marked as seen.");
-    // Refresh the dashboard queues first, then repaint the open drawer from
-    // the fresh queues so the row disappears straight away.
-    await fillNeedsAttention();
-    if (attentionDrawerKey) {
-      const list = document.getElementById("attention-drawer-list");
-      if (list) list.innerHTML = attentionDrawerBodyHTML(attentionDrawerKey, attentionDrawerShown);
-      paintAttentionDrawerMore();
-      paintAttentionBarState();
-    }
     if ($("#supplier-alerts-list")) fillSupplierAlerts();
   } catch (error) {
     if (button) button.disabled = false;
@@ -2842,80 +3272,7 @@ async function markSupplierSeen(pid, button) {
   }
 }
 
-function bindAttentionDrawer() {
-  const drawer = document.getElementById("attention-drawer");
-  if (!drawer || drawer.dataset.bound === "1") return;
-  drawer.dataset.bound = "1";
-  const close = document.getElementById("attention-drawer-close");
-  if (close) close.onclick = () => closeAttentionDrawer();
-  // A tap on the dimmed backdrop (but not inside the panel) closes it.
-  drawer.onclick = (event) => {
-    const seenBtn = event.target && event.target.closest ? event.target.closest("[data-supplier-seen]") : null;
-    if (seenBtn) { event.preventDefault(); markSupplierSeen(seenBtn.dataset.supplierSeen, seenBtn); return; }
-    if (event.target === drawer) closeAttentionDrawer();
-  };
-  drawer.addEventListener("keydown", (event) => { if (event.key === "Escape") closeAttentionDrawer(); });
-  const more = document.getElementById("attention-drawer-more");
-  if (more) more.onclick = () => {
-    const queue = attentionQueues[attentionDrawerKey] || {};
-    const list = document.getElementById("attention-drawer-list");
-    if (!list) return;
-    attentionDrawerShown = Math.min((queue.rows || []).length, attentionDrawerShown + ATTENTION_DRAWER_PAGE);
-    list.innerHTML = attentionDrawerBodyHTML(attentionDrawerKey, attentionDrawerShown);
-    paintAttentionDrawerMore();
-  };
-  const manage = document.getElementById("attention-drawer-manage");
-  if (manage) manage.onclick = () => { closeAttentionDrawer(); paintDesk("products"); };
-}
-
-function attentionOrderLine(o) {
-  const customer = o.customer || {};
-  return `<li><span><strong>${esc(o.id || "Order")}</strong><small>${esc(customer.name || customer.email || "Customer")} · ${esc(timeAgo(o.at) || "date unavailable")}</small></span><b>${esc(JA.money(o.total, o.currency))}</b></li>`;
-}
-async function fillNeedsAttention() {
-  const box = $("#needs-attention-box");
-  if (!box) return;
-  try {
-    const d = await window.JA_NET.api("api/admin/needs-attention");
-    const pending = d.pending || [], stale = d.stale || [], low = d.lowStock || [];
-    const supplierOut = d.supplierOutOfStock || [], supplierLow = d.supplierLowStock || [];
-    const soldOut = d.outOfStock || [];
-    // The server ships the true totals on every response; fall back to the
-    // row count for an older payload that predates the counts block.
-    const total = (key, rows) => Math.max(Number((d.counts || {})[key] || 0), (rows || []).length);
-    attentionQueues = {
-      lowStock: { ...ATTENTION_QUEUES.lowStock, rows: low, total: total("lowStock", low) },
-      outOfStock: { ...ATTENTION_QUEUES.outOfStock, rows: soldOut, total: total("outOfStock", soldOut) },
-      supplierLow: { ...ATTENTION_QUEUES.supplierLow, rows: supplierLow, total: total("supplierLowStock", supplierLow) },
-      supplierOut: { ...ATTENTION_QUEUES.supplierOut, rows: supplierOut, total: total("supplierOutOfStock", supplierOut) },
-    };
-    setOrderBadge(pending.length);
-    const stockBars = ["lowStock", "outOfStock", "supplierLow", "supplierOut"]
-      .filter((key) => attentionQueues[key].total > 0)
-      .map((key) => attentionSummaryBar(key, attentionQueues[key].total))
-      .join("");
-    if (!pending.length && !stockBars && !stale.length) {
-      box.innerHTML = `<div class="needs-clear"><strong>All clear for now.</strong><span>No pending orders or low-stock items need action.</span></div>`;
-    } else {
-      const pendingBlock = `<article class="attention-block"><div class="attention-title"><strong>Pending orders</strong><b>${pending.length}</b></div>${pending.length ? `<ul class="attention-list">${pending.slice(0, 5).map(attentionOrderLine).join("")}</ul>${pending.length > 5 ? `<small class="attention-more">+ ${pending.length - 5} more</small>` : ""}<button type="button" class="au-link-btn attention-action" data-attention-tab="orders">Review orders →</button>` : `<p class="empty">No pending orders.</p>`}</article>`;
-      const staleBlock = `<article class="attention-block ${stale.length ? "is-alert" : ""}"><div class="attention-title"><strong>Waiting over 24 hours</strong><b>${stale.length}</b></div>${stale.length ? `<ul class="attention-list">${stale.slice(0, 3).map(attentionOrderLine).join("")}</ul><button type="button" class="au-link-btn attention-action" data-attention-tab="orders">Follow up →</button>` : `<p class="empty">No overdue pending orders.</p>`}</article>`;
-      // Stock queues render as compact one-line summaries above the order
-      // blocks: the dashboard stays short no matter how low the shelves are,
-      // and the full list is one tap away in the drawer.
-      box.innerHTML = `<div class="needs-bars">${stockBars}</div><div class="needs-grid">${pendingBlock}${staleBlock}</div>`;
-    }
-    bindAttentionDrawer();
-    box.querySelectorAll("[data-attention-bar]").forEach((bar) => {
-      bar.onclick = () => openAttentionDrawer(bar.dataset.attentionBar);
-    });
-    box.querySelectorAll("[data-attention-tab]").forEach((button) => { button.onclick = () => paintDesk(button.dataset.attentionTab); });
-  } catch (err) {
-    const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
-    box.innerHTML = `<p class="empty" role="alert"><strong>Dashboard data unavailable.</strong> ${JA.escape(detail || "Stock and order status could not be verified. This is not an all-clear result.")} Try Refresh.</p>`;
-  }
-}
 async function fillAnalytics() {
-  fillNeedsAttention();
   fillSupplierAlertBanner();
   const data = await JA.adminAnalytics(dashRange);
   if (!data) { const box = $("#panel-analytics"); if (box) box.innerHTML = `<p class="empty">Could not load analytics.</p>`; return; }
@@ -2963,12 +3320,17 @@ async function fillAnalytics() {
   if (customLabel) customLabel.addEventListener("click", () => { if (custom) { custom.hidden = false; custom.focus(); custom.select(); } });
   if (custom) custom.addEventListener("change", () => { const v = Math.max(1, Math.min(400, Number(custom.value) || 30)); dashRange = v; custom.value = v; paintDesk("analytics"); });
   const ref = $("#an-refresh"); if (ref) ref.onclick = () => { paintDesk("analytics"); JA.toast("Refreshed."); };
-  const attentionRef = $("#needs-attention-refresh"); if (attentionRef) attentionRef.onclick = fillNeedsAttention;
 }
 let liveTimer = null;
 function startDashTimer() {
   clearInterval(dashTimer);
-  dashTimer = setInterval(() => { if (document.body.dataset.page !== "admin") return; const on = document.querySelector("#panel-analytics.is-on"); if (on && !document.hidden) fillAnalytics(); }, 30000);
+  dashTimer = setInterval(() => {
+    if (document.body.dataset.page !== "admin" || document.hidden) return;
+    // Home is what the owner leaves open on her phone: keep today's four
+    // numbers honest without her having to pull to refresh.
+    if (document.querySelector("#panel-home.is-on")) { fillHome(); return; }
+    if (document.querySelector("#panel-analytics.is-on")) fillAnalytics();
+  }, 30000);
   clearInterval(liveTimer);
   liveTimer = setInterval(() => { if (document.body.dataset.page !== "admin") return; const on = document.querySelector("#panel-analytics.is-on"); if (on && !document.hidden && $("#an-feed")) fillLiveFeed(); }, 10000);
 }
@@ -3011,8 +3373,30 @@ function orderActionsHTML(o) {
   const s = o.status || "pending";
   const del = `<button type="button" class="btn btn-line btn-danger" data-del-order="${esc(o.id)}">Delete</button>`;
   if (s === "pending") return `<button type="button" class="btn" data-confirm="${esc(o.id)}">Confirm payment</button><button type="button" class="btn btn-line" data-partial="${esc(o.id)}">Record partial payment</button><button type="button" class="btn btn-line btn-danger" data-decline="${esc(o.id)}">Decline invalid receipt</button>${del}`;
-  if (s === "confirmed") return `<button type="button" class="btn btn-line" data-reopen="${esc(o.id)}">Back to pending</button>${del}`;
+  if (s === "confirmed") {
+    // Round 3: the money lives inside the order. Delivered, refund and cancel
+    // are three actions on the order itself; none of them rewrites the sale
+    // that was already counted.
+    const delivered = o.delivered
+      ? `<span class="status-pill past">Delivered${o.delivered.at ? " · " + esc(String(o.delivered.at).slice(0, 10)) : ""}</span>`
+      : `<button type="button" class="btn" data-delivered="${esc(o.id)}">Mark delivered</button>`;
+    const cancelled = o.cancelled
+      ? `<span class="status-pill declined">Cancelled${o.cancelled.at ? " · " + esc(String(o.cancelled.at).slice(0, 10)) : ""}</span>`
+      : `<button type="button" class="btn btn-line btn-danger" data-cancel-order="${esc(o.id)}">Cancel order</button>`;
+    return `${delivered}<button type="button" class="btn btn-line" data-refund="${esc(o.id)}">Add refund</button>${cancelled}<button type="button" class="btn btn-line" data-reopen="${esc(o.id)}">Back to pending</button>${del}`;
+  }
   return `<button type="button" class="btn btn-line" data-reopen="${esc(o.id)}">Reopen (back to pending)</button>${del}`;
+}
+function orderMoneyHTML(o) {
+  const rows = (o.refunds || []);
+  const cancelled = o.cancelled;
+  if (!rows.length && !cancelled) return "";
+  const total = rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
+  const due = cancelled ? Math.max(0, Number(cancelled.refundDue) || 0) : 0;
+  return `<div class="admin-note adx-order-money">
+    ${rows.length ? `<p><strong>Refunds recorded: ${esc(JA.money(total, o.currency))}</strong> — ${rows.map((r) => `${esc(JA.money(r.amount, o.currency))}${r.reason ? " (" + esc(r.reason) + ")" : ""}${r.at ? " · " + esc(String(r.at).slice(0, 10)) : ""}`).join("; ")}</p>` : ""}
+    ${cancelled ? `<p><strong>Cancelled${cancelled.reason ? " — " + esc(cancelled.reason) : ""}.</strong> ${due ? `Refund due: <strong>${esc(JA.money(due, o.currency))}</strong> — money received that was not returned yet.` : "All money received was returned."}</p>` : ""}
+  </div>`;
 }
 function orderReviewHTML(o) {
   const review = o.payment_review || {};
@@ -3024,7 +3408,7 @@ function orderReviewHTML(o) {
 function orderCardHTML(o) {
   const c = o.customer || {}; const shot = o.proofUrl || (JA.getProof && JA.getProof(o.id, o.proof)) || ""; const when = o.at ? new Date(o.at).toLocaleString() : ""; const s = o.status || "pending"; const nItems = (o.items || []).reduce((n, i) => n + (Number(i.qty) || 0), 0);
   const selected = selectedOrderIds.has(String(o.id)) ? " checked" : "";
-  return `<details class="adx-order" data-order="${esc(o.id)}"><summary class="adx-order-row"><span class="adx-select-wrap"><input type="checkbox" class="adx-row-select" data-order-select="${esc(o.id)}"${selected} aria-label="Select order ${esc(o.id)}" /></span><span class="adx-order-id">${esc(o.id)}</span><span class="adx-order-who"><strong>${esc(c.name || "Customer")}</strong><small>${esc(when)} · ${nItems} item(s)</small></span><span class="adx-order-total">${esc(JA.money(o.total, o.currency))}</span><span class="status-pill ${esc(s)}">${esc(orderStatusLabel(s))}</span></summary><div class="adx-order-body"><div class="order-card-top"><div><p><strong>${esc(c.name || "Customer")}</strong></p><p>${esc(c.email || "")}</p><p>${esc(c.phone || "")} · ${esc([c.city, c.zone].filter(Boolean).join(" / "))}</p><p>${esc([c.address, c.country].filter(Boolean).join(", "))}</p>${c.note ? `<p class="order-note"><em>Note:</em> ${esc(c.note)}</p>` : ""}<p>${esc(when)}</p></div><div><p style="margin-top:8px"><strong>${esc(JA.money(o.total, o.currency))}</strong> · ${o.currency === "NGN" ? "Naira" : "CFA"}</p><p class="admin-note">Pay by ${esc(o.payment || o.currency || "")}</p></div></div><ul class="order-items">${(o.items || []).map((i) => `<li class="order-item">${orderItemThumb(i)}<span class="order-item-text">${i.qty}× ${esc(i.name)}${i.color ? " · " + esc(i.color) : ""}${i.note ? ` <small class="order-item-note">${esc(i.note)}</small>` : ""}${i.bulkPercent ? ` <em class="bulk-tag">bulk ${esc(String(i.bulkPercent))}% off</em>` : ""}</span></li>`).join("")}</ul>${(o.bulkDiscount && o.bulkDiscount.length) ? `<p class="admin-note">Automatic bulk discount applied: ${o.bulkDiscount.map((b) => `${esc(b.name)} (${b.qty} units → ${esc(String(b.percent))}%)`).join(", ")}.</p>` : ""}${orderReviewHTML(o)}${o.proofUploadFailed ? `<p class="proof-upload-failed" role="alert">⚠️ Proof Upload Failed — ask the customer to resend the receipt.</p>` : ""}${shot ? receiptViewer(shot, `Payment receipt for ${o.id}`, `${o.id}-receipt`) : `<p class="empty">No receipt attached.</p>`}<div class="order-actions">${orderActionsHTML(o)}</div></div></details>`;
+  return `<details class="adx-order" data-order="${esc(o.id)}"><summary class="adx-order-row"><span class="adx-select-wrap"><input type="checkbox" class="adx-row-select" data-order-select="${esc(o.id)}"${selected} aria-label="Select order ${esc(o.id)}" /></span><span class="adx-order-id">${esc(o.id)}</span><span class="adx-order-who"><strong>${esc(c.name || "Customer")}</strong><small>${esc(when)} · ${nItems} item(s)</small></span><span class="adx-order-total">${esc(JA.money(o.total, o.currency))}</span><span class="status-pill ${esc(s)}">${esc(orderStatusLabel(s))}</span></summary><div class="adx-order-body"><div class="order-card-top"><div><p><strong>${esc(c.name || "Customer")}</strong></p><p>${esc(c.email || "")}</p><p>${esc(c.phone || "")} · ${esc([c.city, c.zone].filter(Boolean).join(" / "))}</p><p>${esc([c.address, c.country].filter(Boolean).join(", "))}</p>${c.note ? `<p class="order-note"><em>Note:</em> ${esc(c.note)}</p>` : ""}<p>${esc(when)}</p></div><div><p style="margin-top:8px"><strong>${esc(JA.money(o.total, o.currency))}</strong> · ${o.currency === "NGN" ? "Naira" : "CFA"}</p><p class="admin-note">Pay by ${esc(o.payment || o.currency || "")}</p></div></div><ul class="order-items">${(o.items || []).map((i) => `<li class="order-item">${orderItemThumb(i)}<span class="order-item-text">${i.qty}× ${esc(i.name)}${i.color ? " · " + esc(i.color) : ""}${i.note ? ` <small class="order-item-note">${esc(i.note)}</small>` : ""}${i.bulkPercent ? ` <em class="bulk-tag">bulk ${esc(String(i.bulkPercent))}% off</em>` : ""}</span></li>`).join("")}</ul>${(o.bulkDiscount && o.bulkDiscount.length) ? `<p class="admin-note">Automatic bulk discount applied: ${o.bulkDiscount.map((b) => `${esc(b.name)} (${b.qty} units → ${esc(String(b.percent))}%)`).join(", ")}.</p>` : ""}${orderReviewHTML(o)}${orderMoneyHTML(o)}${o.proofUploadFailed ? `<p class="proof-upload-failed" role="alert">⚠️ Proof Upload Failed — ask the customer to resend the receipt.</p>` : ""}${shot ? receiptViewer(shot, `Payment receipt for ${o.id}`, `${o.id}-receipt`) : `<p class="empty">No receipt attached.</p>`}<div class="order-actions">${orderActionsHTML(o)}</div></div></details>`;
 }
 let orderFilter = "all";
 function supplierAlertsPanel() {
@@ -3774,10 +4158,12 @@ async function fillOrders() {
   if (orderFrom) opts.from = orderFrom;
   if (orderTo) opts.to = orderTo;
   const ordersRequest = JA.adminOrders(opts);
-  const attentionRequest = window.JA_NET ? window.JA_NET.api("api/admin/needs-attention").catch(() => null) : Promise.resolve(null);
+  // The dock badge is Home's own "new orders" count (round 3), so the badge
+  // and the Home card can never disagree.
+  const homeRequest = window.JA_NET ? window.JA_NET.api("api/admin/home").catch(() => null) : Promise.resolve(null);
   serverOrders = await ordersRequest;
-  const attention = await attentionRequest;
-  if (attention && attention.ok !== false) setOrderBadge((attention.pending || []).length);
+  const home = await homeRequest;
+  if (home && home.ok !== false && home.home) setOrderBadge(home.home.newOrders || 0);
   bindOrderBulk();
   orderPage = 1;
   document.querySelectorAll("[data-ofilter]").forEach((b) => {
@@ -3843,6 +4229,26 @@ function bindOrderButtons() {
       JA.success("Reopened · " + b.dataset.reopen); fillOrders();
     };
   });
+  box.querySelectorAll("[data-delivered]").forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.delivered; b.disabled = true;
+      try {
+        await window.JA_NET.api(`api/admin/orders/${encodeURIComponent(id)}/delivered`, { method: "POST", body: {} });
+        JA.success("Marked delivered · " + id);
+        fillOrders();
+        if (document.querySelector("#home-cards")) fillHome();
+      } catch (err) {
+        b.disabled = false;
+        JA.error(String((err && (err.message || (err.data && err.data.error))) || "Could not mark that order delivered."));
+      }
+    };
+  });
+  box.querySelectorAll("[data-refund]").forEach((b) => {
+    b.onclick = () => openOrderMoneySheet(b.dataset.refund, "refund");
+  });
+  box.querySelectorAll("[data-cancel-order]").forEach((b) => {
+    b.onclick = () => openOrderMoneySheet(b.dataset.cancelOrder, "cancel");
+  });
   box.querySelectorAll("[data-del-order]").forEach((b) => {
     b.onclick = async () => {
       const id = b.dataset.delOrder;
@@ -3852,6 +4258,91 @@ function bindOrderButtons() {
       if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not delete the order."); b.disabled = false; return; }
       JA.success("Deleted " + id + "."); serverOrders = serverOrders.filter((o) => o.id !== id); renderOrderPage(); fillProofs();
     };
+  });
+}
+/* Money actions live INSIDE the order (round 3): a refund is an amount with a
+ * reason and its own date, and a cancellation deducts only the money actually
+ * returned. Both are recorded on the order itself, so the sale that was
+ * already counted is never rewritten. */
+function openOrderMoneySheet(orderId, kind) {
+  const order = serverOrders.find((o) => o.id === orderId) || { id: orderId };
+  const currency = order.currency === "CFA" ? "CFA" : "NGN";
+  const today = new Date().toISOString().slice(0, 10);
+  const total = Number(order.total) || 0;
+  const body = kind === "refund" ? `
+    <form class="mn-form" id="refund-form">
+      <p class="mn-hint">This order total is <strong>${esc(cashText(total, currency))}</strong>. A refund is deducted from the day you record it, and the supplier cost stays unless the supplier refunded you too.</p>
+      <div class="mn-pair">
+        <label>Amount refunded
+          <input name="amount" type="number" min="1" step="1" inputmode="numeric" required placeholder="0" /></label>
+        <label>Date
+          <input name="date" type="date" value="${today}" /></label>
+      </div>
+      <label>Reason
+        <input name="reason" maxlength="200" placeholder="e.g. wrong colour" /></label>
+      <label class="mn-check"><input type="checkbox" name="reverseCost" /> The supplier refunded this item too (remove its cost from profit)</label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary">Record refund</button>
+        <button type="button" class="btn btn-line" data-sheet-close>Cancel</button>
+      </div>
+    </form>` : `
+    <form class="mn-form" id="cancel-form">
+      <p class="mn-hint">Cancelling deducts only the money you actually returned. Anything still held shows as <strong>Refund due</strong> on Money.</p>
+      <label>Reason
+        <input name="reason" maxlength="200" placeholder="e.g. customer changed her mind" /></label>
+      <div class="mn-pair">
+        <label>Money already returned
+          <input name="refunded" type="number" min="0" step="1" inputmode="numeric" value="0" /></label>
+        <label>Date
+          <input name="date" type="date" value="${today}" /></label>
+      </div>
+      <label class="mn-check"><input type="checkbox" name="keepCost" checked /> I already bought the goods (keep their supplier cost)</label>
+      <p class="mn-form-error" data-sheet-error hidden role="alert"></p>
+      <div class="mn-form-actions">
+        <button type="submit" class="btn hm-primary">Cancel this order</button>
+        <button type="button" class="btn btn-line" data-sheet-close>Not now</button>
+      </div>
+    </form>`;
+  const sheet = moneySheet(kind === "refund" ? `Refund · ${orderId}` : `Cancel · ${orderId}`, body);
+  const form = sheet.querySelector(kind === "refund" ? "#refund-form" : "#cancel-form");
+  const field = (name) => form.querySelector(`[name="${name}"]`);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (moneyBusy) return;
+    const amount = Math.round(Number((field("amount") || field("refunded") || {}).value) || 0);
+    const date = (field("date") || {}).value || "";
+    const reason = String((field("reason") || {}).value || "").trim();
+    if (kind === "refund" && !(amount > 0)) {
+      sheetError(sheet, "Type the amount you returned — it must be more than zero.");
+      return;
+    }
+    moneyBusy = true;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      if (kind === "refund") {
+        await window.JA_NET.api(`api/admin/orders/${encodeURIComponent(orderId)}/refund`, {
+          method: "POST",
+          body: { amount, reason, date, reverseCost: !!(field("reverseCost") || {}).checked },
+        });
+        JA.success("Refund recorded.");
+      } else {
+        await window.JA_NET.api(`api/admin/orders/${encodeURIComponent(orderId)}/cancel`, {
+          method: "POST",
+          body: { reason, refunded: amount, keepCost: !!(field("keepCost") || {}).checked, date },
+        });
+        JA.success("Order cancelled.");
+      }
+      closeMoneySheet();
+      fillOrders();
+      if (document.querySelector("#home-cards")) fillHome();
+    } catch (err) {
+      sheetError(sheet, String((err && (err.message || (err.data && err.data.error))) || "That could not be saved."));
+    } finally {
+      moneyBusy = false;
+      if (submit) submit.disabled = false;
+    }
   });
 }
 function accountPanel() {
@@ -6417,13 +6908,16 @@ async function fillSalesInsights() {
     };
   });
 }
-const TAB_TITLES = { analytics: "Dashboard", deals: "Deals", products: "Products", orders: "Orders", sales: "Sales", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
-// The pinned bottom dock carries the five primary sections (owner directive
-// 2026-09-12: Dashboard, Products, Orders, Sales, Marketing — the storefront
-// dock shape). Every other section stays one tap away behind the "More"
-// button, so no admin capability is lost.
-const ADMIN_DOCK_TABS = ["analytics", "products", "orders", "sales", "marketing"];
-const ADMIN_MORE_TABS = ["deals", "supplierAlerts", "categories", "delivery", "settings", "account"];
+const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", products: "Products", orders: "Orders", sales: "Batch sales", money: "Money", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
+// The pinned bottom dock carries the five sections the shop runs on (owner
+// directive 2026-12-27): Home, Orders, Products, Money, More. Home answers
+// today's sales/profit/new orders/to deliver; Money answers sales − supplier
+// cost − expenses per currency. Everything else — the old dashboard traffic
+// charts, deals, marketing, supplier alerts, categories, delivery, settings,
+// account and the retired batch ledger — stays one tap away behind "More", so
+// no admin capability is lost.
+const ADMIN_DOCK_TABS = ["home", "orders", "products", "money"];
+const ADMIN_MORE_TABS = ["deals", "sales", "marketing", "supplierAlerts", "categories", "delivery", "analytics", "settings", "account"];
 const ADX_ICONS = {
   analytics: `<svg viewBox="0 0 24 24"><path d="M4 19V9h3v10H4zm6.5 0V5h3v14h-3zm6.5 0v-7h3v7h-3z"/></svg>`,
   products: `<svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v9l-8 4-8-4V8zm8 4l8-4M12 12v9M12 12L4 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
@@ -6436,6 +6930,8 @@ const ADX_ICONS = {
   account: `<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.5 20c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
   accounting: `<svg viewBox="0 0 24 24"><path d="M4 19.5h16M6.5 16V9.5h3V16m2.5 0V5h3v11m2.5 0v-4.5h3V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   deals: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.9 12.7 11 5.6A2 2 0 0 1 12.4 5H18a2 2 0 0 1 2 2v5.6a2 2 0 0 1-.6 1.4l-7.1 7.1a2 2 0 0 1-2.8 0l-5.6-5.6a2 2 0 0 1 0-2.8Z"/><circle cx="15.6" cy="8.4" r="1.15"/><path d="M8.6 15.4l3.4-3.4"/></svg>`,
+  home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 10.4 12 3.8l8.4 6.6V20a.8.8 0 0 1-.8.8h-4.4v-6.2H8.8v6.2H4.4a.8.8 0 0 1-.8-.8z"/></svg>`,
+  money: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6.2" width="18" height="11.6" rx="2.2"/><circle cx="12" cy="12" r="2.6"/><path d="M6.2 9.4v.01M17.8 14.6v.01"/></svg>`,
   more: `<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.9" fill="currentColor" stroke="none"/></svg>`,
 };
 
@@ -6499,19 +6995,21 @@ function setOrderBadge(count) {
     badge.hidden = n === 0;
   });
 }
-function paintDesk(tab = "analytics") {
+function paintDesk(tab = "home") {
   const pending = orderAttentionCount;
   const supplierUnread = Math.max(0, Number(supplierAlertCounts.unread) || 0);
   const navBtn = (id, badge) => `<button type="button" data-tab="${id}" class="adx-nav-btn ${tab === id ? "is-on" : ""}">${ADX_ICONS[id]}<span>${TAB_TITLES[id]}</span>${id === "orders" ? `<em class="adx-badge" data-orders-badge${badge ? "" : " hidden"}>${badge || 0}</em>` : id === "supplierAlerts" ? `<em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em>` : ""}</button>`;
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=265" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
-        <nav class="adx-nav">${navBtn("analytics")}${navBtn("deals")}${navBtn("products")}${navBtn("orders", pending || "")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=269" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
       <main class="adx-main">
-        <header class="adx-head"><h1>${TAB_TITLES[tab] || "Dashboard"}</h1><div class="adx-head-actions"><a class="btn btn-line" href="index.html">View store</a><button type="button" class="btn btn-line" id="logout-m">Sign out</button></div></header>
+        <header class="adx-head"><h1>${TAB_TITLES[tab] || "Home"}</h1><div class="adx-head-actions"><a class="btn btn-line" href="index.html">View store</a><button type="button" class="btn btn-line" id="logout-m">Sign out</button></div></header>
+        <section class="panel ${tab === "home" ? "is-on" : ""}" id="panel-home">${tab === "home" ? homePanel() : ""}</section>
+        <section class="panel ${tab === "money" ? "is-on" : ""}" id="panel-money">${tab === "money" ? moneyPanel() : ""}</section>
         <section class="panel ${tab === "analytics" ? "is-on" : ""}" id="panel-analytics">${tab === "analytics" ? analyticsPanel() : ""}</section>
         <section class="panel ${tab === "deals" ? "is-on" : ""}" id="panel-deals">${tab === "deals" ? dealsPanel() : ""}</section>
         <section class="panel ${tab === "products" ? "is-on" : ""}" id="panel-products">${tab !== "products" ? "" : editingId === "new" ? `<div id="form-slot">${productForm()}</div>` : (editingId ? `<div id="form-slot">${productForm(JA.product(editingId) || {})}</div>` : productsTable())}</section>
@@ -6526,15 +7024,17 @@ function paintDesk(tab = "analytics") {
       </main>
     </div>
     <nav class="admin-app-nav" aria-label="Admin sections">
-      <button type="button" data-tab="analytics" class="${tab === "analytics" ? "is-on" : ""}">${ADX_ICONS.analytics}<span>Dashboard</span></button>
-      <button type="button" data-tab="products" class="${tab === "products" ? "is-on" : ""}">${ADX_ICONS.products}<span>Products</span></button>
+      <button type="button" data-tab="home" class="${tab === "home" ? "is-on" : ""}">${ADX_ICONS.home}<span>Home</span></button>
       <button type="button" data-tab="orders" class="${tab === "orders" ? "is-on" : ""}">${ADX_ICONS.orders}<span>Orders</span><em class="adx-badge" data-orders-badge${pending ? "" : " hidden"}>${pending || 0}</em></button>
-      <button type="button" data-tab="sales" class="${tab === "sales" ? "is-on" : ""}">${ADX_ICONS.sales}<span>Sales</span></button>
-      <button type="button" data-tab="marketing" class="${tab === "marketing" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Marketing</span></button>
+      <button type="button" data-tab="products" class="${tab === "products" ? "is-on" : ""}">${ADX_ICONS.products}<span>Products</span></button>
+      <button type="button" data-tab="money" class="${tab === "money" ? "is-on" : ""}">${ADX_ICONS.money}<span>Money</span></button>
       <button type="button" data-admin-more aria-expanded="false" aria-controls="admin-more-sheet" class="${ADMIN_MORE_TABS.indexOf(tab) >= 0 ? "is-on" : ""}">${ADX_ICONS.more}<span>More</span></button>
     </nav>
     <div class="admin-more-sheet" id="admin-more-sheet" role="group" aria-label="More sections" hidden>
       <button type="button" data-tab="deals" class="${tab === "deals" ? "is-on" : ""}">${ADX_ICONS.deals}<span>Deals</span></button>
+      <button type="button" data-tab="sales" class="${tab === "sales" ? "is-on" : ""}">${ADX_ICONS.sales}<span>Batch sales</span></button>
+      <button type="button" data-tab="marketing" class="${tab === "marketing" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Marketing</span></button>
+      <button type="button" data-tab="analytics" class="${tab === "analytics" ? "is-on" : ""}">${ADX_ICONS.analytics}<span>Traffic</span></button>
       <button type="button" data-tab="supplierAlerts" class="${tab === "supplierAlerts" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Supplier Alerts</span><em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em></button>
       <button type="button" data-tab="categories" class="${tab === "categories" ? "is-on" : ""}">${ADX_ICONS.categories}<span>Categories</span></button>
       <button type="button" data-tab="delivery" class="${tab === "delivery" ? "is-on" : ""}">${ADX_ICONS.delivery}<span>Delivery</span></button>
@@ -6559,6 +7059,21 @@ function paintDesk(tab = "analytics") {
       moreBtn.setAttribute("aria-expanded", opening ? "true" : "false");
     };
   }
+  if (tab === "home") { fillHome(); startDashTimer(); }
+  if (tab === "money") { fillMoney(moneyPeriod); }
+  document.querySelectorAll("[data-open-add-order]").forEach((b) => { b.onclick = openAddOrder; });
+  document.querySelectorAll("[data-open-add-expense]").forEach((b) => { b.onclick = () => openAddExpense(); });
+  document.querySelectorAll("[data-money-period]").forEach((b) => {
+    b.onclick = () => {
+      moneyPeriod = b.dataset.moneyPeriod;
+      document.querySelectorAll("[data-money-period]").forEach((chip) => {
+        chip.classList.toggle("is-on", chip.dataset.moneyPeriod === moneyPeriod);
+      });
+      const body = $("#money-body");
+      if (body) body.innerHTML = `<p class="empty">Adding up…</p>`;
+      fillMoney(moneyPeriod);
+    };
+  });
   if (tab === "analytics") { fillAnalytics(); startDashTimer(); }
   if (tab === "deals") { fillDeals(); }
   if (tab === "orders") { proofPage = 1; crashPage = 1; fillOrders(); fillProofs(); fillCrashReports(); refreshMailStatus(); const mt = $("#mail-test"); if (mt) mt.onclick = sendTestEmail; const cc = $("#crash-clear-all"); if (cc) cc.onclick = clearAllCrashReports; }
@@ -6921,7 +7436,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=265", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=269", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");

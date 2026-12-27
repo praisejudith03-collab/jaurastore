@@ -267,11 +267,20 @@ def test_deals_sits_in_the_navigation_right_after_home():
     assert "DEALS_EMBLEM" in store, "the dock must use the custom Deals emblem"
 
 
-def test_admin_navigation_carries_deals_right_after_dashboard():
+def test_admin_navigation_keeps_deals_one_tap_away_from_home():
+    """Round 3 (2026-12-27): the dock is Home, Orders, Products, Money, More.
+    Deals stays a first-class admin section — reachable from More, and it still
+    keeps its own emblem and desk."""
     admin = _read("js/admin.js")
     nav = admin[admin.index('<nav class="adx-nav">'):]
     nav = nav[:nav.index("</nav>")]
-    assert nav.index('navBtn("analytics")') < nav.index('navBtn("deals")') < nav.index('navBtn("products")')
+    assert nav.index('navBtn("home")') < nav.index('navBtn("deals")') < nav.index('navBtn("account")')
+    docks = admin[admin.index("const ADMIN_DOCK_TABS"):]
+    docks = docks[:docks.index("];")]
+    assert docks.index('"home"') < docks.index('"money"')
+    more = admin[admin.index("const ADMIN_MORE_TABS"):]
+    more = more[:more.index("];")]
+    assert '"deals"' in more, "Deals must stay reachable behind More"
     assert "deals: \"Deals\"" in admin
     assert "dealsPanel()" in admin and "api/admin/deals" in admin
     # The emblem is the house hang-tag, never a mart cart glyph.
