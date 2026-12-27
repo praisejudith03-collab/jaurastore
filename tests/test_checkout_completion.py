@@ -9,18 +9,20 @@ def _read(name):
     return (ROOT / name).read_text(encoding="utf-8")
 
 
-def test_checkout_has_only_two_steps_and_required_instructions():
+def test_checkout_has_no_step_strip_and_keeps_required_instructions():
     html = _read("checkout.html")
-    breadcrumb = re.search(r'<ol class="ck-steps".*?</ol>', html, re.S)
-    assert breadcrumb, "checkout breadcrumb is missing"
-    steps = breadcrumb.group(0).upper()
-    assert "SHOPPING CART" in steps and "CHECKOUT" in steps
-    assert "ORDER COMPLETE" not in steps
-    assert "Please fill this form before checking out." in html
+    # 2026-12-27: the SHOPPING CART / CHECKOUT breadcrumb strip was removed
+    # from the checkout page at the owner's request.
+    assert 'class="ck-steps"' not in html
+    assert "Fill in your details to place your order." in html
     assert "Please send the exact amount for your order to be confirmed." in html
     assert 'data-wa-toggle="nigeria"' not in html
     assert 'data-wa-toggle="benin"' not in html
-    assert html.index("Please fill this form before checking out.") < html.index('data-checkout>')
+    assert html.index("Fill in your details to place your order.") < html.index('data-checkout>')
+    # Delivery times now live in a collapsed accordion.
+    assert 'ck-delivery-times' in html and "<summary" in html
+    assert "Lagos (Mainland &amp; Island): within 24 to 72 hours." in html
+    assert "within 4 to 12 business days." in html
 
 
 def test_order_complete_step_exists_only_on_dedicated_success_page():
@@ -61,14 +63,12 @@ def test_place_order_immediately_shows_the_dedicated_success_view():
 
 def test_homepage_prioritizes_hero_and_defers_external_scripts():
     html = _read("index.html")
-    assert '<link rel="preload" as="image" href="images/products/smartwatch-with-game-pad.jpg" fetchpriority="high"' in html
+    # 2026-12-27: the hero video/static pair is replaced by the swipeable 3D
+    # best-seller stack - no smartwatch preload, no hero img anymore.
+    assert 'data-best-stack' in html
+    assert 'id="hero-video"' not in html and 'hero-static-img' not in html
     assert '<link rel="preload" as="font"' in html
     assert '<link rel="preconnect" href="https://rvkweyipqgsggcnimhxf.supabase.co" crossorigin' in html
-    hero = re.search(r'<img id="hero-static-img"[^>]+>', html)
-    assert hero
-    for attr in ('width="610"', 'height="900"', 'loading="eager"',
-                 'fetchpriority="high"', 'decoding="async"'):
-        assert attr in hero.group(0)
     external_scripts = re.findall(r'<script\s+([^>]*\bsrc="[^"]+"[^>]*)>', html)
     assert external_scripts and all("defer" in attrs for attrs in external_scripts)
     assert 'http-equiv="cache-control"' not in html.lower()

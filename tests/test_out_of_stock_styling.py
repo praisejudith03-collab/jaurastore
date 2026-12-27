@@ -186,9 +186,11 @@ def test_the_buttons_are_really_disabled_and_labelled():
         'a sold-out card button must read "Out of stock"')
     assert 'class="card${sold ? " is-oos" : ""}"' in card, (
         "the card needs the is-oos hook the stylesheet targets")
-    assert '<button class="add-mini mv-add" ${sold ? "disabled" : ""}' in app, (
-        "the most-viewed rail must disable sold-out buttons too")
-    assert '<button class="btn" data-buy ${p.stock <= 0 ? "disabled" : ""}>' in app, (
+    rail = app.split("function paintMostViewed", 1)[1][:1500]
+    assert "cardHTML" in rail, (
+        "the trending rail paints the store's standard cards, so sold-out "
+        "buttons are disabled by cardHTML itself")
+    assert '<button class="btn" data-buy ${soldOut ? "disabled" : ""}>' in app, (
         "the product page must disable Add to cart when stock is gone")
     assert 't("pdp.oos")' in app
 

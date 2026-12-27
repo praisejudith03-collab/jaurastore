@@ -2722,18 +2722,35 @@ def reserve_stock(pid, qty, option_key=None, actor=None):
         matched = _option_stock_key_for(rec, option_key) if option_key else None
         if option_key and matched is None:
             return None
-        if matched is not None:
+
+        def _counted_cell(raw):
+            """Explicit numeric cell count, or None when never counted."""
+            if raw is None or (isinstance(raw, str) and not raw.strip()):
+                return None
             try:
-                variant_qty = int(rec["optionStock"][matched] or 0)
+                return max(0, int(str(raw).strip()))
             except (TypeError, ValueError):
-                variant_qty = 0
-            if variant_qty < qty:
+                return None
+
+        variant_counted = False
+        if matched is not None:
+            variant_counted = _counted_cell(rec["optionStock"].get(matched)) is not None
+            if variant_counted:
+                if _counted_cell(rec["optionStock"].get(matched)) < qty:
+                    return None
+            elif any(_counted_cell(v) is not None
+                     for v in rec["optionStock"].values()):
+                # Siblings are counted but this variant never was: unassigned
+                # inventory, exactly as api._stock_available reads it. When
+                # NOTHING on the row is counted, the product total (already
+                # enforced above) is the real number and the variant cell
+                # stays untouched - never a fabricated explicit zero.
                 return None
         rec["stock"] = max(0, stock - qty)
         rec["stock_quantity"] = rec["stock"]
-        if matched is not None:
+        if matched is not None and variant_counted:
             os_map = dict(rec["optionStock"])
-            os_map[matched] = max(0, int(os_map[matched] or 0) - qty)
+            os_map[matched] = max(0, _counted_cell(os_map.get(matched)) - qty)
             rec["optionStock"] = os_map
         # Write the override row directly (upsert() would re-take the lock we
         # already hold).

@@ -505,13 +505,14 @@ def test_desktop_logo_is_centered_on_one_row_and_currency_pill_floats(mobile, li
         f"the pill must float ~106px above the bottom (stacked clear over "
         f"WhatsApp), gap {bottom_gap}")
     pill_bg = pill.evaluate("el => getComputedStyle(el).backgroundColor")
-    assert pill_bg.replace(" ", "") in ("rgb(255,255,255)",), pill_bg
+    # 2026-12-27 warm-editorial retheme: the pill is sand-cream (#F8EFDC).
+    assert pill_bg.replace(" ", "") in ("rgb(248,239,220)",), pill_bg
     on_btn = mobile.locator('.cur-float button[data-cur="NGN"]')
     on_bg = on_btn.evaluate("el => getComputedStyle(el).backgroundColor")
-    # Owner retheme 2026-09-28: the active currency is rich espresso brown,
-    # NOT the retired vibrant purple. (#33251A = rgb(51, 37, 26))
-    assert on_bg.replace(" ", "") == "rgb(51,37,26)", (
-        f"the active currency must be #33251A, got {on_bg}")
+    # 2026-12-27 retheme: the active currency is terracotta-rust (#9E4728 =
+    # rgb(158, 71, 40)) on the sand pill - never espresso or the retired purple.
+    assert on_bg.replace(" ", "") == "rgb(158,71,40)", (
+        f"the active currency must be #9E4728, got {on_bg}")
     wa = mobile.locator(".wa-float")
     wbox = _box(wa)
     assert 900 - (wbox["y"] + wbox["height"]) <= 25, (
@@ -521,8 +522,8 @@ def test_desktop_logo_is_centered_on_one_row_and_currency_pill_floats(mobile, li
     assert pbox["y"] + pbox["height"] <= wbox["y"] - 10, (
         "the currency pill must sit clearly ABOVE the WhatsApp bubble "
         f"(pill {pbox}, WhatsApp {wbox})")
-    # And the two golden butterflies still fly, exactly as the owner left them.
-    assert mobile.locator("#site-header .header-flies .hfly").count() == 2
+    # 2026-12-27: no butterflies anywhere on the storefront.
+    assert mobile.locator("#site-header .header-flies .hfly").count() == 0
     mobile.locator('#site-header [data-open-search]').click()
     expect(mobile.locator('[data-search-input]')).to_be_visible()
     expect(mobile.locator('[data-search]')).to_have_count(1)
@@ -600,7 +601,7 @@ def test_automatic_language_and_currency_logic(mobile, live_shop):
     assert pill.count() == 1 and pill.evaluate("el => el.hidden"), (
         "the floating currency pill stays hidden in French mode")
     expect(mobile.locator('.home-hero-static [data-i18n="home.kicker"]')).to_have_text(
-        "Bienvenue. Prêt à faire vos achats ?")
+        "Bienvenue chez Jaura Store")  # 2026-12-27: new welcome copy
     expect(mobile.locator(".price").first).to_contain_text("CFA")
     # setCurrency cannot talk a French storefront out of FCFA
     mobile.evaluate("JA.setCurrency('NGN')")

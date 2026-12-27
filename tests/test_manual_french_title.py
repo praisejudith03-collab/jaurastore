@@ -63,4 +63,5 @@ def test_currency_language_rule_still_holds():
     assert 'window.I18N.lang() === "fr"' in js
     assert 'if (currencyLocked()) return "CFA";' in js
     assert "el.hidden = locked" in js                 # pill hidden in French
-    assert 'if (!manualCurrency()) return "NGN";' in js  # English opens in Naira
+    assert "if (!manualCurrency()) return localeCurrency();" in js
+    assert 'if (active === "en") return "NGN";' in js  # English opens in Naira

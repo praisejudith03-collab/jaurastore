@@ -127,20 +127,12 @@ def test_the_footer_waves_kept_their_colour():
         assert light > 0.60, "%s is too dark for the footer waves" % hex6
 
 
-def test_the_gold_motif_is_capped():
-    """The decorative butterfly is a gold accent, so it follows the ceiling."""
+def test_the_gold_butterfly_motif_is_gone():
+    """2026-12-27: the owner removed ALL flying butterflies, gold motif
+    included - the helper must not ship in the bundle any more."""
     with open(os.path.join(ROOT, "js", "store.js"), encoding="utf-8") as fh:
         js = fh.read()
-    start = js.index("gold-bf")
-    chunk = js[start:js.index("</svg>", start)]
-    shades = set(HEX6.findall(chunk))
-    assert len(shades) >= 3, shades
-    for hex6 in shades:
-        hue, sat, _ = _hsl(hex6)
-        assert vp.GOLD_BAND[0] <= hue <= vp.GOLD_BAND[1], \
-            "%s in the gold motif is not a gold hue" % hex6
-        assert sat <= vp.GOLD_SAT_CAP + TOLERANCE, \
-            "%s in the gold motif is %.0f%% saturated" % (hex6, sat * 100)
+    assert "goldFly" not in js and "gold-bf" not in js
 
 
 def test_the_exempt_ambers_really_are_vivid():

@@ -159,16 +159,16 @@ check('an empty-string stored value is purged, not honoured',
 
 const frI18n = detect({ stored: "fr" }).I18N;
 check('home.kicker greeting is the polite English one',
-  detect({}).I18N.t("home.kicker") === "Welcome. Ready to shop?");
+  detect({}).I18N.t("home.kicker") === "Welcome to Jaura Store");
 check('home.kicker greeting translates for an explicitly French shopper',
-  frI18n.t("home.kicker") === "Bienvenue. Prêt à faire vos achats ?",
+  frI18n.t("home.kicker") === "Bienvenue chez Jaura Store",
   frI18n.t("home.kicker"));
 check('the headline stays verbatim',
   detect({}).I18N.t("home.heroLine") === "Experience effortless elegance and curated essentials");
 check('"Most viewed" heading is English by default',
-  detect({}).I18N.t("home.mostViewed") === "Most viewed right now");
+  detect({}).I18N.t("home.mostViewed") === "Trending right now");
 check('"Most viewed" heading translates for an explicit French choice',
-  frI18n.t("home.mostViewed") === "Les plus consultés en ce moment");
+  frI18n.t("home.mostViewed") === "Tendances du moment");
 
 // ------------------------------------------------- full storefront sandbox
 const PRODUCTS = Array.from({ length: 4 }, (_, i) => ({
@@ -610,12 +610,12 @@ async function localeSurfaceCheck(stored, label, navTags = ["en-NG", "en"]) {
   vm.runInContext("paintMostViewed(__mvHost, __mvItems)",
     Object.assign(sandbox, { __mvItems: items }));
   if (sandbox.I18N.lang() === "fr") {
-    check(`[${label}] "Most viewed" heading is French`, host.innerHTML.includes("Les plus consultés en ce moment"));
+    check(`[${label}] "Most viewed" heading is French`, host.innerHTML.includes("Tendances du moment"));
     check(`[${label}] "Most viewed" add-to-cart button is French`, host.innerHTML.includes(">Ajouter au panier<"));
-    check(`[${label}] "Most viewed" does not leak the English heading`, !host.innerHTML.includes("Most viewed right now"));
+    check(`[${label}] "Most viewed" does not leak the English heading`, !host.innerHTML.includes("Trending right now"));
   } else {
-    check(`[${label}] "Most viewed" heading is English`, host.innerHTML.includes("Most viewed right now"));
-    check(`[${label}] "Most viewed" add-to-cart button is English`, host.innerHTML.includes(">Add to cart<"));
+    check(`[${label}] "Most viewed" heading is English`, host.innerHTML.includes("Trending right now"));
+    check(`[${label}] "Most viewed" add-to-cart button is English`, host.innerHTML.includes(">Add to Cart<"));
     check(`[${label}] "Most viewed" does not leak the French heading`, !host.innerHTML.includes("Les plus consultés"));
   }
 }

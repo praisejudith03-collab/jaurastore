@@ -514,8 +514,13 @@ const JA = (() => {
     if (Object.keys(publicVariantStock).length) {
       const map = {};
       let sum = 0;
+      let untracked = false;
       Object.keys(publicVariantStock).forEach((key) => {
-        const quantity = Math.max(0, Math.round(Number(publicVariantStock[key]) || 0));
+        const rawQty = publicVariantStock[key];
+        // A null/blank count is "not counted separately", not zero: keep the
+        // variant sellable (sentinel) and let the server enforce reality.
+        if (rawQty === null || rawQty === undefined || rawQty === "") { map[key] = 9999; untracked = true; return; }
+        const quantity = Math.max(0, Math.round(Number(rawQty) || 0));
         map[key] = quantity;
         sum += quantity;
       });
@@ -523,7 +528,7 @@ const JA = (() => {
       // stockFor() historically consumes this compatibility map before the
       // numeric option map; carry the same exact integer counts through it.
       out.optionStockStatus = Object.assign({}, map);
-      out.stock = sum;
+      out.stock = untracked ? 9999 : sum;
       return out;
     }
     const publicStock = pick(out.stock_available, out.stockAvailable, out.availableStock);
@@ -551,13 +556,15 @@ const JA = (() => {
       // a product whose every variant is 0 still reads as sold out.
       const map = {};
       let sum = 0;
+      let untrackedOs = false;
       Object.keys(os).forEach((k) => {
+        if (os[k] === null || os[k] === undefined || os[k] === "") { map[k] = 9999; untrackedOs = true; return; }
         const n = Math.max(0, Math.round(Number(os[k]) || 0));
         map[k] = n;
         sum += n;
       });
       out.optionStock = map;
-      out.stock = sum;
+      out.stock = untrackedOs ? 9999 : sum;
       return out;
     }
     if (String(out.stock_status || "").toLowerCase() === "out") {
@@ -1344,9 +1351,43 @@ const JA = (() => {
       return !!(window.I18N && typeof window.I18N.lang === "function" && window.I18N.lang() === "fr");
     } catch (e) { return false; }
   }
+  // The opening currency follows the shopper's locale when they have not
+  // chosen one yet: a French or Benin (BJ) browser opens in CFA, a Nigerian
+  // or other English browser opens in Naira. A manual tap on the pill (and
+  // the French lock above) always wins over this guess - single currency on
+  // screen at a time, never a dual NGN/CFA price string.
+  function localeCurrency() {
+    // Currency follows the ACTIVE language first (an explicit English choice
+    // prices in Naira even on a French device, and vice versa), then the
+    // device locale (French/Benin -> CFA, Nigerian/English -> NGN).
+    try {
+      const stored = manualCurrency();
+      if (stored) return stored;
+    } catch (e) { /* fall through */ }
+    try {
+      let active = null;
+      if (typeof I18N !== "undefined" && I18N && typeof I18N.lang === "function") {
+        active = I18N.lang();
+      }
+      if (active === "fr") return "CFA";
+      if (active === "en") return "NGN";
+    } catch (e) { /* fall through */ }
+    try {
+      const tags = (navigator.languages && navigator.languages.length
+        ? navigator.languages : [navigator.language || ""])
+        .map((tg) => String(tg || "").toLowerCase());
+      for (let i = 0; i < tags.length; i += 1) {
+        const tag = tags[i];
+        if (!tag) continue;
+        if (tag === "fr" || tag.indexOf("fr-") === 0 || tag.indexOf("-bj") >= 0) return "CFA";
+        if (tag === "en" || tag.indexOf("en-") === 0 || tag.indexOf("-ng") >= 0) return "NGN";
+      }
+    } catch (e) { /* no navigator (tests): the English default below */ }
+    return "NGN";
+  }
   function currency() {
     if (currencyLocked()) return "CFA";
-    if (!manualCurrency()) return "NGN";     // English opens in Naira. Always.
+    if (!manualCurrency()) return localeCurrency();
     return localStorage.getItem(KEYS.currency) || "NGN";
   }
   function setCurrency(c) {
@@ -1789,7 +1830,7 @@ const JA = (() => {
       const foldedStatus = {};
       Object.keys(status).forEach((k) => {
         const fk = stockFold(k);
-        if (fk) foldedStatus[fk] = Math.max(0, Math.round(Number(status[k]) || 0));
+        if (fk) foldedStatus[fk] = status[k] == null ? 9999 : Math.max(0, Math.round(Number(status[k]) || 0));
       });
       const wholeStatus = stockFold(variant);
       if (wholeStatus && Object.prototype.hasOwnProperty.call(foldedStatus, wholeStatus)) return foldedStatus[wholeStatus];
@@ -1799,7 +1840,12 @@ const JA = (() => {
         if (fk && Object.prototype.hasOwnProperty.call(foldedStatus, fk)) return foldedStatus[fk];
       }
     }
-    const base = Math.max(0, Math.round(Number(p.stock) || 0));
+    // No stored count at all (null/undefined) means "not tracked on this
+    // row", never a false out-of-stock: only an explicit 0 (or the manual
+    // lock above) blocks a sale.
+    const base = (p.stock === null || p.stock === undefined)
+      ? 9999
+      : Math.max(0, Math.round(Number(p.stock) || 0));
     const selectedVariant = !!String(variant || "").trim()
       && String(variant || "").trim() !== "__default__";
     const os = p.optionStock;
@@ -1811,7 +1857,7 @@ const JA = (() => {
     const folded = {};
     Object.keys(os).forEach((k) => {
       const fk = stockFold(k);
-      if (fk) folded[fk] = Math.max(0, Math.round(Number(os[k]) || 0));
+      if (fk) folded[fk] = os[k] == null ? 9999 : Math.max(0, Math.round(Number(os[k]) || 0));
     });
     const whole = stockFold(variant);
     if (whole && Object.prototype.hasOwnProperty.call(folded, whole)) return folded[whole];
@@ -3028,11 +3074,15 @@ const JA = (() => {
     const lazy = opts.eager
       ? ' loading="eager" fetchpriority="high"'
       : ' loading="lazy"';
-    const img = `<img src="${escape(assetSrc)}" alt="${escape(opts.alt || "")}"${cls} data-ph="${escape(ph)}" width="400" height="400"${onErr}${lazy} decoding="async"${attrs} />`;
-    if (opts.full) return img;
+    // High-DPI: offer the 400w thumb AND the full-size original, sized to
+    // the slot, so a retina phone never has to upscale the small thumb.
     const thumb = thumbFor(assetSrc);
-    if (!thumb) return img;
-    return `<picture><source srcset="${escape(thumb)}" type="image/webp" />${img}</picture>`;
+    const srcset = thumb
+      ? ` srcset="${escape(thumb)} 400w, ${escape(assetSrc)} 1024w" sizes="(max-width: 640px) 92vw, 560px"`
+      : "";
+    const img = `<img src="${escape(assetSrc)}" alt="${escape(opts.alt || "")}"${cls} data-ph="${escape(ph)}" width="400" height="400"${srcset}${onErr}${lazy} decoding="async"${attrs} />`;
+    if (opts.full || !thumb) return img;
+    return `<picture><source type="image/webp" srcset="${escape(thumb)} 400w, ${escape(assetSrc)} 1024w" sizes="(max-width: 640px) 92vw, 560px" />${img}</picture>`;
   }
   window.mediaKind = mediaKind;
   window.mediaHTML = mediaHTML;
@@ -3122,7 +3172,7 @@ const JA = (() => {
   const HEART_SVG = '<svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
 
   function cardHTML(p) {
-    const sold = !(Number(p.stock) > 0);
+    const sold = stockFor(p, "") <= 0;
     const showBadge = p.badge && p.badge !== "sale";
     const badge = showBadge ? `<span class="pill ${p.badge}">${tx("badge." + p.badge)}</span>` : "";
     const oos = sold ? `<span class="pill oos">${tx("card.oos")}</span>` : "";
@@ -3228,9 +3278,11 @@ const JA = (() => {
     // equivalent from the admin rate, never a literal.
     const rate = Number(site.cfaRate) || currentRate();
     const ngn = Number(site.minOrderNgn) || (rate > 0 ? Math.round(cfa / rate) : 0);
+    // One currency on screen at a time: the French line quotes CFA only, the
+    // English line quotes Naira only - never both figures side by side.
     return fr
-      ? `Livraisons au Bénin : commande minimum de ${fmt(cfa)} CFA (environ ${fmt(ngn)} nairas).`
-      : `Benin deliveries: minimum order ${fmt(cfa)} CFA (about ${fmt(ngn)} naira).`;
+      ? `Livraisons au Bénin : commande minimum de ${fmt(cfa)} CFA.`
+      : `Benin deliveries: minimum order ₦${fmt(ngn)}.`;
   }
   function convBannerHTML() {
     const lang = currentLang();
@@ -3307,8 +3359,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo.jpg?v=255";
-        const FLYER = "images/brand/logo-flyer.jpg?v=255";
+        const LOGO = "images/brand/logo-emblem.png?v=258";
+        const FLYER = "images/brand/logo-emblem.png?v=258";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3316,7 +3368,7 @@ const JA = (() => {
             if (!String(img.src || "").includes("logo-flyer")) img.src = FLYER;
             return;
           }
-          if (!String(img.src || "").includes("images/brand/logo.jpg")) img.src = LOGO;
+          if (!String(img.src || "").includes("logo-emblem")) img.src = LOGO;
         });
       }
       if (site.shopBannerUrl) {
@@ -3519,24 +3571,11 @@ const JA = (() => {
       });
   }
 
-  function goldFly() {
-    return `<svg class="gold-bf" viewBox="0 0 64 48" aria-hidden="true">
-      <path fill="#c8ac7f" d="M32 24C26 6 8 4 6 16c-2 10 14 14 26 10 6-18 24-20 26-8 2 10-14 14-26 10z"/>
-      <path fill="#a97e48" d="M32 24c-3-8-12-12-16-6-3 5 6 9 16 7 3-8 12-12 16-6 3 5-6 9-16 7z"/>
-      <path fill="#e3d0bc" d="M32 22c-2-6-8-8-11-4-2 3 4 6 11 5 2-6 8-8 11-4 2 3-4 6-11 5z"/>
-      <path stroke="#a97e48" stroke-width="1.6" fill="none" d="M32 14v26"/>
-    </svg>`;
-  }
-
   function headerHTML() {
     const page = (document.body.dataset.page || "").toLowerCase();
     const on = (id) => (page === id ? "is-on" : "");
     return `
     <header class="header" data-header>
-      <div class="header-flies" aria-hidden="true">
-        <span class="hfly hfly1">${goldFly()}</span>
-        <span class="hfly hfly2">${goldFly()}</span>
-      </div>
       <div class="wrap header-inner">
         <div class="header-slot header-slot--left">
           <button class="icon-btn menu-toggle" data-open-menu aria-label="${tx("nav.menu")}">
@@ -3544,13 +3583,13 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo.jpg?v=255" alt="Jaura" />
+          <img src="images/brand/logo-emblem.png?v=258" srcset="images/brand/logo-emblem.png?v=258 1400w" sizes="170px" alt="Jaura Store" />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>
           </button>
-          <a class="icon-btn" href="cart.html" data-open-mini data-cart-icon aria-label="${tx("nav.cart")}">
+          <a class="icon-btn cart-3d" href="cart.html" data-open-mini data-cart-icon aria-label="${tx("nav.cart")}">
             <svg viewBox="0 0 24 24"><path d="M6 7h15l-1.5 9h-12z"/><path d="M6 7L5 4H2"/><circle cx="9" cy="20" r="1.3"/><circle cx="18" cy="20" r="1.3"/></svg>
             <span class="badge-count" data-cart-count>0</span>
           </a>
@@ -3843,9 +3882,9 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-flyer.jpg?v=255" alt="Jaura" /></a>
-          <p class="foot-tag">${tx("promo.kicker")}</p>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=258" srcset="images/brand/logo-emblem.png?v=258 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
+          <p class="foot-waybill">${tx("footer.waybill")}</p>
         </div>
         <div data-customer-care data-no-i18n>
           <h4>${tx("footer.client")}</h4>
@@ -3874,12 +3913,6 @@ const JA = (() => {
                different WhatsApp widgets stacked in the same column. -->
           <div class="foot-social" data-social-links>${socialLinksHTML()}</div>
           <a class="wa-channel" href="https://whatsapp.com/channel/0029Vb7qNQs4yltRRkChu01k" target="_blank" rel="noopener">${tx("footer.channel")}</a>
-          <div class="foot-flies" aria-hidden="true">
-            <span class="ffly ffly1">${goldFly()}</span>
-            <span class="ffly ffly2">${goldFly()}</span>
-            <span class="ffly ffly3">${goldFly()}</span>
-            <span class="ffly ffly4">${goldFly()}</span>
-          </div>
         </div>
       </div>
       <p class="foot-copy">${tx("footer.copy", { year: new Date().getFullYear() })}</p>
@@ -3979,7 +4012,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=255", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=258", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4013,7 +4046,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=255";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=258";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4072,7 +4105,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=255");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=258");
     document.title = title;
     [
       ["name", "description", description],
@@ -4318,11 +4351,18 @@ const JA = (() => {
     } catch (e) {}
   }
 
+  let _lastCartBadge = -1;
   function refreshChrome() {
     const n = cartCount();
     document.querySelectorAll("[data-cart-count]").forEach((el) => {
       el.textContent = n;
+      if (_lastCartBadge >= 0 && n !== _lastCartBadge) {
+        el.classList.remove("badge-pop");
+        void el.offsetWidth;      // restart the keyframe on a back-to-back add
+        el.classList.add("badge-pop");
+      }
     });
+    _lastCartBadge = n;
     document.querySelectorAll("[data-wish-count]").forEach((el) => {
       el.textContent = wish().length;
     });
