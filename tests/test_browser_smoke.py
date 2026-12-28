@@ -731,11 +731,18 @@ def test_owner_category_creation_product_and_reordering(mobile, live_shop):
     expect(mobile.locator('[data-shop-grid]')).to_contain_text('Échantillon de parfum')
     expect(mobile.locator('[data-shop-title]').last).to_have_text('Parfum')
     mobile.goto(live_shop + '/categories.html?lang=fr')
-    expect(mobile.locator('[data-cat-list] a').first).to_have_attribute('href', 'shop.html?cat=perfume')
-    expect(mobile.locator('[data-cat-list] a').first).to_contain_text('Parfum')
+    # Round 7 (owner directive): the shopper-facing order is PINNED -
+    # household, then perfume, then bags lead regardless of the stored
+    # order the owner just set in Admin (above, the Admin desk itself still
+    # shows perfume first). The tiles keep their French names.
+    expect(mobile.locator('[data-cat-list] a').first).to_have_attribute('href', 'shop.html?cat=household')
+    expect(mobile.locator('[data-cat-list] a').first).to_contain_text('Maison & cuisine')
+    expect(mobile.locator('[data-cat-list] a').nth(1)).to_have_attribute('href', 'shop.html?cat=perfume')
+    expect(mobile.locator('[data-cat-list] a').nth(1)).to_contain_text('Parfum')
     # A new Flask app has no browser-local category/product state.
     with appmod.create_app().test_client() as fresh:
-        assert fresh.get('/api/categories').json['categories'][0]['id'] == 'perfume'
+        api_ids = [c['id'] for c in fresh.get('/api/categories').json['categories']]
+        assert api_ids[:2] == ['household', 'perfume']
         products = fresh.get('/api/catalog').json['products']
     assert any(p['category'] == 'perfume' and p['name'] == 'Perfume browser sample'
                and p.get('nameFr') == 'Échantillon de parfum'
