@@ -2583,3 +2583,113 @@ body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .c
   }
 }
 
+/* ==========================================================================
+   Final UI Polish (v284) — built on PR #191 / v283.
+
+   These rules are intentionally LAST in the cascade: atelier.css is the final
+   stylesheet every storefront page loads, so anything here wins over the
+   layered legacy rules above it. Four owner-directed fixes:
+     1. JUST IN / "More from the house" product titles — bold, prominent and
+        truncated like /shop, so long titles never collide with the ₦/CFA pill.
+     2. (JS) best-seller stack auto-scrolls continuously on mobile, pauses on touch.
+     3. The three silk ribbons span the full mobile viewport edge-to-edge.
+     4. /shop + /deals category pills auto-scroll; the top banner never clips.
+   ========================================================================== */
+
+/* 1. JUST IN product titles — match the bolder /shop title treatment.
+       Serif family is inherited from the typography block above (same as
+       /shop); here we raise the size and weight, and clamp to two clean
+       lines so "Quartz Watch with Chain…" can never run into the price pill. */
+body[data-page="home"] .just-in-grid .card h3,
+.just-in-grid .card h3 {
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  letter-spacing: 0 !important;
+  color: var(--ja-ink) !important;
+  margin: 4px 0 6px !important;
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+  min-height: 2.5em !important;
+}
+
+/* 3. Silk ribbons span 100% of the mobile viewport, edge to edge.
+       The sheet is pinned to the viewport width (no negative horizontal
+       inset) and clips its own overflow, so the wider drifting ribbon can
+       never add a horizontal page scrollbar. The 200vw ribbon holds two
+       copies of the path, so the −50% drift loops seamlessly. */
+.ja-waves {
+  inset: -4vh 0 !important;
+  contain: none !important;
+  overflow: hidden !important;
+}
+.ja-waves svg.ja-wave-a,
+.ja-waves svg.ja-wave-b,
+.ja-waves svg.ja-wave-c {
+  width: 200vw !important;
+  left: 0 !important;
+}
+
+/* 4a. /deals category pills — same auto-scrolling rounded marquee as /shop,
+       locked order (All, Home & Kitchen, Perfume, Bags, then the rest) is
+       fixed in the renderer; this only styles the rail. */
+body[data-page="deals"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  gap: 10px !important;
+  padding: 12px 4px 16px !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+body[data-page="deals"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills::-webkit-scrollbar {
+  display: none !important;
+}
+body[data-page="deals"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills-track,
+body[data-page="deals"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills-dup {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 10px !important;
+  flex: 0 0 auto !important;
+}
+body[data-page="deals"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill {
+  flex: 0 0 auto !important;
+  white-space: nowrap !important;
+  background: #FFF8EC !important;
+  border: 1.5px solid #C9A46B !important;
+  border-radius: 999px !important;
+  padding: 10px 20px !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  line-height: 1.1 !important;
+  color: #3E2216 !important;
+  text-decoration: none !important;
+  box-shadow: 0 2px 6px rgba(90, 50, 28, 0.06) !important;
+}
+body[data-page="deals"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill.is-on {
+  background: #8C3B22 !important;
+  border-color: #C9A46B !important;
+  color: #FFFFFF !important;
+  font-weight: 800 !important;
+}
+
+/* 4b. Top announcement banner: never clip its text on the left edge at
+       narrow widths (e.g. 390px). The bar is full-width and flush left; the
+       track starts at the left edge and only its right-hand overflow is
+       clipped by the bar. */
+.conv-bar {
+  width: 100% !important;
+  max-width: 100% !important;
+  padding-left: 0 !important;
+  margin-left: 0 !important;
+}
+.conv-track {
+  margin-left: 0 !important;
+}
+

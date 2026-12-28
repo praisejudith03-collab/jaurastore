@@ -112,8 +112,9 @@ function check(name, ok, detail) {
     (label.compareDocumentPosition(doc.querySelector("[data-best-stack]")) & 4) !== 0);
   check("home: best-seller stack rendered cards", doc.querySelectorAll(".bstack-card").length >= 1,
     doc.querySelectorAll(".bstack-card").length + " card(s)");
-  check("home: ten wave ribbons mounted", doc.querySelectorAll(".ja-waves svg").length === 10,
-    doc.querySelectorAll(".ja-waves svg").length + " ribbon(s)");
+  const homeRibbons = doc.querySelectorAll(".ja-waves .ja-wave-a, .ja-waves .ja-wave-b, .ja-waves .ja-wave-c");
+  check("home: three silk wave ribbons mounted", homeRibbons.length === 3,
+    homeRibbons.length + " ribbon(s)");
   const badge = doc.querySelector("[data-wish-count]");
   check("home: stale wishlist id shows NO phantom badge (hidden, count 0)",
     !!badge && badge.hidden === true && String(badge.textContent).trim() === "0",
@@ -152,13 +153,15 @@ function check(name, ok, detail) {
   const doc = dom.window.document;
   check("shop: no welcome plaque", !doc.querySelector("[data-shop-greeting]"));
   const pills = [...doc.querySelectorAll("[data-filters] .cat-pill")];
+  const uniqueHrefs = new Set(pills.map((p) => p.getAttribute("href")));
   check("shop: ALL categories render at once (All + 2 stub categories)",
-    pills.length === 3, pills.map((p) => p.textContent.trim()).join(" | "));
+    uniqueHrefs.size === 3, [...uniqueHrefs].join(" | "));
   const handler = pills.find((p) => p.getAttribute("href") === "shop.html?cat=household");
   check("shop: active category marked is-on + aria-current",
     !!handler && handler.classList.contains("is-on") && handler.getAttribute("aria-current") === "true",
     handler ? handler.className + " aria=" + handler.getAttribute("aria-current") : "missing");
-  check("shop: wave ribbons mounted", doc.querySelectorAll(".ja-waves svg").length === 10);
+  const shopRibbons = doc.querySelectorAll(".ja-waves .ja-wave-a, .ja-waves .ja-wave-b, .ja-waves .ja-wave-c");
+  check("shop: three silk wave ribbons mounted", shopRibbons.length === 3);
   dom.window.close();
 }
 

@@ -22,8 +22,8 @@ Pins the five owner directives so they cannot quietly regress:
      definitive server answers (out_of_stock / insufficient_stock /
      unknown_product, 400/409) still block the add.
 
-  /shop categories render as a compact, non-scrolling grid (2 columns on
-  a phone, auto-fit above) with every category visible on load.
+  /shop and /deals category rails auto-scroll as nowrap marquees in the
+  locked order (All, Home & Kitchen, Perfume, Bags, then the rest).
 
 Run with:  python3 -m pytest tests/test_storefront_round7.py -q
 """
@@ -135,12 +135,18 @@ def test_wave_bands_stay_transparent_at_round7_specificity():
         assert band in block, band
 
 
-def test_shop_categories_are_a_compact_non_scrolling_grid():
+def test_shop_and_deals_categories_are_auto_scrolling_marquees():
+    """/shop and /deals category rails auto-scroll as nowrap marquees in the
+    locked order; the /deals page carries the rail host."""
     css = _read("css", "atelier.css")
     block = css[css.index("Round 7 — glued sticky header"):]
-    assert "grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)) !important;" in block
-    assert "grid-template-columns: repeat(2, minmax(0, 1fr)) !important;" in block
-    assert "overflow-x: auto" not in block
+    assert 'body[data-page="shop"]' in block and 'body[data-page="deals"]' in block
+    assert "overflow-x: auto !important;" in block
+    assert "flex-wrap: nowrap !important;" in block
+    app = _read("js", "app.js")
+    assert "function mountCategoryPills(" in app
+    assert "mountDealsCategoryPills" in app
+    assert 'data-deals-cats' in _read("deals.html")
 
 
 # ------------------------------------------------------------------ 4. PDP/deals
