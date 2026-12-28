@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=280";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=280";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=282";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=282";
 }
 
 function renderCategories() {
@@ -630,14 +630,17 @@ function renderShop() {
 
   const filters = document.querySelector("[data-filters]");
   if (filters) {
-    // Every category at once: the CSS lays these links out as a wrapping,
-    // non-scrolling grid of bold underlined labels (see atelier.css), so
-    // there is no horizontal strip to drift, drag or hide behind. The
-    // owner's EXISTING category names are rendered unchanged.
-    filters.innerHTML = `<a class="cat-pill ${cat === "all" ? "is-on" : ""}" href="shop.html" aria-current="${cat === "all" ? "true" : "false"}">${t("shop.all")}</a>` +
+    // One horizontal row of rounded pills auto-scrolling right to left in an
+    // endless seamless loop: All, Home & Kitchen, Perfume, Bags, then the rest.
+    // Pauses on touch or hover; manual swipe and selection remain available.
+    const pillMarkup =
+      `<a class="cat-pill ${cat === "all" ? "is-on" : ""}" href="shop.html" aria-current="${cat === "all" ? "true" : "false"}">${t("shop.all")}</a>` +
       shopCategoryIds().map((id) =>
         `<a class="cat-pill ${cat === id ? "is-on" : ""}" href="shop.html?cat=${encodeURIComponent(id)}" aria-current="${cat === id ? "true" : "false"}">${JA.escape(JA.categoryName(id))}</a>`
       ).join("");
+    filters.innerHTML = `<div class="cat-pills-track">${pillMarkup}<span class="cat-pills-dup" aria-hidden="true">${pillMarkup}</span></div>`;
+    filters.querySelectorAll(".cat-pills-dup a").forEach((a) => a.setAttribute("tabindex", "-1"));
+    startCatPillsAutoScroll(filters);
   }
 
   const grid = document.querySelector("[data-shop-grid]");
@@ -685,6 +688,40 @@ function paintMostViewed(host, items) {
     <div class="mv-rail trending-rail">${live.map((p) => JA.cardHTML(p)).join("")}</div>`;
   startTrendingAutoScroll(host);
   return true;
+}
+
+function startCatPillsAutoScroll(host) {
+  if (!host) return;
+  if (host.__jaCatRaf) { cancelAnimationFrame(host.__jaCatRaf); host.__jaCatRaf = null; }
+  if (typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (typeof requestAnimationFrame !== "function") return;
+  let paused = false;
+  let resumeAt = 0;
+  const pauseHover = () => { paused = true; };
+  const resumeHover = () => { paused = false; };
+  const pauseTouch = () => { resumeAt = performance.now() + 2600; };
+  host.addEventListener("pointerenter", pauseHover, { passive: true });
+  host.addEventListener("pointerleave", resumeHover, { passive: true });
+  host.addEventListener("touchstart", pauseTouch, { passive: true });
+  host.addEventListener("touchmove", pauseTouch, { passive: true });
+  host.addEventListener("wheel", pauseTouch, { passive: true });
+  let last = performance.now();
+  const speedPxPerSec = 36;
+  const step = (now) => {
+    const dt = Math.min(50, Math.max(0, now - last));
+    last = now;
+    if (host.isConnected && document.visibilityState === "visible" && !paused && now >= resumeAt) {
+      const half = host.scrollWidth / 2;
+      if (half > 20) {
+        let next = host.scrollLeft + (speedPxPerSec * dt) / 1000;
+        if (next >= half) next -= half;
+        host.scrollLeft = next;
+      }
+    }
+    host.__jaCatRaf = requestAnimationFrame(step);
+  };
+  host.__jaCatRaf = requestAnimationFrame(step);
 }
 
 function startTrendingAutoScroll(host) {
@@ -833,12 +870,13 @@ function renderBestStack() {
   const reduceMotion = typeof window.matchMedia === "function"
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!reduceMotion && cards.length > 1) {
+    host.addEventListener("touchstart", () => { resumeAt = Date.now() + 6000; }, { ...sig, passive: true });
     host.__jaStackTimer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       if (Date.now() < resumeAt) return;
       if (host.matches && host.matches(":hover")) return;
       stepBy(1);
-    }, 3800);
+    }, 4000);
   }
 }
 
@@ -1264,6 +1302,31 @@ function paintProduct(root, p) {
     });
   });
   const chosen = {};
+  // Auto-select the first available in-stock variant per option group on PDP load
+  // so shoppers never land on a sold-out first option when another shade/type is in stock.
+  if (opts.length && JA.stockFor) {
+    opts.forEach((opt, oi) => {
+      const vals = opt.values || [];
+      if (!vals.length) return;
+      const group = root.querySelector(`[data-opt="${oi}"]`);
+      const firstInStock = vals.find((v) => {
+        const raw = String(JA.displayOptionRaw ? JA.displayOptionRaw(v) : v);
+        try { return JA.stockFor(p, raw) > 0; } catch (e) { return true; }
+      });
+      const pick = firstInStock != null ? firstInStock : null;
+      if (pick != null) {
+        const rawPick = String(JA.displayOptionRaw ? JA.displayOptionRaw(pick) : pick);
+        chosen[oi] = rawPick;
+        if (group) {
+          group.querySelectorAll("[data-val]").forEach((b) => {
+            const on = b.dataset.val === rawPick;
+            b.classList.toggle("is-on", on);
+            b.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+        }
+      }
+    });
+  }
   const qty = root.querySelector("[data-qty]");
   const stockLine = root.querySelector("[data-stock-line]");
   const qtyStockError = root.querySelector("[data-qty-stock-error]");
