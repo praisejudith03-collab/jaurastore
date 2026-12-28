@@ -62,7 +62,7 @@ h4, h5, h6, .kicker, .card-cat, .foot-grid h4 {
 /* Prices: calculator/tabular numerals, never a proportional guess. */
 .price, .price .now, .price s, .price del, .mini-price, .mini-sub strong,
 .bstack-body .price, .deal-product .price, .cart-table .price,
-.mv-rail .price, .card .price, .deal-tiers, [data-deal-countdown] b,
+.mv-rail .price, .card .price, .deal-tiers,
 table td, table th, .line.total, .line strong {
   font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: "tnum" 1, "lnum" 1;
@@ -393,6 +393,16 @@ body[data-page="home"] .bstack-card__photo picture img {
 body[data-page="home"] .bstack-card.is-oos .bstack-card__photo img { opacity: 0.65; filter: grayscale(0.25); }
 @media (max-width: 430px) {
   body[data-page="home"] .best-stack { height: clamp(330px, 96vw, 400px); }
+  /* Keep the depth offsets inside the phone viewport. At 390px the old
+     30/54px translations pushed body.scrollWidth to 397px even though the
+     root document was correctly clipped. Smaller offsets retain the 3D stack
+     without creating horizontal overflow or clipping the off-axis cards. */
+  body[data-page="home"] .bstack-card[data-pos="1"] { transform: translateX(18px) translateZ(-72px) rotateY(-16deg) !important; }
+  body[data-page="home"] .bstack-card[data-pos="2"] { transform: translateX(34px) translateZ(-144px) rotateY(-28deg) !important; }
+  body[data-page="home"] .bstack-card[data-pos="3"],
+  body[data-page="home"] .bstack-card[data-pos="4"],
+  body[data-page="home"] .bstack-card[data-pos="5"],
+  body[data-page="home"] .bstack-card[data-pos="9"] { transform: translateX(50px) translateZ(-210px) rotateY(-38deg) !important; }
   body[data-page="home"] .bstack-card__inner { grid-template-columns: 1fr; grid-template-rows: 0.92fr 1.08fr; }
   body[data-page="home"] .bstack-card__copy { order: 2; padding: 0 18px 20px; }
   body[data-page="home"] .bstack-card__photo { order: 1; margin: 12px 12px 10px; border-radius: 18px; }
@@ -865,64 +875,6 @@ body[data-page="deals"] .deal-gift {
   filter: drop-shadow(0 12px 24px rgba(60, 26, 12, 0.35));
 }
 
-/* Countdown: four dark chocolate cells with champagne rims. */
-body[data-page="deals"] .deal-count { margin: 12px 0 2px; }
-body[data-page="deals"] .deal-count__cells { display: flex; gap: 8px; flex-wrap: wrap; }
-body[data-page="deals"] .deal-count__cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-width: 62px;
-  padding: 8px 10px 7px;
-  border-radius: 12px;
-  background: rgba(58, 24, 11, 0.72);
-  border: 1px solid rgba(212, 175, 106, 0.75);
-  box-shadow: inset 0 1px 0 rgba(255, 236, 200, 0.16);
-}
-body[data-page="deals"] .deal-count__cell b {
-  font-size: clamp(20px, 3.4vw, 28px);
-  line-height: 1;
-  color: #FFF6E4;
-  font-weight: 700;
-}
-body[data-page="deals"] .deal-count__cell i {
-  font-style: normal;
-  font-size: 9.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #E3C79C;
-  margin-top: 4px;
-}
-body[data-page="deals"] .deal-count__note {
-  font-size: 11px;
-  color: #EBD6B4;
-  margin: 8px 0 0;
-  letter-spacing: 0.06em;
-}
-body[data-page="deals"] .deal-count.is-done .deal-count__cell { border-color: rgba(255, 236, 200, 0.35); }
-body[data-page="deals"] .deal-tiers {
-  list-style: none;
-  padding: 0;
-  margin: 12px 0 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-body[data-page="deals"] .deal-tiers li {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 999px;
-  background: rgba(255, 244, 226, 0.12);
-  border: 1px dashed rgba(255, 236, 200, 0.55);
-  font-size: 11.5px;
-  color: #FFF0D6;
-}
-body[data-page="deals"] .deal-tiers b { font-weight: 700; }
-body[data-page="deals"] .deal-tiers span { color: #F3D9A8; }
-
 /* Product rail inside a campaign card */
 body[data-page="deals"] .deal-rail-head {
   display: flex;
@@ -1304,8 +1256,6 @@ body[data-page="admin"] .adx-nav-btn.is-on .ja-deal-emblem svg path { stroke: va
   body[data-page="deals"] .deals-stack { max-width: 1180px; }
   body[data-page="deals"] .deal-card__title { font-size: 46px; }
   body[data-page="deals"] .deal-card__inner { padding: 36px 36px 30px; }
-  body[data-page="deals"] .deal-count__cell { min-width: 84px; padding: 12px 14px; }
-  body[data-page="deals"] .deal-count__cell b { font-size: 34px; }
   body[data-page="deals"] .deal-rail { padding: 2px 36px 26px; }
   body[data-page="deals"] .deal-product { flex-basis: 180px; width: 180px; }
   body[data-page="deals"] .deal-product h3 { font-size: 17px; }
@@ -1394,7 +1344,11 @@ body[data-page="shop"] .cat-pills {
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
-  scroll-behavior: smooth;
+  /* The shop drifts in requestAnimationFrame. A CSS smooth scroll on every
+     per-frame scrollLeft write interrupts itself and leaves the rail still;
+     the frame updates already provide the motion. Home uses scrollTo's
+     explicit smooth behaviour instead. */
+  scroll-behavior: auto;
 }
 body[data-page="shop"] .cat-pills::-webkit-scrollbar { display: none; }
 body[data-page="shop"] .cat-pill { flex: 0 0 auto; }
@@ -1651,80 +1605,16 @@ body[data-page="product"] .pdp-buy-now:active {
 }
 body[data-page="product"] .pdp-buy-now:disabled { opacity: 0.5; }
 
-/* ============================================ seasonal décor (opt-in preset)
- * Painted only while Admin -> Seasonal décor is "christmas_new_year"
- * (<html class="has-season">). Off = none of these elements exist or show.
- */
+/* Static storefront hero and the plain shop welcome plaque. There is no
+   seasonal layer, bell, snow, ribbon, or hanging animation. */
 .home-hero-static { position: relative; overflow: hidden; }
 .home-hero-static > .wrap { position: relative; z-index: 3; }
-.ja-season { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.ja-pine {
-  position: absolute;
-  top: -8%;
-  height: 114%;
-  width: min(26vw, 240px);
-  color: #2C4133;
-}
-.ja-pine svg { width: 100%; height: 100%; display: block; }
-.ja-pine--left { left: -4%; transform: rotate(6deg); }
-.ja-pine--right { right: -4%; transform: scaleX(-1) rotate(6deg); }
-.ja-bell { position: absolute; right: 7%; top: 0; width: 56px; display: block; }
-.ja-bell__cord {
-  display: block;
-  width: 1px;
-  height: 42px;
-  margin: 0 auto;
-  background: linear-gradient(180deg, rgba(212, 175, 106, 0.15), #D4AF6A 70%, #B9924C);
-}
-.ja-bell__swing {
-  display: block;
-  transform-origin: 50% 2%;
-  animation: ja-bell-swing 5.2s cubic-bezier(0.37, 0.06, 0.44, 0.94) infinite alternate;
-}
-.ja-bell__swing svg { width: 100%; height: auto; display: block; filter: drop-shadow(0 6px 10px rgba(110, 50, 29, 0.28)); }
-@keyframes ja-bell-swing {
-  0% { transform: rotate(-6deg); }
-  38% { transform: rotate(3.2deg); }
-  72% { transform: rotate(5.6deg); }
-  100% { transform: rotate(6.4deg); }
-}
-.ja-snow, .shop-greeting__snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; border-radius: inherit; }
-.ja-snow i, .shop-greeting__snow i {
-  position: absolute;
-  top: -6%;
-  left: var(--x, 50%);
-  width: calc(7px * var(--s, 1));
-  height: calc(7px * var(--s, 1));
-  border-radius: 50%;
-  background: radial-gradient(circle at 34% 30%, #FFFFFF 0%, rgba(255, 255, 255, 0.72) 52%, rgba(255, 255, 255, 0) 74%);
-  opacity: 0.9;
-  animation: ja-snowfall var(--d, 12s) linear infinite;
-  animation-delay: var(--dl, 0s);
-  will-change: transform;
-}
-@keyframes ja-snowfall {
-  0% { transform: translate3d(0, -8%, 0) scale(0.9); opacity: 0; }
-  8% { opacity: 0.9; }
-  100% { transform: translate3d(var(--sway, 0px), 112%, 0) scale(1.08); opacity: 0; }
-}
-
-/* the shop's suspended boutique plaque */
 .shop-greeting {
   position: relative;
   display: flex;
   justify-content: center;
   margin: 26px 0 20px;
 }
-.shop-greeting__chain {
-  position: absolute;
-  top: -22px;
-  width: 2px;
-  height: 46px;
-  background: linear-gradient(180deg, rgba(212, 175, 106, 0), #D4AF6A 60%, #B9924C);
-  border-radius: 2px;
-}
-.shop-greeting__chain--l { left: 22%; }
-.shop-greeting__chain--r { right: 22%; }
 .shop-greeting__plaque {
   position: relative;
   width: min(600px, 94%);
@@ -1734,12 +1624,6 @@ body[data-page="product"] .pdp-buy-now:disabled { opacity: 0.5; }
   border: 1px solid #D8BE93;
   background: linear-gradient(180deg, #FDF7EA, #F1E3CA);
   box-shadow: 0 22px 34px -22px rgba(110, 50, 29, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  animation: ja-plaque-drop 1s cubic-bezier(0.2, 0.9, 0.25, 1) both;
-}
-@keyframes ja-plaque-drop {
-  0% { transform: translateY(-150%) rotate(-1.8deg); opacity: 0; }
-  68% { transform: translateY(5px) rotate(0.5deg); opacity: 1; }
-  100% { transform: translateY(0) rotate(0); opacity: 1; }
 }
 .shop-greeting__text {
   margin: 0;
@@ -1748,45 +1632,11 @@ body[data-page="product"] .pdp-buy-now:disabled { opacity: 0.5; }
   letter-spacing: 0.015em;
   color: var(--ja-terra-deep);
 }
-/* the seasonal trimming: present only under the preset */
-.shop-greeting__silk,
-.shop-greeting__bell,
-.shop-greeting__snow { display: none; }
-body.has-season .shop-greeting__silk {
-  display: block;
-  position: absolute;
-  left: 16px;
-  top: -11px;
-  width: 64px;
-  height: 26px;
-  border-radius: 3px;
-  background: linear-gradient(135deg, #9E4728, #6E321D);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
-  box-shadow: 0 4px 8px -4px rgba(110, 50, 29, 0.7);
-}
-body.has-season .shop-greeting__bell {
-  display: block;
-  position: absolute;
-  right: 16px;
-  top: -24px;
-  width: 36px;
-}
-.shop-greeting__bell-swing {
-  display: block;
-  transform-origin: 50% 2%;
-  animation: ja-bell-swing 4.6s cubic-bezier(0.37, 0.06, 0.44, 0.94) infinite alternate;
-}
-.shop-greeting__bell-swing svg { width: 100%; height: auto; display: block; filter: drop-shadow(0 5px 8px rgba(110, 50, 29, 0.3)); }
-body.has-season .shop-greeting__snow { display: block; }
-
-/* every one of those motions is optional */
 @media (prefers-reduced-motion: reduce) {
   body[data-page="product"] .pdp-slide,
   body[data-page="product"] .pdp-slide.is-kb img,
   body[data-page="product"] .pdp-slide.is-kb video { animation: none !important; transition: opacity 0.18s linear !important; transform: none !important; }
   body[data-page="product"] .pdp-stage.is-zoom .pdp-slide.is-on { transform: scale(2.15); }
-  .ja-bell__swing, .shop-greeting__bell-swing, .shop-greeting__plaque { animation: none !important; }
-  .ja-snow, .shop-greeting__snow { display: none !important; }
 }
 
 /* The shop's owner-uploaded wordmark strip stays as texture BEHIND the
@@ -1913,149 +1763,6 @@ body[data-page="deals"] .bulk-row__add {
   font-size: 13px;
 }
 
-/* ===================================================== /deals · season trim
- * The same vault that dresses the home hero labels this header.
- */
-body[data-page="deals"] .deals-season {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin: 8px 0 2px;
-  color: var(--ja-terra-deep);
-}
-body[data-page="deals"] .deals-season[hidden] { display: none; }
-body[data-page="deals"] .deals-season__spray {
-  width: 64px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--season-accent, #D4AF6A));
-  box-shadow: 0 0 0 0 transparent;
-}
-body[data-page="deals"] .deals-season__label {
-  margin: 0;
-  font-family: var(--ja-serif);
-  font-size: 15px;
-  letter-spacing: 0.02em;
-}
-body[data-page="deals"] .deals-season__kicker {
-  display: inline-block;
-  margin-right: 8px;
-  font-family: var(--ja-sans);
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--ja-brass);
-}
-body[data-page="deals"] .deals-season__img {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 1px solid var(--season-accent, #D4AF6A);
-}
-
-/* ============================== opt-in luxury countdown (emerald + gold)
- * Only an urgency campaign the owner explicitly switched the clock on for
- * carries this badge: deep botanical emerald #24563B with a champagne hairline
- * and calculator numerals. It removes itself at zero (deals.js), so a finished
- * sale never shows a dead 00:00:00 frame.
- */
-body .deal-count--emerald {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, #24563B, #1C4530);
-  border: 1px solid rgba(212, 175, 106, 0.75);
-  box-shadow: inset 0 1px 0 rgba(212, 175, 106, 0.35), 0 8px 18px -12px rgba(20, 54, 38, 0.8);
-  color: #F6EFDD;
-}
-body .deal-count--emerald .deal-count__cells {
-  display: inline-flex;
-  gap: 10px;
-}
-body .deal-count--emerald .deal-count__cell {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 38px;
-}
-body .deal-count--emerald .deal-count__cell b {
-  font-family: var(--ja-sans);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  color: #FBF3E0;
-}
-body .deal-count--emerald .deal-count__cell i {
-  font-style: normal;
-  font-size: 8.5px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: rgba(212, 175, 106, 0.92);
-}
-body .deal-count--emerald .deal-count__note {
-  margin: 0;
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
-  color: rgba(246, 239, 221, 0.78);
-}
-@media (prefers-reduced-motion: reduce) {
-  body .deal-count--emerald { animation: none !important; }
-}
-
-/* ============================================= Season Preset Vault · trims
- * Every non-Christmas season uses the same material language: slim mirrored
- * columns of line-art in pine / brass / silk / cocoa. No clip-art, no mascots.
- */
-.ja-trim {
-  position: absolute;
-  top: -6%;
-  height: 112%;
-  width: min(15vw, 150px);
-  opacity: 0.9;
-}
-.ja-trim svg { width: 100%; height: 100%; display: block; }
-.ja-trim--left { left: 0.5%; }
-.ja-trim--right { right: 0.5%; transform: scaleX(-1); }
-.ja-season__label {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
-  font-family: var(--ja-sans);
-  font-size: 10px;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: var(--ja-terra-deep);
-  background: rgba(255, 249, 239, 0.72);
-  border: 1px solid var(--season-accent, #D4AF6A);
-  border-radius: 999px;
-  padding: 5px 14px;
-  white-space: nowrap;
-  backdrop-filter: blur(2px);
-}
-.ja-season__photo {
-  position: absolute;
-  right: 4%;
-  top: 8%;
-  width: min(18vw, 190px);
-  aspect-ratio: 3 / 4;
-  object-fit: cover;
-  border-radius: 14px;
-  border: 1px solid var(--season-accent, #D4AF6A);
-  box-shadow: var(--ja-shadow-soft);
-  opacity: 0.96;
-}
-/* the shop plaque's ribbon picks up the season's accent, not just Christmas */
-body.has-season[data-season] .shop-greeting__silk {
-  background: linear-gradient(135deg, var(--season-accent, #9E4728), #6E321D);
-}
-body.has-season:not([data-season="christmas_new_year"]) .shop-greeting__bell { display: none; }
-
 /* ================================== Admin · the bulk scan and its overrides */
 .deal-bulk-admin { margin-top: 18px; }
 .deal-bulk-row {
@@ -2078,24 +1785,188 @@ body.has-season:not([data-season="christmas_new_year"]) .shop-greeting__bell { d
   .deal-bulk-row__main { grid-column: 1 / -1; }
 }
 
-/* The owner's editorial headline + pitch on a deal card. */
-body[data-page="deals"] .deal-card__headline {
-  margin: 2px 0 4px;
-  font-family: var(--ja-serif);
-  font-size: clamp(17px, 1.9vw, 23px);
-  line-height: 1.2;
-  color: var(--ja-terra-deep);
+/* ================================================================
+   Storefront refinement — final cascade
+   These rules intentionally come last: older layout layers are retained
+   for compatibility, but they must not reintroduce a different header,
+   footer, hero, Deals grid, or floating-control size.
+   ================================================================ */
+body .header .header-inner {
+  display: grid !important;
+  grid-template-columns: 1fr auto 1fr !important;
+  align-items: center !important;
+  column-gap: 12px !important;
 }
-body[data-page="deals"] .deal-card__pitch {
-  margin: 0 0 8px;
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--ja-ink-soft);
+body .header .header-slot--left { justify-content: flex-start !important; }
+body .header .logo { justify-self: center !important; flex-shrink: 0 !important; }
+body .header .nav-right {
+  justify-content: flex-end !important;
+  min-width: 0 !important;
+  flex-wrap: nowrap !important;
+  flex-shrink: 0 !important;
+}
+@media (max-width: 480px) {
+  body .header .logo img { height: 40px !important; max-width: 100px !important; }
+}
+@media (max-width: 380px) {
+  body .header .logo img { height: 34px !important; max-width: 76px !important; }
+  body .header .header-inner { column-gap: 4px !important; }
 }
 
-/* A campaign tied to the season the shop is currently wearing. */
-body[data-page="deals"] .deal-badge--season {
-  background: transparent;
-  color: var(--ja-terra-deep);
-  border: 1px solid var(--season-accent, #D4AF6A);
+/* Four footer groups on wide screens, two on tablets, one on small phones.
+   The original four-column markup is deliberate; do not collapse it to a
+   permanent two-column layout. */
+body .foot-grid {
+  display: grid !important;
+  grid-template-columns: 1.3fr repeat(3, minmax(0, 1fr)) !important;
+  gap: 20px 28px !important;
+}
+@media (max-width: 900px) {
+  body .foot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 560px) {
+  body .foot-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 18px !important; }
+}
+
+/* One intentional WhatsApp size; pinned bottom/right/z-index geometry and
+   the currency-pill separation are unchanged. */
+body .wa-float,
+body[data-page="home"] .wa-float {
+  width: 48px !important;
+  height: 48px !important;
+}
+body .wa-float svg { width: 24px !important; height: 24px !important; }
+
+/* Layered, high-clarity homepage hero. Product photographs remain the
+   foreground; the committed editorial image is only a quiet backdrop. */
+body[data-page="home"] .home-promo { isolation: isolate; }
+body[data-page="home"] .home-promo-backdrop {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center !important;
+  opacity: 0.16 !important;
+  pointer-events: none !important;
+}
+body[data-page="home"] .best-stack,
+body[data-page="home"] .bstack-controls { position: relative !important; z-index: 2 !important; }
+@media (max-width: 640px) {
+  body[data-page="home"] .home-promo-backdrop { opacity: 0.10 !important; }
+}
+
+/* Public Deals is a two-column phone grid, with more columns only when
+   there is room for them. */
+body[data-page="deals"] .deals-bulk__list {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+@media (min-width: 700px) {
+  body[data-page="deals"] .deals-bulk__list { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+}
+@media (min-width: 1100px) {
+  body[data-page="deals"] .deals-bulk__list { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 640px) {
+  body[data-page="deals"] .deals-bulk { padding: 16px 12px !important; }
+  body[data-page="deals"] .deals-bulk__list { gap: 8px !important; }
+  body[data-page="deals"] .bulk-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    padding: 8px !important;
+    border-radius: 12px !important;
+  }
+  body[data-page="deals"] .bulk-row__media { width: 100% !important; aspect-ratio: 1 / 1 !important; }
+  body[data-page="deals"] .bulk-row__name { font-size: 14px !important; }
+  body[data-page="deals"] .bulk-row__tier,
+  body[data-page="deals"] .bulk-row__save { font-size: 10.5px !important; }
+  body[data-page="deals"] .bulk-row__price .price .now { font-size: 12px !important; }
+  body[data-page="deals"] .bulk-row__add { width: 100% !important; min-height: 38px !important; }
+}
+body[data-page="deals"] .deals-empty-card {
+  max-width: 620px;
+  margin: 24px auto;
+  padding: 26px;
+  text-align: center;
+  border: 1px solid var(--ja-line);
+  border-radius: 20px;
+  background: linear-gradient(180deg, #FDF7EA, #F3E6CF);
+  box-shadow: var(--ja-shadow-soft);
+}
+body[data-page="deals"] .deals-empty-card h2 { margin: 6px 0 10px; }
+body[data-page="deals"] .deals-empty-card p { margin-bottom: 16px; }
+
+/* The shop welcome is a plain, static plaque. */
+body .shop-greeting__plaque { animation: none !important; }
+
+/* Final cascade repairs. The legacy storefront rules above use :not(...) to
+   exclude the back-office pages, which gives them higher specificity than
+   the earlier body[data-page=...] theme rules. Match that specificity here
+   so the intended two-column hero cannot be squeezed by the old 340px card. */
+body:not([data-page="admin"]):not([data-page="accounting"]) .best-stack {
+  width: min(520px, 92vw);
+  height: clamp(300px, 50vw, 360px);
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card {
+  border-radius: 22px;
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) .bstack-body {
+  padding: 0;
+}
+@media (max-width: 430px) {
+  body:not([data-page="admin"]):not([data-page="accounting"]) .best-stack {
+    height: clamp(330px, 96vw, 400px);
+  }
+  /* The phone stack has a wide, short photo window. Contain the whole
+     product (including a placeholder wordmark) instead of cropping its
+     bottom edge; the cream card background makes the letterboxing quiet. */
+  body:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo img,
+  body:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo picture img {
+    object-fit: contain;
+  }
+}
+@media (min-width: 1600px) {
+  body:not([data-page="admin"]):not([data-page="accounting"]) .best-stack {
+    width: min(760px, 88vw);
+    height: 440px;
+  }
+}
+@media (min-width: 2200px) {
+  body:not([data-page="admin"]):not([data-page="accounting"]) .best-stack {
+    width: min(980px, 82vw);
+    height: 540px;
+  }
+}
+
+/* Keep the footer channel inside its grid cell. Older rules used width:100%
+   with content-box padding and forced nowrap, which made the pill wider than
+   the column on desktop and clipped its label on phones. */
+body .foot-grid > div:last-child { min-width: 0; }
+body .foot-social { min-width: 0; }
+body .wa-channel {
+  display: inline-flex !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box;
+  padding: 8px 12px !important;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+@media (max-width: 640px) {
+  body .au-footer .foot-grid > div:last-child { padding-right: 0 !important; }
+}
+
+/* The legacy :not(...) category rule has higher specificity than the earlier
+   shop-only scroller and resets both overflow axes to visible. Keep the strip
+   itself scrollable (and its underline padding inside the scroll box) so the
+   long category list cannot widen the shop page on a phone. */
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills {
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
 }

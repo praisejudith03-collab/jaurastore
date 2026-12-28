@@ -1,18 +1,17 @@
-"""The flexible Deals engine + the /deals storefront contract.
+"""The Deals engine and its bulk-only public storefront contract.
 
-Owner request (2026-12-27): the storefront needs ONE Deals surface that can
-carry any occasion and any deal type the owner configures - flash sale,
-midnight sale, combo, tiered price reduction, BOGO, coupon, or a custom typed
-promo - with an optional countdown, and a warm empty state when nothing runs.
+Campaign storage and scheduling remain available as an owner workspace, but
+the public /deals page presents only active catalogue bulk/percentage offers.
+Seasonal decoration, season-linked campaigns, campaign carousels and gift
+fallback rails are intentionally retired.
 
 These tests pin the engine (deals.py) so a future edit cannot:
 
-  * make an occasion or a deal type hard-coded in the browser,
-  * serve a paused / not-yet-started / expired campaign as "live",
-  * let the countdown drift off the stored date-time (or off the owner's
-    daily midnight window),
-  * lose the empty-state + fallback shelf contract,
-  * resurrect the retired lower "Bestsellers" shelf on the homepage,
+  * expose a paused / not-yet-started / expired campaign publicly,
+  * hard-code a campaign occasion in the public browser bundle,
+  * turn catalogue rows with quantity rules of one into discounted offers,
+  * lose the honest empty state,
+  * resurrect seasonal payloads or the retired fallback gift shelf,
   * regain a purple/blue admin accent or a dual NGN/CFA price string.
 
 Run with:  python3 -m pytest tests/test_deals_engine.py -q
@@ -50,6 +49,7 @@ def test_occasion_presets_include_the_owner_list_and_free_text_is_kept():
                      "Back to School", "Boyfriend Day", "Girlfriend Day",
                      "Kids' Birthdays"):
         assert occasion in presets
+    assert "Season's Greetings" not in presets, "season-linked presets are retired"
     custom = deals.normalize_campaign({"occasion": "Cotonou Pop-Up Weekend",
                                        "title": "Pop-up"})
     assert custom["occasion"] == "Cotonou Pop-Up Weekend"
@@ -176,39 +176,38 @@ def test_editing_a_campaign_keeps_one_row_and_refreshes_the_timestamp():
 
 
 # ---------------------------------------------------------------- public view
-def test_public_payload_serves_live_campaigns_with_a_countdown_target():
+def test_public_payload_never_serves_campaigns_and_counts_bulk_offers():
     db.init_db()
     _clear()
-    deals.save_campaign({"title": "Live now", "active": True,
+    deals.save_campaign({"title": "Legacy campaign", "active": True,
                          "countdown": "datetime",
                          "endsAt": "2099-01-01T00:00:00Z"}, "tester")
-    deals.save_campaign({"title": "Paused", "active": False}, "tester")
-    payload = deals.public_payload(products=[])
+    payload = deals.public_payload(products=[
+        {"id": "bulk-1", "online": True, "bulkQty": 15, "bulkPercent": 10},
+    ])
     assert payload["ok"] is True
-    assert payload["activeCount"] == 1
-    assert [c["title"] for c in payload["campaigns"]] == ["Live now"]
-    assert payload["campaigns"][0]["countdown"]["mode"] == "datetime"
+    assert payload["activeCount"] == len(payload["bulk"]["items"]) == 1
+    assert payload["campaigns"] == [], "campaigns stay in the owner payload only"
+    assert payload["bulk"]["items"][0]["id"] == "bulk-1"
+    assert "season" not in payload and "presets" not in payload
     _clear()
 
 
-def test_zero_active_deals_keeps_the_warm_empty_state_and_a_fallback_shelf():
+def test_zero_active_deals_keeps_the_empty_state_without_gift_rails():
     db.init_db()
     _clear()
     products = [
-        {"id": "bulk-1", "online": True, "bulkQty": 15, "bulkPercent": 10},
-        {"id": "bulk-2", "online": True, "bulkQty": 1, "bulkPercent": 10},
+        {"id": "bulk-1", "online": True, "bulkQty": 1, "bulkPercent": 10},
         {"id": "gift-1", "online": True, "badge": "bestseller"},
-        {"id": "gift-2", "online": True, "featured": True},
-        {"id": "hidden-1", "online": False},
+        {"id": "hidden-1", "online": False, "bulkQty": 15, "bulkPercent": 10},
     ]
     payload = deals.public_payload(products=products)
     assert payload["activeCount"] == 0
     assert payload["campaigns"] == []
-    assert "no active deals right now" in payload["empty"]["message"]
+    assert payload["bulk"]["items"] == []
+    assert "no active discounts right now" in payload["empty"]["message"]
     assert payload["empty"]["ctaHref"] == "shop.html"
-    assert [row["id"] for row in payload["fallback"]["bulk"]] == ["bulk-1"]
-    assert "gift-1" in payload["fallback"]["gifts"]
-    assert "hidden-1" not in payload["fallback"]["gifts"]
+    assert "fallback" not in payload and "season" not in payload
 
 
 def test_admin_payload_lists_every_campaign_with_its_live_state():

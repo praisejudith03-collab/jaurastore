@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=274";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=274";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=277";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=277";
 }
 
 function renderCategories() {
@@ -81,7 +81,7 @@ function renderCategories() {
   if (!box) return;
   box.innerHTML = JA.categories().map((c) => {
     const n = JA.products().filter((p) => p.category === c.id).length;
-    return `<a class="cat-tile" href="shop.html?cat=${c.id}">
+    return `<a class="cat-tile" href="shop.html?cat=${encodeURIComponent(c.id)}">
       ${JA.mediaHTML(catCover(c), { alt: JA.categoryName(c.id) })}
       <small>${t("cats.shop")}</small>
       <h3>${JA.escape(JA.categoryName(c.id))}</h3>
@@ -133,120 +133,6 @@ function startCatSlide() {
   }, 2800);
 }
 
-/* Homepage hero video (Fix: owner-editable from Admin → Settings).
-   If the owner uploaded a video it autoplays silently on a loop behind the
-   hero text; with no video the static hero stays exactly as it is. The last
-   known URL is cached so the video starts instantly on repeat visits. */
-/* Autoplay that actually plays.
-   Mobile browsers only allow autoplay when the video is muted AND inline, and
-   they still refuse when the tab is hidden or the decoder was not ready. So:
-   force muted+inline on the element itself, try play() on every readiness
-   event, retry when the tab becomes visible or the hero scrolls into view,
-   and fall back to the first user gesture of any kind. */
-function startAutoplay(vid) {
-  if (!vid || vid.dataset.autoplayBound === "1") {
-    if (vid) vid.play().catch(() => {});
-    return;
-  }
-  vid.dataset.autoplayBound = "1";
-  vid.muted = true;
-  vid.defaultMuted = true;
-  vid.volume = 0;
-  vid.loop = true;
-  vid.autoplay = true;
-  vid.setAttribute("muted", "");
-  vid.setAttribute("autoplay", "");
-  vid.setAttribute("loop", "");
-  vid.setAttribute("playsinline", "");
-  vid.setAttribute("webkit-playsinline", "");
-  const play = () => {
-    if (!vid.isConnected || vid.hidden) return;
-    const p = vid.play();
-    if (p && typeof p.catch === "function") p.catch(() => {});
-  };
-  ["loadedmetadata", "loadeddata", "canplay", "canplaythrough", "stalled", "suspend"]
-    .forEach((ev) => vid.addEventListener(ev, play));
-  vid.addEventListener("pause", () => { setTimeout(play, 120); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) play(); });
-  ["touchstart", "pointerdown", "click", "keydown", "scroll"].forEach((ev) => {
-    document.addEventListener(ev, play, { once: true, passive: true });
-  });
-  if (typeof IntersectionObserver === "function") {
-    try {
-      new IntersectionObserver((entries) => {
-        entries.forEach((en) => { if (en.isIntersecting) play(); });
-      }, { threshold: 0.05 }).observe(vid);
-    } catch (e) {}
-  }
-  // Some Androids need the source (re)primed before the first frame decodes.
-  try { vid.load(); } catch (e) {}
-  play();
-  setTimeout(play, 300);
-  setTimeout(play, 1200);
-}
-
-function mountHeroVideo() {
-  // The homepage slot is the swipeable 3D best-seller stack now (see
-  // renderBestStack); the video-era plumbing stays dormant for any other
-  // page that still carries the old slot.
-  if (document.querySelector("[data-best-stack]")) return;
-  const vid = document.getElementById("hero-video");
-  const scrim = document.getElementById("hero-scrim");
-  const promo = document.querySelector(".home-promo");
-  const staticImg = document.getElementById("hero-static-img");
-  if (!promo) return;
-  const KEY = "jaura.site";
-  const DEFAULT_HERO = "images/brand/lux-reel.mp4";
-  const DEFAULT_POSTER = "images/brand/lux-reel.jpg";
-  const copy = document.getElementById("hero-video-copy");
-  const docSlot = document.getElementById("hero-doc-slot");
-  const apply = (site) => {
-    site = site || {};
-    const url = (site.heroVideo || "").toString() || DEFAULT_HERO;
-    const doc = (site.heroDoc || "").toString();
-    const poster = (site.heroPoster || "").toString() || (url === DEFAULT_HERO ? DEFAULT_POSTER : "");
-    if (docSlot) {
-      docSlot.hidden = !doc;
-      docSlot.querySelector?.("a")?.setAttribute("href", JA.asset ? JA.asset(doc) : doc);
-      docSlot.querySelector?.("a")?.setAttribute("download", doc.split("/").pop() || "hero-document");
-    }
-    if (poster && vid) vid.setAttribute("poster", JA.asset ? JA.asset(poster) : poster);
-    // single Explore button — always visible via copy
-    if (copy) copy.hidden = false;
-    if (scrim) scrim.hidden = false;
-    if (url && vid) {
-      if (vid.getAttribute("src") !== url) vid.src = url;
-      vid.muted = true;
-      vid.preload = "auto";
-      vid.setAttribute("preload", "auto");
-      vid.setAttribute("playsinline", "");
-      vid.setAttribute("webkit-playsinline", "");
-      vid.setAttribute("disablepictureinpicture", "");
-      try { vid.disablePictureInPicture = true; } catch (e) {}
-      vid.hidden = false;
-      if (staticImg) staticImg.hidden = true;
-      promo.classList.add("has-video");
-      startAutoplay(vid);
-    } else {
-      if (vid) { vid.hidden = true; vid.removeAttribute("src"); }
-      if (staticImg) staticImg.hidden = false;
-      promo.classList.remove("has-video");
-    }
-    // Ensure promo respects max-width 680px compact via CSS
-  };
-  let cached = null;
-  try { cached = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) {}
-  if (cached) apply(cached);
-  timedFetch("api/site", { cache: "no-store" }, 5000)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d) => {
-      const site = (d && d.site) || {};
-      try { localStorage.setItem(KEY, JSON.stringify(site)); } catch (e) {}
-      apply(site);
-    })
-    .catch(() => {});   // offline / static hosting: keep whatever is showing
-}
-
 /* A storefront read that can never hang the page.
  *
  * These calls decorate the shop (site settings, most-viewed rail). A plain
@@ -281,7 +167,7 @@ function renderHome() {
         const img = (p.images && p.images[0]) || p.image || "";
         const url = JA.productUrl ? JA.productUrl(p) : ("/products/" + encodeURIComponent(p.slug || p.name || "product"));
         const name = p.name || "";
-        return `<article class="card"><a class="card-media" href="${url}"><img src="${img}" alt="" loading="lazy" decoding="async" onerror="fallbackImg(event)"></a><div class="card-body"><h3><a href="${url}">${name}</a></h3></div></article>`;
+        return `<article class="card"><a class="card-media" href="${url}"><img src="${img}" alt="" loading="lazy" decoding="async" data-fallback-img></a><div class="card-body"><h3><a href="${url}">${name}</a></h3></div></article>`;
       }).join("");
     }
   }
@@ -293,7 +179,7 @@ function renderHome() {
     // stay lazy (and none of them are marked low - see mediaHTML in store.js).
     const EAGER_TILES = 4;
     cats.innerHTML = JA.categories().map((c, index) => {
-      return `<a class="home-cat" href="shop.html?cat=${c.id}">
+      return `<a class="home-cat" href="shop.html?cat=${encodeURIComponent(c.id)}">
         ${JA.mediaHTML(catCover(c), { alt: JA.categoryName(c.id), eager: index < EAGER_TILES })}
         <span>${JA.escape(JA.categoryName(c.id))}</span>
       </a>`;
@@ -605,7 +491,7 @@ function productCountLabel(n) {
 function shopCategoryIds() {
   const ids = [];
   const push = (raw) => {
-    const id = String(raw == null ? "" : raw).trim();
+    const id = JA.normalizeCategoryId(raw);
     if (id && !ids.includes(id)) ids.push(id);
   };
   try { (JA.categories() || []).forEach((c) => push(c && c.id)); } catch (e) {}
@@ -634,7 +520,8 @@ function renderCards(list) {
 }
 
 function renderShop() {
-  const cat = param("cat") || "all";
+  const rawCat = param("cat") || "all";
+  const cat = JA.normalizeCategoryId ? JA.normalizeCategoryId(rawCat) : rawCat;
   // A currency switch invalidates the price bounds before anything is
   // filtered, so the grid always reopens on the whole catalogue.
   resetShopFilterForCurrency();
@@ -685,7 +572,10 @@ function renderShop() {
   const sortEl = document.querySelector("[data-sort]");
   const sort = param("sort") || sortEl?.value || "newest";
   if (sortEl && sortEl.value !== sort) sortEl.value = sort;
-  let list = q ? JA.searchProducts(q, cat) : JA.products().filter((p) => cat === "all" || p.category === cat);
+  // searchProducts() owns the legacy category aliases as well as text
+  // matching. Using it for an empty query keeps /shop?cat=skincare and the
+  // other retired category URLs pointing at the folded live category.
+  let list = JA.searchProducts(q, cat);
   // Count the search on the server so the owner sees the demand (and the
   // terms that found nothing). Deduplicated per session inside JA.logSearch.
   if (q) { try { JA.logSearch(q, list.length, cat === "all" ? "" : cat); } catch (e) {} }
@@ -726,7 +616,7 @@ function renderShop() {
     // continuous, pausable drift so a long list stays reachable on a phone.
     filters.innerHTML = `<a class="cat-pill ${cat === "all" ? "is-on" : ""}" href="shop.html">${t("shop.all")}</a>` +
       shopCategoryIds().map((id) =>
-        `<a class="cat-pill ${cat === id ? "is-on" : ""}" href="shop.html?cat=${encodeURIComponent(id)}">${JA.categoryName(id)}</a>`
+        `<a class="cat-pill ${cat === id ? "is-on" : ""}" href="shop.html?cat=${encodeURIComponent(id)}">${JA.escape(JA.categoryName(id))}</a>`
       ).join("");
     startCatStripDrift(filters);
   }
@@ -769,7 +659,14 @@ function startCatStripDrift(strip) {
       && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   if (typeof requestAnimationFrame !== "function") return;
   let pausedUntil = 0;
-  const pause = () => { pausedUntil = performance.now() + 3200; };
+  // Some Chromium builds round scrollLeft to an integer. Keep the fractional
+  // position here instead of adding a sub-pixel delta to the DOM value on
+  // every frame, which would otherwise be rounded away and never move.
+  let position = strip.scrollLeft;
+  const pause = () => {
+    position = strip.scrollLeft;
+    pausedUntil = performance.now() + 3200;
+  };
   ["pointerdown", "touchstart", "wheel", "focusin"].forEach((ev) => {
     try { strip.addEventListener(ev, pause, { passive: true }); } catch (e) {}
   });
@@ -780,8 +677,12 @@ function startCatStripDrift(strip) {
     if (strip.isConnected && document.visibilityState === "visible" && now >= pausedUntil) {
       const max = strip.scrollWidth - strip.clientWidth;
       if (max > 12) {
-        strip.scrollLeft += dt * 0.012;
-        if (strip.scrollLeft >= max - 1) strip.scrollLeft = 0;
+        // A manual scroll or a repaint may have moved the DOM position. Sync
+        // only on a real jump; sub-pixel rounding is expected between frames.
+        if (Math.abs(strip.scrollLeft - position) > 1) position = strip.scrollLeft;
+        position += dt * 0.012;
+        if (position >= max - 1) position = 0;
+        strip.scrollLeft = position;
       }
     }
     strip.__jaDrift = requestAnimationFrame(step);
@@ -857,8 +758,7 @@ function renderBestStack() {
   if (!row.length) { host.innerHTML = ""; return; }
   const urlOf = (prod) => JA.productUrl ? JA.productUrl(prod) : ("/products/" + encodeURIComponent(prod.slug || prod.name || "product"));
   const priceText = (prod) => {
-    const cur = JA.currency();
-    const displayCur = Number(prod.priceNgn) > 0 ? cur : "CFA";
+    const displayCur = JA.displayCur ? JA.displayCur(prod) : JA.currency();
     const range = JA.priceRangeOf ? JA.priceRangeOf(prod, displayCur) : null;
     if (range) return JA.moneyRange ? JA.moneyRange(range, displayCur) : JA.money(range.min, displayCur);
     return JA.money(JA.priceOf(prod, displayCur), displayCur);
@@ -871,7 +771,7 @@ function renderBestStack() {
     // the copy on the other - never one repeated backdrop behind every slide.
     const photo = JA.mediaHTML
       ? JA.mediaHTML(prod.image, { alt: nm, ph: prod.placeholderImage })
-      : `<img src="${JA.asset(prod.image)}" alt="${JA.escape(nm)}" loading="lazy" decoding="async" onerror="fallbackImg(event)" />`;
+      : `<img src="${JA.asset(prod.image)}" alt="${JA.escape(nm)}" loading="lazy" decoding="async" data-fallback-img />`;
     const money = JA.priceHTML
       ? JA.priceHTML(prod)
       : `<span class="price"><span class="now">${JA.escape(priceText(prod))}</span></span>`;
@@ -1438,8 +1338,8 @@ function paintProduct(root, p) {
       if (inspectQuantity) {
         if (requested > room) {
           qtyStockMessage = room > 0
-            ? `Only ${room} items remaining in stock`
-            : "Out of Stock";
+            ? stockCopy("The requested quantity is not available")
+            : t("cart.oos");
         } else {
           qtyStockMessage = "";
         }
@@ -1507,7 +1407,7 @@ function paintProduct(root, p) {
         p.stock_status = exactAvailable > 0 ? "in" : "out";
       }
     }
-    qtyStockMessage = String(detail.message || "Out of Stock");
+    qtyStockMessage = stockCopy(detail.message || t("cart.oos"));
     if (qtyStockError) {
       qtyStockError.textContent = stockCopy(qtyStockMessage);
       qtyStockError.hidden = false;
@@ -1726,7 +1626,7 @@ function renderCart() {
         const atMin = Number(i.qty) <= 1;
         return `
       <tr class="cart-row-tr">
-        <td><a href="${JA.productUrl ? JA.productUrl(i.product) : ("/products/" + encodeURIComponent(i.product.slug || i.product.name || "product"))}"><img src="${JA.asset(i.product.image)}" alt="" onerror="fallbackImg(event)" /></a></td>
+        <td><a href="${JA.productUrl ? JA.productUrl(i.product) : ("/products/" + encodeURIComponent(i.product.slug || i.product.name || "product"))}"><img src="${JA.asset(i.product.image)}" alt="" data-fallback-img /></a></td>
         <td>
           <a href="${JA.productUrl ? JA.productUrl(i.product) : ("/products/" + encodeURIComponent(i.product.slug || i.product.name || "product"))}"><strong>${JA.escape(JA.displayName(i.product))}</strong></a>
           ${i.color ? `<div class="card-cat">${JA.escape(variantLabel(i.product, i.color))}</div>` : ""}
@@ -2068,7 +1968,7 @@ function paintCheckoutTotals(form) {
       <tr>
         <td>
           <div class="ck-line">
-            <img src="${JA.asset(i.product.image)}" alt="" onerror="fallbackImg(event)" />
+            <img src="${JA.asset(i.product.image)}" alt="" data-fallback-img />
             <span>${JA.escape(JA.displayName(i.product))}${i.color ? " — " + JA.escape(variantLabel(i.product, i.color)) : ""} <b>× ${i.qty}</b>${i.note ? `<small class="ck-line-note">${t("pdp.productNote")}: ${JA.escape(i.note)}</small>` : ""}${JA.lineTags ? JA.lineTags(i, t) : ""}</span>
           </div>
         </td>
@@ -3103,8 +3003,8 @@ function renderCheckout() {
       const stockMessage = JA.stockProblemLine
         ? JA.stockProblemLine(stockProblems)
         : (Number(stockProblems[0].available) > 0
-          ? `Only ${Number(stockProblems[0].available)} items remaining in stock`
-          : "Out of Stock");
+          ? stockCopy("The requested quantity is not available")
+          : t("cart.oos"));
       try {
         let warn = form.querySelector("[data-ck-stock-warn]");
         if (!warn) {
@@ -3551,18 +3451,17 @@ function renderAccount() {
 
 /** The stock message a shopper reads, in their language.
  *
- * The catalogue and the cart API speak in two canonical English sentences
- * ("Out of Stock", "Only N items remaining in stock"); both are pinned by the
- * storefront contract, so they are translated here, at the point the customer
- * reads them, never rewritten at the source. Anything else passes through.
+ * The catalogue and cart API may return legacy numeric stock errors. The
+ * storefront redacts those counts at the customer-copy boundary and translates
+ * the numberless status instead. Anything else passes through.
  */
 function stockCopy(message) {
   const text = String(message == null ? "" : message).trim();
   if (!text) return "";
   // Translate only when a loaded engine really has the key. Without I18N (a
   // harness, or the engine not yet parsed) t() derives a label from the key
-  // name - "cart.onlyLeft" would become "Only Left", which is worse than the
-  // English sentence the server already sent.
+  // name - a legacy key would become "Only Left", which is worse than the
+  // numberless sentence the storefront should show.
   const say = (key, vars) => {
     try {
       if (window.I18N && typeof window.I18N.t === "function") {
@@ -3573,8 +3472,10 @@ function stockCopy(message) {
     return "";
   };
   if (/^out of stock$/i.test(text)) return say("cart.oos") || text;
-  const left = text.match(/^only\s+(\d+)\s+items?\s+remaining\s+in\s+stock$/i);
-  if (left) return say("cart.onlyLeft", { n: left[1] }) || text;
+  if (/^only\s+\d+\s+items?\s+remaining\s+in\s+stock$/i.test(text)
+      || /remaining\s+in\s+stock/i.test(text)) {
+    return say("cart.quantityUnavailable") || "The requested quantity is not available";
+  }
   return text;
 }
 
@@ -3734,50 +3635,6 @@ async function boot() {
     const cap = new Promise((res) => setTimeout(res, 4000));
     await Promise.race([Promise.all([siteReady, categoriesReady]), cap]);
   }
-  document.querySelectorAll(".lux-reel video").forEach((v) => {
-    v.muted = true;
-    v.setAttribute("playsinline", "");
-    v.setAttribute("webkit-playsinline", "");
-    const play = () => v.play().catch(() => {});
-    play();
-    v.addEventListener("canplay", play, { once: true });
-    document.addEventListener("touchstart", play, { once: true });
-    document.addEventListener("click", play, { once: true });
-    // Watchdog: the reel must never sit frozen. Phones pause background
-    // video on tab switch, low-power mode or a stalled network, and the
-    // one-shot listeners above have already fired by then. This restarts it
-    // whenever it is paused, ended, or playing without the clock advancing.
-    v.addEventListener("pause", () => { if (!v.ended) play(); });
-    v.addEventListener("stalled", play);
-    v.addEventListener("suspend", play);
-    v.addEventListener("ended", () => { try { v.currentTime = 0; } catch (e) {} play(); });
-    let lastTime = -1;
-    let stuck = 0;
-    setInterval(() => {
-      if (document.hidden) return;
-      const r = v.getBoundingClientRect();
-      const onScreen = r.bottom > 0 && r.top < (window.innerHeight || 0);
-      if (!onScreen) return;
-      if (v.paused || v.ended) { play(); return; }
-      // Playing but the clock is not moving: decoder wedged, nudge it.
-      if (v.currentTime === lastTime) {
-        stuck += 1;
-        if (stuck >= 2) {
-          stuck = 0;
-          try { v.currentTime = v.currentTime + 0.01; } catch (e) {}
-          try { v.load(); } catch (e) {}
-          play();
-        }
-      } else {
-        stuck = 0;
-      }
-      lastTime = v.currentTime;
-    }, 2000);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) play(); });
-    window.addEventListener("pageshow", play);
-    window.addEventListener("focus", play);
-  });
-  if (page === "home") mountHeroVideo();
   draw();
   // Instant product transitions: the moment a shopper touches (or hovers) a
   // product card we warm its hero image, so by the time product.html paints

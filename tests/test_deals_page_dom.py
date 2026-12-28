@@ -45,12 +45,13 @@ def test_the_check_covers_both_deal_states_and_the_navigation():
     shared chrome — so all three passes must stay in the script."""
     script = open(SCRIPT, encoding="utf-8").read()
     for needle in (
-        "empty: the owner's exact line is shown",
-        "empty: fallback shelf has both rails",
-        "live: the product rail renders both items",
-        "live: the countdown is rendered",
+        "empty: a warm empty state is shown",
+        "empty: no campaign card or countdown is rendered",
+        "live: each catalogue rule gets one row",
+        "currency: CFA view does not mix Naira",
+        "currency: a late live FX rate repaints CFA-native deals",
         "nav: Deals sits right after Home in the dock",
-        "nav: the cart count badge survived",
+        "nav: the cart count badge and search survived",
     ):
         assert needle in script, f"the deals page check lost: {needle}"
 

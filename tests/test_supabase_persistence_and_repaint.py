@@ -426,8 +426,8 @@ def test_every_admin_upload_handler_stamps_and_stages_the_fresh_url():
     # category assets
     assert "input.dataset.catUrl = freshUrl;" in src
     assert "pic.innerHTML = _catAssetHTML(freshUrl);" in src
-    # hero / logo / banner
-    assert "{ heroVideo: freshUrl," in src
+    # logo / banner (the homepage no longer has a video hero slot)
+    assert "heroVideo" not in src
     assert "saveSiteConfig({ logoUrl: freshUrl });" in src
     assert "saveSiteConfig({ shopBannerUrl: freshUrl });" in src
     # no upload handler still saves the raw response URL

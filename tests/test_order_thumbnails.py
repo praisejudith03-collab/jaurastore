@@ -140,11 +140,11 @@ def test_the_admin_order_list_renders_a_thumbnail_per_line():
     assert "function orderItemThumb(" in src
     assert "order-item-thumb" in src
     assert "class=\"order-item\"" in src, "the line is a flex row with its photo"
-    # A plain <img> with the shop's own onerror handler. NOT a <picture>: a
+    # A plain <img> with the shop's delegated fallback. NOT a <picture>: a
     # <source> that 404s breaks the image instead of falling back, and it
     # would fire the photo-healing report for a companion that was never
     # generated (see tests/test_photo_fix.py).
-    assert "onerror=\"fallbackImg(event)\"" in src
+    assert "data-fallback-img" in src
 
 
 def test_the_storefront_receipt_and_lines_render_small_photos():

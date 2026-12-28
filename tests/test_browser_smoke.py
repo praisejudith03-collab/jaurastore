@@ -607,7 +607,7 @@ def test_automatic_language_and_currency_logic(mobile, live_shop):
     assert pill.count() == 1 and pill.evaluate("el => el.hidden"), (
         "the floating currency pill stays hidden in French mode")
     expect(mobile.locator('.home-hero-static [data-i18n="home.kicker"]')).to_have_text(
-        "Bienvenue chez Jaura Store")  # 2026-12-27: new welcome copy
+        "Bienvenue chez Jaura Store.")  # 2026-12-27: new welcome copy
     expect(mobile.locator(".price").first).to_contain_text("CFA")
     # setCurrency cannot talk a French storefront out of FCFA
     mobile.evaluate("JA.setCurrency('NGN')")

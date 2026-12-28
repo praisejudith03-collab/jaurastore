@@ -1,27 +1,9 @@
-"""Round 2 of the Deals surface: the automatic bulk scan, the unified manager,
-the opt-in emerald countdown, and the Season Preset Vault.
+"""Bulk scan, owner campaign storage, admin countdown rules, and the
+bulk-only public Deals contract.
 
-Owner request (2026-12-27), in her words:
-
-  * "Bulk Discounts" must list EVERY product that already carries its own tier
-    rule, live, with that product's exact configured rule - never one house
-    threshold. The discount keeps applying in the cart/checkout in the shopper's
-    active currency, with admin pin / exclude / custom-label overrides.
-  * One "Deals & Campaigns" manager: promos stay Draft/Off until switched ON,
-    with start/end or duration presets and the owner's own headline/pitch.
-  * The countdown is opt-in, OFF by default, emerald + champagne hairline, and
-    NEVER on a seasonal preset or a permanent bulk discount.
-  * A full Season Preset Vault (12 entries) that dresses the home hero and the
-    /deals header, reversible with zero rebuilds.
-
-These tests pin all of that so a future edit cannot quietly:
-  * hardcode a single bulk threshold, or invent a tier the product does not carry,
-  * list an offline product, or drop a variant's own rule,
-  * show a bulk discount row as "sold out" then let it add to cart,
-  * paint a clock on a permanent discount or on a draft campaign,
-  * lose the emerald/champagne palette for a neon one,
-  * resurrect a one-switch season toggle, or let an unknown season half-dress
-    the shop.
+The campaign engine remains covered because it is independent of the public
+page's catalogue-offer presentation. Seasonal settings and season-linked
+public presentation are intentionally retired.
 
 Run with:  python3 -m pytest tests/test_deals_round2.py -q
 """
@@ -332,130 +314,58 @@ def test_a_midnight_window_still_drives_the_daily_countdown():
     assert state["countdown"]["mode"] == "midnight"
 
 
-def test_the_badge_palette_is_emerald_and_champagne_only():
-    css = _read("css", "atelier.css")
-    assert "#24563B" in css, "deep botanical emerald is the badge body"
-    assert "#D4AF6A" in css, "champagne gold is the hairline"
-    rules = css[css.index("deal-count--emerald"):]
-    rules = rules[:rules.index("\n\n")]
-    forbidden = ("#00ff00", "#39ff14", "#0f0", "lime", "#0f0f0f")
-    for bad in forbidden:
-        assert bad not in rules.lower(), f"{bad} is a neon/harsh colour, not house material"
-    assert "tabular-nums" in rules, "the numerals must be calculator-stable"
-    assert "prefers-reduced-motion" in css
-
-
-def test_the_storefront_obeys_the_show_flag_and_hides_a_zero_clock():
-    js = _read("js", "deals.js")
-    assert "cd.show" in js, "the renderer must obey the engine's opt-in flag"
-    assert "Number(cd.secondsLeft || 0) <= 0" in js, "a zero clock must remove itself"
-    assert "deal-count--emerald" in js
-    # Bulk rows never carry a clock: no countdown call inside the bulk section.
-    bulk = js[js.index("function bulkSection()"):]
-    bulk = bulk[:bulk.index("\n  function ", 10)]
-    assert "countdown" not in bulk.lower()
-
-
+# 2. The public contract is catalogue bulk discounts only
 # =====================================================================
-# 4. The Season Preset Vault
-# =====================================================================
-VAULT = ("off", "christmas_new_year", "valentines", "easter", "mothers_day",
-         "fathers_day", "childrens_day", "boyfriends_day", "harmattan",
-         "independence", "black_friday", "custom")
+def test_public_payload_is_bulk_only_and_has_no_campaign_or_season_payload():
+    db.init_db()
+    deals.save_campaign({"id": "legacy", "title": "Legacy campaign", "status": "live",
+                         "type": "combo", "countdown": "datetime",
+                         "showCountdown": True, "endsAt": "2099-01-01T00:00:00Z"}, "tester")
+    payload = deals.public_payload([_product("bulk")])
+    assert payload["activeCount"] == len(payload["bulk"]["items"]) == 1
+    assert payload["campaigns"] == [], "campaigns stay in the owner payload only"
+    assert payload["bulk"]["items"][0]["id"] == "bulk"
+    assert "season" not in payload
+    assert "presets" not in payload
+    assert "fallback" not in payload
 
 
-def test_the_vault_carries_every_season_the_owner_listed():
-    assert growth.SEASONAL_PRESETS == VAULT, growth.SEASONAL_PRESETS
-    for season in VAULT:
-        assert growth.SEASONAL_LABELS[season].strip(), f"{season} needs a human label"
+def test_admin_payload_keeps_bulk_controls_without_a_season_payload():
+    payload = deals.admin_payload([_product("bulk")])
+    assert payload["bulk"]["items"][0]["id"] == "bulk"
+    assert "bulkOverrides" in payload
+    assert "season" not in payload
+    assert "seasons" not in payload.get("presets", {})
 
 
-def test_christmas_new_year_is_the_season_the_shop_opens_in():
-    assert growth.DEFAULTS["seasonalDecor"] == "christmas_new_year"
+def test_the_admin_deals_desk_keeps_campaign_manager_without_season_controls():
+    admin = _read("js", "admin.js")
+    for removed in ("seasonalDecor", "seasonalCustom", "deal-season",
+                    "DEAL_FALLBACK_SEASONS", "syncSeasonPickers"):
+        assert removed not in admin, removed
+    for required in ("data-deal-form", "showCountdown", "syncCountdown",
+                     "data-deal-bulk-list", "data-bulk-pin", "data-bulk-exclude",
+                     "data-bulk-label", "paintBulkPanel", "api/admin/deals/bulk"):
+        assert required in admin, required
 
 
-def test_an_unknown_or_broken_season_means_off_never_half_dressed():
-    for junk in (None, "", "   ", "mardi_gras", 42, "CHRISTMAS_NEW_YEAR ", "off"):
-        settings = growth._cap({**growth.DEFAULTS, "seasonalDecor": junk})
-        value = settings["seasonalDecor"]
-        assert value == "off" or value in growth.SEASONAL_PRESETS
+def test_the_storefront_has_no_seasonal_painter_or_decor_css():
+    store = _read("js", "store.js")
+    for removed in ("SEASON_VAULT", "paintSeasonalDecor", "seasonalDecor", "ja-pine"):
+        assert removed not in store, removed
+    for name in ("css/atelier.css", "css/style.css"):
+        css = _read(name)
+        for removed in ("ja-snow", "ja-bell", "deals-season", "has-season"):
+            assert removed not in css, (name, removed)
 
 
-def test_the_custom_season_is_capped_and_sanitised():
-    settings = growth._cap({**growth.DEFAULTS,
-        "seasonalDecor": "custom",
-        "seasonalCustom": {
-            "label": "  " + ("Cotonou Pop-Up " * 12) + "<script>x</script>",
-            "accent": "javascript:alert(1)",
-            "image": "javascript:alert(1)",
-        },
-    })
-    custom = settings["seasonalCustom"]
-    assert len(custom["label"]) <= 60
-    assert "<" not in custom["label"] and ">" not in custom["label"]
-    assert re.fullmatch(r"#[0-9A-Fa-f]{6}", custom["accent"]), custom["accent"]
-    assert "javascript:" not in custom["image"].lower()
-
-
-def test_a_safe_custom_season_survives_intact():
-    settings = growth._cap({**growth.DEFAULTS,
-        "seasonalDecor": "custom",
-        "seasonalCustom": {"label": "Cotonou Pop-Up Week", "accent": "#B9924C",
-                           "image": "https://cdn.example.com/decor.jpg"},
-    })
-    assert settings["seasonalCustom"]["label"] == "Cotonou Pop-Up Week"
-    assert settings["seasonalCustom"]["accent"] == "#B9924C"
-    assert settings["seasonalCustom"]["image"].startswith("https://")
-
-
-def test_the_vault_is_not_a_countdown_and_not_a_campaign_type():
-    source = _read("deals.py")
-    assert "countdown" not in growth.SEASONAL_PRESETS
-    # A season is linked to a campaign, never registered as a deal type.
-    # Nothing season-shaped is a deal type (the two names that overlap are the
-    # generic "off" switch and the CUSTOM promo, which are different things).
-    for season in VAULT:
-        if season in ("off", "custom"):
-            continue
-        assert season not in deals.CAMPAIGN_TYPES, season
-
-
-def test_the_active_season_reaches_both_public_and_admin_payloads():
-    payload = deals.public_payload([])
-    assert "season" in payload and set(payload["season"]) >= {"id", "label", "accent", "on"}
-    assert payload["season"]["id"] in growth.SEASONAL_PRESETS
-    presets = payload["presets"]
-    assert "seasons" in presets and len(presets["seasons"]) == len(VAULT)
-    assert tuple(presets["countdownTypes"]) == COUNTDOWN_OK
-    assert "durations" in presets
-    admin = deals.admin_payload([])
-    assert "season" in admin and "bulk" in admin and "bulkOverrides" in admin
-
-
-def test_a_season_linked_campaign_leads_while_its_season_is_worn():
-    """Season-linked campaign slots: the campaign tied to the live season is
-    labelled with it and sorted first - with no re-save when the vault moves."""
-    growth.save_settings({"seasonalDecor": "christmas_new_year"}, "tester")
-    deals.save_campaign({"id": "plain", "title": "Plain", "status": "live",
-                         "type": "combo"}, "tester")
-    deals.save_campaign({"id": "xmas", "title": "Christmas edit", "status": "live",
-                         "type": "combo", "season": "christmas_new_year"}, "tester")
-    deals.save_campaign({"id": "valentine", "title": "Valentine edit", "status": "live",
-                         "type": "combo", "season": "valentines"}, "tester")
-    payload = deals.public_payload([])
-    rows = {c["id"]: c for c in payload["campaigns"]}
-    assert rows["xmas"]["seasonLinked"] is True
-    assert rows["valentine"]["seasonLinked"] is False
-    assert rows["plain"]["seasonLinked"] is False
-    assert [c["id"] for c in payload["campaigns"]][0] == "xmas", (
-        "the season's own campaign must take the season slot")
-    # Switching the season moves the slot with it, without touching a campaign.
-    growth.save_settings({"seasonalDecor": "valentines"}, "tester")
-    payload = deals.public_payload([])
-    rows = {c["id"]: c for c in payload["campaigns"]}
-    assert rows["valentine"]["seasonLinked"] is True
-    assert rows["xmas"]["seasonLinked"] is False
-    growth.save_settings({"seasonalDecor": "christmas_new_year"}, "tester")
+def test_retired_season_settings_are_not_reintroduced_by_old_rows():
+    settings = growth._cap({**growth.DEFAULTS, "seasonalDecor": "christmas_new_year",
+                            "seasonalCustom": {"label": "old"}})
+    assert "seasonalDecor" not in settings
+    assert "seasonalCustom" not in settings
+    assert "seasonalDecor" not in growth.DEFAULTS
+    assert "seasonalCustom" not in growth.DEFAULTS
 
 
 def test_the_bulk_block_is_always_shaped_for_the_page():
@@ -484,22 +394,3 @@ def test_the_admin_bulk_panel_posts_the_override_and_repaints():
     assert "data-bulk-pin" in admin and "data-bulk-exclude" in admin
     assert "data-bulk-label" in admin
     assert "paintBulkPanel" in admin
-
-
-def test_the_season_painter_covers_the_whole_vault_and_removes_stale_art():
-    store = _read("js", "store.js")
-    assert "SEASON_VAULT" in store
-    for season in VAULT:
-        assert season in store, f"{season} is missing from the storefront vault"
-    painter = store[store.index("function paintSeasonalDecor()"):]
-    painter = painter[:painter.index("\n  function ", 10)]
-    assert "remove()" in painter, "switching a season must strip the previous nodes"
-    assert "data-season" in painter
-
-
-def test_no_season_ships_clip_art_or_a_second_palette():
-    store = _read("js", "store.js")
-    vault = store[store.index("SEASON_VAULT ="):]
-    vault = vault[:vault.index("};") + 2]
-    for bad in ("blue", "purple", "pink", "magenta", "🦄", "santa"):
-        assert bad not in vault.lower(), f"{bad} is not house material"

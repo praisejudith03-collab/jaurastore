@@ -248,7 +248,7 @@ emit({
     assert out["stock"] == 5
     assert out["initialMax"] == "5"
     assert out["max"] == "5" and out["value"] == "5"
-    assert out["message"] == "Only 5 items remaining in stock"
+    assert out["message"] == "The requested quantity is not available"
     assert out["hidden"] is False
     assert out["buyDisabled"] is False
 

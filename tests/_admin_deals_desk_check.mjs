@@ -5,9 +5,7 @@
 //   * the automatic bulk scan is listed in the admin desk, one row per product
 //     with its OWN tier, and Pin / Exclude / custom label save through
 //     POST api/admin/deals/bulk, repainting from the server's answer;
-//   * the Season Preset Vault renders all twelve seasons plus the custom
-//     label / accent / decor-image fields, and the custom fields only appear
-//     when "Custom occasion" is picked.
+//   * the desk contains only the automatic bulk-discount manager.
 //
 // Run with:  node tests/_admin_deals_desk_check.mjs   (needs jsdom)
 import { readFileSync } from "node:fs";
@@ -94,8 +92,6 @@ function adminPayload(overrides = {}) {
     fallback: { bulk: [], gifts: [] },
     bulk: { heading: "Bulk Discounts", autoCount: items.length, items },
     bulkOverrides: overrides,
-    season: { id: "christmas_new_year", label: "Christmas & New Year",
-              accent: "#D4AF6A", image: "", on: true },
     presets: {
       types: [{ id: "bulk", label: "Bulk Discounts" }, { id: "midnight_sale", label: "Midnight Sale" },
               { id: "flash_sale", label: "Flash Sale" }, { id: "bogo", label: "Buy One, Get One" }],
@@ -103,7 +99,6 @@ function adminPayload(overrides = {}) {
       countdownModes: ["off", "datetime", "midnight"],
       countdownTypes: ["flash_sale", "midnight_sale", "bogo"],
       durations: [{ id: "24h", label: "24 hours" }, { id: "open", label: "Open-ended" }],
-      seasons: [{ id: "off", label: "Off" }, { id: "christmas_new_year", label: "Christmas & New Year" }],
     },
   };
 }
@@ -116,14 +111,13 @@ function apiBody(url) {
   if (u.includes("api/admin/session")) return { ok: true, authenticated: true, email: "owner@example.com", csrf: "csrf-token" };
   if (u.includes("api/admin/deals/bulk")) return { ok: true, ...adminPayload(bulkOverrides) };
   if (u.includes("api/admin/deals")) return adminPayload(bulkOverrides);
-  if (u.includes("api/admin/growth")) return { ok: true, settings: { seasonalDecor: "christmas_new_year",
-    seasonalCustom: { label: "", accent: "#D4AF6A", image: "" }, cfaRate: 0.44, promosEnabled: 1, referralEnabled: 1 },
+  if (u.includes("api/admin/growth")) return { ok: true, settings: { cfaRate: 0.44, promosEnabled: 1, referralEnabled: 1 },
     cfaRate: 0.44 };
   if (u.includes("api/admin/needs-attention")) return { ok: true, items: [] };
   if (u.includes("api/admin/live")) return { ok: true, visitors: 0, events: [] };
   if (u.includes("api/catalog")) return CATALOG;
   if (u.includes("api/categories")) return { ok: true, categories: [{ id: "bags", name: "Bags", image: IMG, hidden: false }] };
-  if (u.includes("api/site")) return { ok: true, site: { cfaRate: 0.44, store_active: true, seasonalDecor: "christmas_new_year" } };
+  if (u.includes("api/site")) return { ok: true, site: { cfaRate: 0.44, store_active: true } };
   if (u.includes("api/config")) return { ok: true, csrf: "csrf-token" };
   if (u.includes("api/cart")) return { ok: true, items: [], count: 0, subtotal: 0 };
   if (u.includes("api/realtime-config")) return { ok: true, enabled: false };
@@ -182,7 +176,7 @@ check("bulk: each row offers Pin, Exclude and a label",
   && doc.querySelectorAll("[data-bulk-exclude]").length === 2
   && doc.querySelectorAll("[data-bulk-label]").length === 2);
 check("bulk: the copy explains the scan is automatic",
-  (doc.querySelector(".deal-bulk-admin") || {}).textContent.includes("already carrying its own tier rule"));
+  (doc.querySelector(".deal-bulk-admin") || {}).textContent.includes("own tier rule"));
 
 /* ---------------------------------------------------- pin a row -> POST */
 const firstRow = doc.querySelector("[data-deal-bulk-row]") || rows[0];
@@ -204,38 +198,15 @@ check("bulk: the post names the product and carries the pin + label",
 check("bulk: the panel repainted from the server's answer, keeping the label",
   (doc.querySelector("[data-deal-bulk-list]") || {}).textContent.includes("Wholesale — a dozen"));
 
-/* --------------------------------------------------- 2. the season vault */
-const dom2 = boot("admin.html?tab=marketing");
-await new Promise((r) => setTimeout(r, 3000));
-const doc2 = dom2.window.document;
-const picker = doc2.querySelector("select[name='seasonalDecor']");
-check("season: the vault picker is in the settings form", !!picker);
-const optionValues = picker ? Array.from(picker.querySelectorAll("option")).map((o) => o.value) : [];
-check("season: all twelve seasons are offered", optionValues.length === 12, optionValues.join(","));
-check("season: Off (clean baseline) is first", optionValues[0] === "off");
-check("season: Custom occasion is last", optionValues[optionValues.length - 1] === "custom");
-const customBox = doc2.querySelector("[data-season-custom]");
-check("season: the custom fields exist",
-  !!doc2.querySelector("input[name='seasonCustomLabel']")
-  && !!doc2.querySelector("input[name='seasonCustomAccent']")
-  && !!doc2.querySelector("input[name='seasonCustomImage']"));
-check("season: the custom fields stay hidden for a named season", !!(customBox && customBox.hidden));
-if (picker) {
-  picker.value = "custom";
-  picker.dispatchEvent(new dom2.window.Event("change", { bubbles: true }));
-}
-check("season: picking Custom occasion reveals them", !!(customBox && customBox.hidden === false));
 
 console.log("");
 if (failures) {
-  console.log(failures + " admin deals-desk contract(s) broke");
+  console.log(failures + " admin bulk-desk contract(s) broke");
   dom.window.close();
-  dom2.window.close();
   server.close();
   process.exit(1);
 }
-console.log("ADMIN DEALS DESK CHECKS PASSED");
+console.log("ADMIN BULK DESK CHECKS PASSED");
 dom.window.close();
-dom2.window.close();
 server.close();
 process.exit(0);

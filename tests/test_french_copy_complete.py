@@ -129,11 +129,13 @@ def test_storefront_status_copy_is_read_through_the_dictionary():
     net = open(os.path.join(ROOT, "js", "net.js"), encoding="utf-8").read()
     assert 'toast(tx("store.paused"))' in store
     assert 'toast(tx("cart.oos"))' in store
-    assert 'toast(tx("cart.onlyLeft", { n: remaining }))' in store
+    assert "function stockLimitMessage()" in store
     assert 'return tx("cart.verifyFailed")' in store
-    # The English source strings stay (the API contract depends on them).
-    assert "Only ${remaining} items remaining in stock" in store
-    assert "Only ${room} items remaining in stock" in app
+    # Customer-facing stock copy is numberless in both source bundles.
+    assert "cart.quantityUnavailable" in store
+    assert "cart.quantityUnavailable" in app
+    assert "Only ${remaining} items remaining in stock" not in store
+    assert "Only ${room} items remaining in stock" not in app
     assert "stockCopy(qtyStockMessage)" in app
     assert 'JA.toast(t("contact.whatsapp"))' in app
     assert '"sync.sending"' in net
@@ -141,7 +143,7 @@ def test_storefront_status_copy_is_read_through_the_dictionary():
 
 def test_the_new_status_keys_are_translated_not_copied():
     en, fr = _pairs(_i18n(), "en"), _pairs(_i18n(), "fr")
-    for key in ("store.paused", "cart.oos", "cart.onlyLeft",
+    for key in ("store.paused", "cart.oos", "cart.quantityUnavailable",
                 "cart.verifyFailed", "contact.whatsapp", "sync.sending"):
         assert key in en and key in fr, key
         assert fr[key] != en[key], f"{key} is not translated"

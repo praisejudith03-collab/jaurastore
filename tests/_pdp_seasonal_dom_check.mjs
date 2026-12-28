@@ -10,10 +10,7 @@
  *              not), every variant pill carries a swatch dot, sold-out
  *              variants are struck and aria-disabled, and the category is a
  *              link to the shop filtered by that category;
- *   SEASONAL - with `seasonalDecor: "christmas_new_year"` the home hero gains
- *              pine framing + a swinging brass bell + clipped snow and the
- *              shop gains its suspended "Welcome to JauraStore" plaque, and
- *              with `"off"` every piece of that dressing is gone.
+ *   SHOP     - the plain welcome plaque remains without seasonal artwork.
  *
  * Exit codes: 0 clean, 1 a contract broke, 3 jsdom missing (the pytest
  * wrapper skips locally and FAILS in CI, which installs jsdom).
@@ -85,12 +82,12 @@ const PRODUCT = {
 const CATALOG = { ok: true, products: [PRODUCT], meta: { count: 1, publishedCount: 1, hiddenCount: 0 }, homepageFeatured: {} };
 const CATEGORIES = { ok: true, categories: [{ id: "beauty", name: "Beauty & Personal Care", image: PHOTOS[0], hidden: false }] };
 
-function apiBody(url, decor) {
+function apiBody(url) {
   const u = String(url);
   if (u.includes("api/catalog")) return CATALOG;
   if (u.includes("api/categories")) return CATEGORIES;
   if (u.includes("api/site")) {
-    return { ok: true, site: { cfaRate: 0.44, store_active: true, seasonalDecor: decor } };
+    return { ok: true, site: { cfaRate: 0.44, store_active: true } };
   }
   if (u.includes("api/config")) return { ok: true, csrf: "x", env: "production" };
   if (u.includes("api/realtime-config")) return { ok: true, enabled: false };
@@ -103,7 +100,7 @@ function apiBody(url, decor) {
   return { ok: true };
 }
 
-async function boot(page, decor) {
+async function boot(page) {
   const file = page.split("?")[0];
   const dom = new JSDOM(readFileSync(join(ROOT, file), "utf8"), {
     url: BASE + page,
@@ -117,7 +114,7 @@ async function boot(page, decor) {
         observe() {} unobserve() {} disconnect() {}
       };
       window.fetch = (url) => {
-        const payload = JSON.stringify(apiBody(url, decor));
+        const payload = JSON.stringify(apiBody(url));
         return Promise.resolve({
           ok: true, status: 200,
           headers: { get: () => "application/json" },
@@ -147,7 +144,7 @@ function check(name, ok, detail) {
 
 /* ------------------------------------------------------------- the PDP */
 {
-  const dom = await boot("product.html?id=jau-001", "christmas_new_year");
+  const dom = await boot("product.html?id=jau-001");
   const doc = dom.window.document;
   const q = (sel) => doc.querySelectorAll(sel);
   check("pdp: ten photos render ten frames", q("[data-gal-slide]").length === 10,
@@ -180,64 +177,28 @@ function check(name, ok, detail) {
   dom.window.close();
 }
 
-/* ------------------------------------------------- the seasonal preset ON */
+/* ------------------------------------------- the plain shop welcome plaque */
 {
-  const dom = await boot("index.html", "christmas_new_year");
-  const doc = dom.window.document;
-  check("season: the preset class reaches <html>", doc.documentElement.classList.contains("has-season"));
-  const hero = doc.querySelector(".home-hero-static");
-  check("season: the hero takes the décor layer", !!(hero && hero.querySelector("[data-ja-season]")));
-  check("season: pine framing on both sides", doc.querySelectorAll(".home-hero-static .ja-pine").length === 2);
-  check("season: a brass bell hangs in the hero",
-    doc.querySelectorAll(".home-hero-static .ja-bell__swing svg").length === 1);
-  check("season: snow is clipped inside the hero",
-    doc.querySelectorAll(".home-hero-static .ja-snow i").length >= 12,
-    doc.querySelectorAll(".home-hero-static .ja-snow i").length + " flake(s)");
-  check("season: the welcome copy still renders above the décor", !!hero.querySelector(".wrap .serif-title"));
-  dom.window.close();
-}
-
-/* -------------------------------------------------- the seasonal preset OFF */
-{
-  const dom = await boot("index.html", "off");
-  const doc = dom.window.document;
-  check("season off: no preset class", !doc.documentElement.classList.contains("has-season"));
-  check("season off: no décor nodes anywhere", doc.querySelectorAll("[data-ja-season]").length === 0);
-  dom.window.close();
-}
-
-/* ------------------------------------------- the shop's suspended plaque */
-{
-  const dom = await boot("shop.html", "christmas_new_year");
+  const dom = await boot("shop.html");
   const doc = dom.window.document;
   const plaque = doc.querySelector("[data-shop-greeting]");
-  check("shop: the welcome plaque is the suspended boutique sign", !!plaque);
-  check("shop: it reads Welcome to JauraStore",
-    /Welcome to JauraStore/.test((doc.querySelector(".shop-greeting__text") || {}).textContent || ""));
-  check("shop: it hangs from two champagne-gold chains",
-    doc.querySelectorAll(".shop-greeting__chain").length === 2);
-  check("shop: the seasonal ribbon, bell and snow are present under the preset",
-    doc.querySelectorAll(".shop-greeting__silk").length === 1
-    && doc.querySelectorAll(".shop-greeting__bell").length === 1
-    && doc.querySelectorAll(".shop-greeting__snow i").length >= 8);
+  check("shop: the plain welcome plaque remains", !!plaque);
+  check("shop: it reads Welcome to Jaura Store.",
+    /Welcome to Jaura Store\./.test((doc.querySelector(".shop-greeting__text") || {}).textContent || ""));
+  check("shop: no chains, seasonal ribbon, bell, or snow are rendered",
+    doc.querySelectorAll(".shop-greeting__chain, .shop-greeting__silk, .shop-greeting__bell, .shop-greeting__snow").length === 0);
+  check("shop: no seasonal class is added", !doc.documentElement.classList.contains("has-season"));
   const cards = doc.querySelectorAll("[data-shop-grid] .card");
   const linked = doc.querySelectorAll("[data-shop-grid] .card-media[href*='/products/']");
   check("shop: every product image links to its PDP", cards.length > 0 && linked.length === cards.length,
     linked.length + "/" + cards.length);
   dom.window.close();
 }
-{
-  const dom = await boot("shop.html", "off");
-  const doc = dom.window.document;
-  check("shop off: the seasonal trimming is gone", !doc.documentElement.classList.contains("has-season"));
-  check("shop off: the house plaque itself stays", !!doc.querySelector("[data-shop-greeting]"));
-  dom.window.close();
-}
 
 server.close();
 if (failures) {
-  console.error("\n" + failures + " product-page / seasonal contract(s) broke");
+  console.error("\n" + failures + " product-page / storefront contract(s) broke");
   process.exit(1);
 }
-console.log("\nPDP + SEASONAL DOM CHECKS PASSED");
+console.log("\nPDP + STOREFRONT DOM CHECKS PASSED");
 process.exit(0);

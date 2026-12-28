@@ -1913,27 +1913,18 @@ def test_homepage_hero_is_the_3d_best_seller_stack():
     assert '.bstack-card[data-pos="2"]' in css
 
 
-# ============================================ homepage hero: the brand reel
+# ============================================ homepage hero: static media
 
-def test_homepage_falls_back_to_the_committed_brand_reel(client):
-    """With no owner upload the homepage hero plays the committed reel."""
+def test_homepage_has_no_video_mount_or_reel_fallback(client):
+    """The hero is a layered static best-seller composition, not a video."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     app_js = open(os.path.join(root, "js", "app.js"), encoding="utf-8").read()
-    assert 'DEFAULT_HERO = "images/brand/lux-reel.mp4"' in app_js.replace("  ", " ")
-    assert 'DEFAULT_POSTER = "images/brand/lux-reel.jpg"' in app_js.replace("  ", " ")
-    assert "site.heroVideo || DEFAULT_HERO" in app_js.replace('"").toString() || ', "|| ") \
-        or ("heroVideo" in app_js and "|| DEFAULT_HERO" in app_js)
-
-    r = client.get("/images/brand/lux-reel.mp4")
-    assert r.status_code == 200
-    assert r.headers.get("Content-Type", "").startswith("video/mp4")
-    p = client.get("/images/brand/lux-reel.jpg")
-    assert p.status_code == 200
-    assert p.headers.get("Content-Type", "").startswith("image/jpeg")
-    # phones scrubbing the video need byte ranges
-    rng = client.get("/images/brand/lux-reel.mp4", headers={"Range": "bytes=0-1023"})
-    assert rng.status_code == 206
-    assert len(rng.data) == 1024
+    for removed in ("mountHeroVideo", "startAutoplay", "DEFAULT_HERO",
+                    "DEFAULT_POSTER", "lux-reel.mp4"):
+        assert removed not in app_js, removed
+    html = open(os.path.join(root, "index.html"), encoding="utf-8").read()
+    assert "home-promo-backdrop" in html
+    assert 'id="hero-video"' not in html and 'id="hero-doc-slot"' not in html
 
 
 # ================================= service worker: one version, precached
@@ -2033,12 +2024,9 @@ def test_service_worker_precaches_the_current_asset_version():
     assert "if (custom) return custom;" in store
     assert "public-assets/brand/logo-square.png" in store
     assert 'return published || BRAND_LOGO_URL || "/static/logo.png"' in store
-    # the hero reel is never left frozen
+    # No video watchdog or reel mounting remains in the static hero.
     app_js = open(os.path.join(root, "js", "app.js"), encoding="utf-8").read()
-    reel = app_js.split('.lux-reel video', 1)[1][:2600]
-    for hook in ('addEventListener("pause"', 'addEventListener("stalled"',
-                 'addEventListener("ended"', "setInterval", "visibilitychange"):
-        assert hook in reel, f"hero reel watchdog missing: {hook}"
+    assert ".lux-reel video" not in app_js
 
 
 def FAQ_LD_ROWS(store_js):

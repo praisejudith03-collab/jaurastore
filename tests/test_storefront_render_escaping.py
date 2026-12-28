@@ -86,8 +86,9 @@ assert(card2.includes("Purse &amp; Bag"), "the ampersand is escaped");
 assert(card2.includes('href="/products/'), "the product link uses a clean public-slug path");
 assert(!card2.includes("product.html?id=jau-xss-1"), "public product URLs do not expose internal IDs");
 assert(card2.includes("Evil"), "the product name still renders");
-// the real low-stock line rides the same escaping path (stock: 3 in the fixture)
-assert(card2.includes("card-stock"), "the low-stock line still renders on a card");
+// Exact unit counts are intentionally not rendered on customer cards.
+assert(!card2.includes("card-stock"), "the low-stock count must not render on a card");
+assert(!/Only 3 items remaining/.test(card2), "no exact stock count reaches shopper copy");
 
 // ---- mediaHTML directly (alt / data-ph / src attribute contexts) --------
 const media = run(`mediaHTML('x" onerror="alert(9)', {

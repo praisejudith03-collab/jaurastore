@@ -74,8 +74,6 @@ def test_the_secondary_admin_writes_also_confirm_in_green():
     js = _read("js", "admin.js")
     for message in (
         "Zone deleted — live now.",
-        "Hero asset is on the homepage.",
-        "Hero removed.",
         "Crash report deleted.",
     ):
         assert 'JA.success("' + message + '");' in js, message

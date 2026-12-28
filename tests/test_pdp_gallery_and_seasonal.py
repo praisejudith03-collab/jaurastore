@@ -1,23 +1,4 @@
-"""The re-skinned PDP, the image-to-product hop and the seasonal preset.
-
-Owner brief 2026-12-27 (three parts, all guarded here):
-
-1. every product image on Home / Shop / Deals must open that product's PDP,
-   while Add to Cart and the wishlist stay independently clickable;
-2. the PDP is a cinema-grade gallery (10+ photos, Ken Burns, crossfade, swipe,
-   tap-to-zoom, thumbnails) over the signature hierarchy (category link ->
-   serif title -> tabular price with a red strikethrough -> colour-dot variant
-   pills -> quantity -> "Add to Cart — price" + heart -> brass "Buy It Now"),
-   with NO visible SKU and NO shuffle icon;
-3. the holiday dressing is scoped to the Admin `christmas_new_year` preset and
-   disappears the moment the owner switches it off - no rebuild, no countdown.
-
-Behaviour is proved in a real DOM by `tests/_pdp_seasonal_dom_check.mjs`; the
-static half below pins the shipped strings and the settings surface so a
-refactor cannot quietly drop either.
-
-Run with: python3 -m pytest tests/test_pdp_gallery_and_seasonal.py -q
-"""
+"""PDP gallery, product links, and the clean storefront contract."""
 import os
 import subprocess
 
@@ -47,7 +28,7 @@ def test_the_pdp_and_seasonal_behaviour_is_proved_in_a_real_dom():
     assert result.returncode == 0, (
         "the product page or the seasonal preset broke a contract:\n"
         + result.stdout + "\n" + result.stderr)
-    assert "PDP + SEASONAL DOM CHECKS PASSED" in result.stdout
+    assert "PDP + STOREFRONT DOM CHECKS PASSED" in result.stdout
 
 
 # ---------------------------------------------------------------- the gallery
@@ -119,81 +100,29 @@ def test_no_sku_is_rendered_on_the_storefront_pdp():
     assert "SKU" not in visible
 
 
-# ------------------------------------------------------------- seasonal preset
+# ------------------------------------------------------ clean storefront
 
-def test_the_preset_is_a_server_setting_with_an_off_switch():
+def test_seasonal_settings_and_painter_are_removed():
+    for name in ("api.py", "js/admin.js", "js/store.js"):
+        source = _read(name)
+        for removed in ("seasonalDecor", "seasonalCustom", "SEASONAL_PRESETS", "SEASON_VAULT"):
+            assert removed not in source, (name, removed)
     growth = _read("growth.py")
-    assert '"seasonalDecor": "christmas_new_year"' in growth, (
-        "Christmas & New Year stays the season the shop opens in")
-    vault = growth[growth.index("SEASONAL_PRESETS ="):]
-    vault = vault[:vault.index(")") + 1]
-    # The full vault, not a single switch: every season the owner asked for.
-    for season in ("off", "christmas_new_year", "valentines", "easter",
-                   "mothers_day", "fathers_day", "childrens_day", "boyfriends_day",
-                   "harmattan", "independence", "black_friday", "custom"):
-        assert f'"{season}"' in vault, f"{season} is missing from the season vault"
-    assert vault.index('"off"') < vault.index('"christmas_new_year"'), (
-        "Off (clean baseline) is the first choice in the picker")
-    assert 's["seasonalDecor"] = decor if decor in SEASONAL_PRESETS else "off"' in growth, (
-        "an unknown preset value must mean OFF, never half-dressed")
-    api = _read("api.py")
-    assert 'site["seasonalDecor"] = str(_growth.get("seasonalDecor") or "off")' in api
-    # The picker is server-driven, so a season added to growth reaches admin.
-    assert 'site["seasonPresets"]' in api
-
-
-def test_the_owner_can_switch_the_dressing_off_in_admin():
-    admin = _read("js", "admin.js")
-    assert 'name="seasonalDecor"' in admin
-    assert "Season Preset Vault" in admin
-    assert '["off","Off (clean baseline)"]' in admin, (
-        "Off (clean baseline) is offered first, so a season can always be undone")
-    for label in ("Christmas & New Year", "Valentine's Day", "Easter",
-                  "Mother's Day", "Father's Day", "Children's Day",
-                  "Boyfriend's Day / National Gifting", "Harmattan / Dry Season Edit",
-                  "Nigeria & Benin Independence", "Black Friday / Year-End Clearance",
-                  "Custom occasion"):
-        assert label in admin, f"{label} is missing from the admin vault"
-    assert 'seasonalDecor: String(fd.get("seasonalDecor") || "off").trim()' in admin, (
-        "the form value must actually be saved with the rest of the settings")
-    # Custom occasion carries its own label, accent and optional decor image.
-    assert 'name="seasonCustomLabel"' in admin and 'name="seasonCustomAccent"' in admin
-    assert 'name="seasonCustomImage"' in admin
-    assert "seasonalCustom: {" in admin, "the custom season must be saved with the settings"
-
-
-def test_the_painter_strips_the_decor_when_the_preset_is_off():
-    store = _read("js", "store.js")
-    painter = store[store.index("function paintSeasonalDecor()"):]
-    painter = painter[:painter.index("function applySiteConfig(")]
-    assert 'classList.toggle("has-season", on)' in painter
-    assert 'node.remove()' in painter, "the hero pieces are removed, not just faded"
-    assert "paintSeasonalDecor()" in store[store.index("function applySiteConfig("):], (
-        "the painter must run whenever the live site row lands")
-
-
-def test_the_decor_is_botanical_brass_and_snow_never_a_mascot():
-    store = _read("js", "store.js")
-    assert "pineBoughSVG" in store and "brassBellSVG" in store
-    assert "#2C4133" in store, "the bough is a deep evergreen, not a cartoon green"
-    assert "#D4AF6A" in store, "the bell is brushed champagne brass"
+    assert "SEASONAL_PRESETS" not in growth
+    assert '"seasonalDecor":' not in growth
+    assert '"seasonalCustom":' not in growth
     css = _read("css", "atelier.css")
-    assert "ja-bell-swing" in css, "the bell needs its pendulum swing"
-    assert "ja-snowfall" in css, "the snow needs its fall"
-    assert "ja-plaque-drop" in css, "the shop plaque slides down on load"
-    for banned in ("butterfly", "🧸", "🎅"):
-        assert banned not in css and banned not in store
+    for removed in ("ja-pine", "ja-bell", "ja-snow", "deals-season", "has-season"):
+        assert removed not in css, removed
 
 
-def test_the_shop_plaque_keeps_the_house_name_and_hangs_on_chains():
+def test_the_shop_plaque_is_plain_and_has_no_seasonal_art():
     html = _read("shop.html")
-    assert "data-shop-greeting" in html
-    assert "Welcome to JauraStore" in html
-    assert 'class="shop-greeting__chain shop-greeting__chain--l"' in html
-    assert 'class="shop-greeting__silk"' in html
-    css = _read("css", "atelier.css")
-    assert "body.has-season .shop-greeting__silk" in css, (
-        "the ribbon is seasonal dressing, so it must answer to the preset")
+    assert "Welcome to Jaura Store." in html
+    for removed in ("shop-greeting__chain", "shop-greeting__silk",
+                    "shop-greeting__bell", "shop-greeting__snow"):
+        assert removed not in html, removed
+
 
 
 def test_the_product_image_opens_the_pdp_from_every_surface():
@@ -209,5 +138,4 @@ def test_the_product_image_opens_the_pdp_from_every_surface():
     stack = stack[:stack.index("const cards = [...host.querySelectorAll")]
     assert 'class="bstack-card__photo" href="${url}"' in stack
     deals = _read("js", "deals.js")
-    assert '<a class="deal-media__plate" href="' in deals
-    assert '<a class="deal-product__media" href="' in deals
+    assert '<a class="bulk-row__media" href="' in deals

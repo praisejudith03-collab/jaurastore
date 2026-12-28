@@ -370,8 +370,9 @@ def test_the_storefront_labels_the_sale_and_clears_it_when_inactive():
     assert "existing.remove()" in store.split("function paintFlashBadges()")[1][:2500]
     # The PDP carries its own sale line, separate from the bulk prompt.
     assert 'data-flash-hint' in app_js
-    # The moving banner advertises the sale while it runs.
-    assert "data-flash-banner" in store
+    # The owner's moving announcement is independent of sale pricing.
+    assert "data-flash-banner" not in store
+    assert "function convBannerHTML()" in store
     # The site row drives a repaint, and an ending sale is re-evaluated on a
     # timer so an open page expires without a reload.
     assert "repaintPrices();" in store

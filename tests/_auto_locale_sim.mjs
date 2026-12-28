@@ -159,9 +159,9 @@ check('an empty-string stored value is purged, not honoured',
 
 const frI18n = detect({ stored: "fr" }).I18N;
 check('home.kicker greeting is the polite English one',
-  detect({}).I18N.t("home.kicker") === "Welcome to Jaura Store");
+  detect({}).I18N.t("home.kicker") === "Welcome to Jaura Store.");
 check('home.kicker greeting translates for an explicitly French shopper',
-  frI18n.t("home.kicker") === "Bienvenue chez Jaura Store",
+  frI18n.t("home.kicker") === "Bienvenue chez Jaura Store.",
   frI18n.t("home.kicker"));
 check('the headline stays verbatim',
   detect({}).I18N.t("home.heroLine") === "Experience effortless elegance and curated essentials");

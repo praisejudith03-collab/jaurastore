@@ -1,13 +1,8 @@
-"""The admin Deals desk: bulk-scan overrides + the Season Preset Vault.
-
-Round-2 owner request: the automatic bulk scan must be visible and adjustable
-from the one "Deals & Campaigns" manager (pin / exclude / custom label), and the
-seasonal décor control must be a full preset vault, not a single switch.
+"""The admin Deals desk: automatic bulk-scan overrides.
 
 Boots the REAL `admin.html` (real store.js + admin.js) in jsdom with a stubbed
-network, so this fails if the panel ever stops painting, if Save stops posting
-to `api/admin/deals/bulk`, or if the vault loses a season / stops revealing the
-custom label-accent-image fields.
+network, so this fails if the panel stops painting or Save stops posting to
+`api/admin/deals/bulk`.
 
 Run with:  python3 -m pytest tests/test_admin_deals_desk.py -q
 """
@@ -49,11 +44,10 @@ def test_the_admin_deals_desk_paints_and_saves_its_round_two_surfaces():
         pytest.skip("jsdom is not installed (npm install jsdom)")
     assert result.returncode == 0, (
         "the admin Deals desk broke a contract:\n" + result.stdout + result.stderr)
-    assert "ADMIN DEALS DESK CHECKS PASSED" in result.stdout
+    assert "ADMIN BULK DESK CHECKS PASSED" in result.stdout
     # The two Round-2 surfaces must both be exercised, never silently skipped.
     for needle in ("bulk: each scanned product gets a row",
                    "bulk: Save posts the override to the admin route",
                    "bulk: the panel repainted from the server's answer",
-                   "season: all twelve seasons are offered",
-                   "season: picking Custom occasion reveals them"):
+                   "bulk: the copy explains the scan is automatic"):
         assert needle in result.stdout, f"{needle} was not checked"

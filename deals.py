@@ -1,25 +1,9 @@
-"""The flexible Deals engine: any occasion, any deal type, owner-configured.
+"""Deals storage and the public catalogue bulk/percentage offer scan.
 
-The storefront's /deals page is a *presentation* of whatever campaigns the
-owner has running; nothing about an occasion is hard-coded in the browser.
-This module owns the whole contract:
-
-  * the campaign types the engine understands (flash sale, midnight sale,
-    combo, price reduction / tiered bulk, BOGO, coupon, custom typed promo),
-  * the occasion presets the admin can pick with one tap - plus free text,
-    so "Boyfriend Day" or a shop's own invention never needs a release,
-  * the optional ON/OFF countdown (a fixed date/time, or a repeating daily
-    midnight window),
-  * storage, which is the existing durable key/value table
-    (``growth_settings``, mirrored to Supabase) under one JSON key. No new
-    table means no production migration for the owner to run: the same row
-    the flash sale already uses carries the campaign list.
-
-A campaign is stored exactly as the admin form posts it (normalised, so the
-stored shape and the served shape can never drift), and ``public_payload``
-is the only thing the storefront sees. An inactive/expired campaign is never
-served as live; the /deals page then shows its warm empty state plus a
-compact fallback shelf drawn from the shop's own bulk tiers and gift picks.
+Campaign storage and admin countdown helpers remain available for existing
+owner workflows. The public ``/deals`` payload is deliberately limited to
+active catalogue bulk/percentage offers; seasonal decoration and season-linked
+campaigns are retired.
 """
 from __future__ import annotations
 
@@ -60,39 +44,19 @@ OCCASION_PRESETS = (
     "Girlfriend Day",
     "Kids' Birthdays",
     "Midnight & Combo",
-    "Season's Greetings",
 )
 
 COUNTDOWN_MODES = ("off", "datetime", "midnight")
 
 # The handful of campaign types a countdown may ever be attached to. Permanent
-# bulk discounts and seasonal presets are deliberately absent: a clock on a
-# quantity discount is a lie, and a season is not a deadline.
+# Permanent bulk discounts are deliberately absent: a clock on a quantity
+# discount is a lie.
 COUNTDOWN_TYPES = ("flash_sale", "midnight_sale", "bogo")
 
 # Schedule presets the admin can pick instead of typing two dates. "open"
 # means no end date at all (the owner switches it off by hand).
 DURATION_PRESETS = ("24h", "3d", "7d", "14d", "30d", "open")
 DURATION_HOURS = {"24h": 24, "3d": 72, "7d": 168, "14d": 336, "30d": 720}
-
-# The Season Preset Vault. One id is stored in growth_settings.seasonalDecor
-# (the key the storefront already reads), so switching seasons is a single
-# row change with no rebuild. "custom" carries its own label / accent / image.
-SEASON_PRESETS = (
-    ("off", "Off (clean baseline)"),
-    ("christmas_new_year", "Christmas & New Year"),
-    ("valentines", "Valentine's Day"),
-    ("easter", "Easter"),
-    ("mothers_day", "Mother's Day"),
-    ("fathers_day", "Father's Day"),
-    ("childrens_day", "Children's Day"),
-    ("boyfriends_day", "Boyfriend's Day / National Gifting"),
-    ("harmattan", "Harmattan / Dry Season Edit"),
-    ("independence", "Nigeria & Benin Independence"),
-    ("black_friday", "Black Friday / Year-End Clearance"),
-    ("custom", "Custom occasion"),
-)
-SEASON_IDS = tuple(season[0] for season in SEASON_PRESETS)
 
 # The bulk catalogue is scanned, never hard-coded: any product carrying its own
 # bulkQty + bulkPercent appears, with ITS threshold and percentage.
@@ -130,7 +94,6 @@ DEFAULTS = {
     "pitch": "",
     "showCountdown": False,
     "secondPercent": 0,
-    "season": "",
     "priority": 0,
     "createdAt": "",
     "updatedAt": "",
@@ -283,10 +246,6 @@ def normalize_campaign(raw, existing=None):
     duration = str(data.get("duration") or "open").strip().lower()
     if duration not in DURATION_PRESETS:
         duration = "open"
-    season = str(data.get("season") or "").strip().lower()
-    if season not in SEASON_IDS:
-        season = ""
-
     out = {
         "id": campaign_id,
         "title": _text(data.get("title"), 120) or CAMPAIGN_TYPES[kind],
@@ -317,7 +276,6 @@ def normalize_campaign(raw, existing=None):
         # campaign_state). Default OFF, so nothing sprints a clock by accident.
         "showCountdown": _bool(data.get("showCountdown"), False),
         "secondPercent": _int(data.get("secondPercent"), 0, 100),
-        "season": season,
         "priority": _int(data.get("priority"), -100, 100),
         "createdAt": str(data.get("createdAt") or now)[:40],
         "updatedAt": now,
@@ -510,8 +468,8 @@ def campaign_state(campaign, now=None):
         seconds = max(0, int((countdown_target - now).total_seconds()))
 
     # The clock is OPT-IN and belongs only to an urgency campaign. Bulk
-    # discounts, seasonal presets, coupon codes and combos never get one: a
-    # countdown on a permanent quantity discount is a false deadline. The
+    # discounts, coupon codes and combos never get one: a countdown on a
+    # permanent quantity discount is a false deadline. The
     # engine still reports the configured target (so the admin can see it),
     # and `show` is the single switch the storefront obeys.
     show = (bool(_bool(campaign.get("showCountdown"), False))
@@ -550,7 +508,7 @@ def live_campaigns(now=None):
 
 
 # ------------------------------------------------------------------ public view
-EMPTY_COPY = "Thank you for shopping with us — no active deals right now"
+EMPTY_COPY = "Thank you for shopping with us — no active discounts right now"
 
 
 # --------------------------------------------------- auto-scanned bulk discounts
@@ -697,184 +655,31 @@ def scan_bulk_discounts(products, limit=None):
     return rows[:limit] if limit else rows
 
 
-def _bulk_shelf(products, limit=8):
-    """Products the owner already gave a real tiered/bulk discount.
-
-    This is the compact fallback shelf: it is drawn from live stock and the
-    product's OWN bulkQty/bulkPercent, so it can never advertise a deal the
-    shop does not actually honour.
-    """
-    out = []
-    for product in products or []:
-        try:
-            qty = int(product.get("bulkQty") or 0)
-            percent = int(product.get("bulkPercent") or 0)
-        except (TypeError, ValueError):
-            continue
-        if qty < 2 or percent <= 0:
-            continue
-        if str(product.get("online")) in ("False", "0") or product.get("hidden"):
-            continue
-        out.append({
-            "id": str(product.get("id") or ""),
-            "qty": qty,
-            "percent": percent,
-            "label": f"{qty}+ pcs → {percent}% off",
-        })
-        if len(out) >= limit:
-            break
-    return out
-
-
-def _gift_shelf(products, limit=8):
-    """Seasonal gift picks: bestsellers, then featured, then the newest rows."""
-    ranked = []
-    for product in products or []:
-        if str(product.get("online")) in ("False", "0") or product.get("hidden"):
-            continue
-        badge = str(product.get("badge") or "").lower()
-        score = 3 if badge == "bestseller" else 2 if product.get("featured") else 1
-        ranked.append((score, str(product.get("id") or "")))
-    ranked.sort(key=lambda row: -row[0])
-    return [pid for score, pid in ranked if pid][:limit]
-
-
-def _growth_value(key, default=""):
-    try:
-        rows = query("SELECT value FROM growth_settings WHERE key = ?", (key,))
-    except Exception:
-        return default
-    if not rows:
-        return default
-    raw = rows[0]["value"] if isinstance(rows[0], dict) else rows[0][0]
-    return raw if raw is not None else default
-
-
-def active_season():
-    """The season the storefront is wearing right now (id + label + trim).
-
-    One row drives BOTH the home hero and the /deals header, so switching
-    seasons is a single admin click with no rebuild. "custom" carries the
-    owner's own label, accent and optional decor image.
-
-    It reads growth.settings() - not the raw table - so the shipped DEFAULT
-    (Christmas & New Year) applies on a shop that has never opened the
-    selector, exactly like every other growth setting.
-    """
-    preset = "off"
-    custom = {}
-    try:
-        import growth
-        current = growth.settings()
-        preset = str(current.get("seasonalDecor") or "off").strip().lower()
-        custom = current.get("seasonalCustom")
-        if isinstance(custom, str):
-            custom = json.loads(custom) if custom.strip().startswith("{") else {}
-    except Exception:
-        preset = str(_growth_value("seasonalDecor", "off") or "off").strip().lower()
-    labels = dict(SEASON_PRESETS)
-    if preset not in labels:
-        preset = "off"
-    custom = custom if isinstance(custom, dict) else {}
-    label = labels[preset]
-    accent = "#D4AF6A"
-    image = ""
-    if preset == "custom":
-        label = _text(custom.get("label"), 60) or "Custom occasion"
-        accent = _hex(custom.get("accent")) or "#D4AF6A"
-        image = _image(custom.get("image"))
-    return {
-        "id": preset,
-        "label": label,
-        "accent": accent,
-        "image": image,
-        "on": preset != "off",
-    }
-
-
-def _hex(raw):
-    text = str(raw or "").strip()
-    return text if re.match(r"^#[0-9A-Fa-f]{6}$", text) else ""
-
-
 def public_payload(products=None, now=None):
-    """Everything /deals needs in one answer, including the empty state."""
-    season = active_season()
-    campaigns = live_campaigns(now)
-    campaigns = [{
-        "id": c["id"],
-        "title": c["title"],
-        "subtitle": c["subtitle"],
-        "occasion": c["occasion"],
-        "type": c["type"],
-        "typeLabel": c["typeLabel"],
-        "customType": c["customType"],
-        "badge": c["badge"],
-        "description": c["description"],
-        "ctaLabel": c["ctaLabel"],
-        "ctaHref": c["ctaHref"],
-        "image": c["image"],
-        "productIds": c["productIds"],
-        "percent": c["percent"],
-        "code": c["code"],
-        "tiers": c["tiers"],
-        "countdown": c["state"]["countdown"],
-        "startsAt": c["startsAt"],
-        "endsAt": c["endsAt"],
-        "status": c["status"],
-        "duration": c["duration"],
-        "headline": c["headline"],
-        "pitch": c["pitch"],
-        "showCountdown": bool(c["state"]["countdown"]["show"]),
-        "secondPercent": c["secondPercent"],
-        "season": c["season"],
-        # A campaign the owner tied to the season the shop is wearing right
-        # now gets the season slot: it is labelled with that season and sorts
-        # first, so a Christmas edit leads while Christmas is on and steps back
-        # the moment the vault switches. Nothing is re-saved to do this.
-        "seasonLinked": bool(season.get("on")
-                             and c["season"]
-                             and c["season"] == season.get("id")),
-    } for c in campaigns]
-    if any(c["seasonLinked"] for c in campaigns):
-        campaigns.sort(key=lambda c: 0 if c["seasonLinked"] else 1)
+    """Return only active catalogue bulk/percentage offers for shoppers."""
     bulk_rows = scan_bulk_discounts(products)
     return {
         "ok": True,
-        "activeCount": len(campaigns),
-        "campaigns": campaigns,
+        "activeCount": len(bulk_rows),
+        # Compatibility field for older consumers; campaigns are not public
+        # Deals content after the storefront narrowing.
+        "campaigns": [],
         "empty": {
-            "title": "Gift a little joy",
+            "title": "No active discounts",
             "message": EMPTY_COPY,
             "ctaLabel": "Browse All Products",
             "ctaHref": "shop.html",
         },
-        "fallback": {
-            "bulk": _bulk_shelf(products),
-            "gifts": _gift_shelf(products),
-        },
-        # The auto-scanned section: every product the catalogue already prices
-        # for quantity, each with ITS OWN rule. Never a hard-coded threshold,
-        # and never a claim the checkout would not honour.
         "bulk": {
             "heading": "Bulk Discounts",
             "autoCount": len(bulk_rows),
             "items": bulk_rows,
         },
-        "season": season,
-        "presets": {
-            "types": [{"id": k, "label": v} for k, v in CAMPAIGN_TYPES.items()],
-            "occasions": list(OCCASION_PRESETS),
-            "countdownModes": list(COUNTDOWN_MODES),
-            "countdownTypes": list(COUNTDOWN_TYPES),
-            "durations": list(DURATION_PRESETS),
-            "seasons": [{"id": sid, "label": label} for sid, label in SEASON_PRESETS],
-        },
     }
 
 
 def admin_payload(products=None):
-    """Every campaign (live or not) plus the presets the composer offers."""
+    """Return owner campaigns/presets plus the catalogue bulk controls."""
     now = _utcnow()
     rows = []
     for campaign in list_campaigns():
@@ -884,11 +689,14 @@ def admin_payload(products=None):
     return {
         "ok": True,
         "campaigns": rows,
-        "presets": base["presets"],
+        "presets": {
+            "types": [{"id": k, "label": v} for k, v in CAMPAIGN_TYPES.items()],
+            "occasions": list(OCCASION_PRESETS),
+            "countdownModes": list(COUNTDOWN_MODES),
+            "countdownTypes": list(COUNTDOWN_TYPES),
+            "durations": list(DURATION_PRESETS),
+        },
         "emptyCopy": EMPTY_COPY,
-        # The scan the admin can pin / exclude / relabel (auto-discovery stays
-        # on: the list itself comes from the catalogue, not from this map).
         "bulk": base["bulk"],
         "bulkOverrides": bulk_overrides(),
-        "season": base["season"],
     }

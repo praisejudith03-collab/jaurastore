@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=274" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=277" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -2038,7 +2038,7 @@ function renderProdGrid() {
     const productSelected = selectedProductIds.has(String(p.id)) ? " checked" : "";
     return `<article class="adx-card" data-row="${rowq}" data-cat="${JA.escape(p.category || "")}" data-edit="${JA.escape(p.id)}" role="button" tabindex="0" aria-label="Edit ${JA.escape(p.name)}">
       <input type="checkbox" class="adx-card-select" data-prod-select="${JA.escape(p.id)}"${productSelected} aria-label="Select ${JA.escape(p.name)}" />
-      <div class="adx-card-pic"><img src="${JA.asset(p.image || "images/products/_placeholder.jpg")}" alt="${JA.escape(p.name || "")}" loading="lazy" decoding="async" data-ph="${JA.escape(p.placeholderImage || "images/products/_placeholder.jpg")}" onerror="fallbackImg(event)" />${p.badge ? `<span class="adx-ribbon">${JA.escape(p.badge)}</span>` : ""}${p.online === false ? `<span class="adx-hidden-tag">Hidden</span>` : ""}</div>
+      <div class="adx-card-pic"><img src="${JA.asset(p.image || "images/products/_placeholder.jpg")}" alt="${JA.escape(p.name || "")}" loading="lazy" decoding="async" data-ph="${JA.escape(p.placeholderImage || "images/products/_placeholder.jpg")}" data-fallback-img />${p.badge ? `<span class="adx-ribbon">${JA.escape(p.badge)}</span>` : ""}${p.online === false ? `<span class="adx-hidden-tag">Hidden</span>` : ""}</div>
       <div class="adx-card-body"><div class="adx-card-title"><strong>${JA.escape(p.name)}</strong></div><span class="adx-card-cat">${JA.escape(catName(p.category))}</span><span class="adx-card-price${rangeText ? " adx-price-range" : ""}">${ngnStrike ? `<s>${ngnStrike}</s> ` : ""}${ngn || cfaNow}</span><span class="adx-card-cfa">${ngn && !rangeText ? cfaNow : ""}</span>${pill}${p.online === false ? `<button type="button" class="adx-unhide" data-unhide="${JA.escape(p.id)}">Unhide</button>` : ""}</div>
       <button type="button" class="adx-card-vis${p.online === false ? " is-off" : ""}" data-vis="${JA.escape(p.id)}" aria-label="${(p.online === false ? "Show " : "Hide ") + JA.escape(p.name)}" title="${p.online === false ? "Show on website" : "Hide from website"}"><svg viewBox="0 0 24 24">${p.online === false ? '<path d="M3 3l18 18M10.5 10.7a2.5 2.5 0 003.4 3.4M7 12a7.5 7.5 0 0113.2-2.4M4.5 8.6A10.5 10.5 0 0012 17.5c1.2 0 2.4-.2 3.4-.6M9.9 5.2A10.5 10.5 0 0112 5c2.9 0 5.6 1.4 7.5 3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>' : '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="#fff" stroke-width="1.6"/>'}</svg></button>
       <button type="button" class="adx-card-del" data-del="${JA.escape(p.id)}" aria-label="Permanently delete ${JA.escape(p.name)}" title="Permanently delete"><svg viewBox="0 0 24 24"><path d="M6 7h12M9 7V5h6v2m-8 0l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
@@ -2385,7 +2385,7 @@ async function renderTrashDrawer() {
     </div>
     <div class="adx-trash-grid">${rows.map((row) => `
       <article class="adx-trash-card">
-        <div class="adx-trash-pic"><img src="${JA.asset(row.image)}" alt="" loading="lazy" onerror="fallbackImg(event)" /></div>
+        <div class="adx-trash-pic"><img src="${JA.asset(row.image)}" alt="" loading="lazy" data-fallback-img /></div>
         <div class="adx-trash-body">
           <strong>${esc(row.name || row.id)}</strong>
           <small>${esc(row.sku || "")}${row.sku ? " · " : ""}${esc(String(row.deletedAt || "").slice(0, 10))}${row.stock ? ` · ${Number(row.stock)} in stock` : ""}</small>
@@ -2525,7 +2525,7 @@ function orderItemThumb(item) {
   // also make the photo-healing report fire for a companion that simply does
   // not exist yet (see tests/test_photo_fix.py).
   return `<img class="order-item-thumb" src="${esc(JA.asset(raw))}" alt="" ` +
-    `width="40" height="40" loading="lazy" decoding="async" onerror="fallbackImg(event)" />`;
+    `width="40" height="40" loading="lazy" decoding="async" data-fallback-img />`;
 }
 // How many rows the Dashboard's long lists show before the "show all" toggle
 // (owner request 2026-11-16 — three to five keeps them short on a phone).
@@ -3641,7 +3641,7 @@ function supplierAlertCardHTML(p) {
     ? `<a href="${esc(p.supplierUrl)}" target="_blank" rel="noopener noreferrer">Open supplier listing ↗</a>`
     : `<span class="admin-note">No supplier link saved</span>`;
   return `<article class="admin-card supplier-alert" style="display:flex;gap:14px;align-items:center;margin:10px 0;flex-wrap:wrap">`
-    + `<img src="${esc(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="${esc(p.name || "Product")}" width="72" height="72" loading="lazy" decoding="async" style="object-fit:cover;border-radius:10px" data-ph="images/products/_placeholder.jpg" onerror="fallbackImg(event)"/>`
+    + `<img src="${esc(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="${esc(p.name || "Product")}" width="72" height="72" loading="lazy" decoding="async" style="object-fit:cover;border-radius:10px" data-ph="images/products/_placeholder.jpg" data-fallback-img />`
     + `<div style="flex:1;min-width:180px"><strong>${esc(p.name || p.id)}</strong>`
     + `<div class="admin-note">${esc([price, stockLine].filter(Boolean).join(" · "))}</div>`
     + `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><span class="adx-badge ${out ? "is-out" : "is-low"}">${esc(badge)}</span>`
@@ -4832,7 +4832,7 @@ function marketingRotate(rows, opts) {
 
 function marketingPickerRowHTML(p, name, checked) {
   return `<label class="mk-product-option"><input type="checkbox" name="${esc(name)}" value="${esc(p.id)}"${checked ? " checked" : ""} />`
-    + `<img src="${esc(p.image_url || p.image || "images/products/_placeholder.jpg")}" alt="" loading="lazy" decoding="async" data-ph="images/products/_placeholder.jpg" onerror="fallbackImg(event)" />`
+    + `<img src="${esc(p.image_url || p.image || "images/products/_placeholder.jpg")}" alt="" loading="lazy" decoding="async" data-ph="images/products/_placeholder.jpg" data-fallback-img />`
     + `<span><b>${esc(p.name || "Product")}</b><small>${esc(marketingPickerPrice(p))}${p.badge ? ` · ${esc(p.badge)}` : ""}</small></span></label>`;
 }
 
@@ -5734,7 +5734,7 @@ async function broadcastCopyPhotos(products) {
 /** The grid of downloadable photos for a selection. */
 function broadcastPhotosGridHTML(products) {
   return products.map((p) => `<figure class="mk-bc-photo">
-    <img src="${esc(broadcastPhotoUrl(p))}" alt="${esc(broadcastDisplayName(p))}" loading="lazy" onerror="fallbackImg(event)" />
+    <img src="${esc(broadcastPhotoUrl(p))}" alt="${esc(broadcastDisplayName(p))}" loading="lazy" data-fallback-img />
     <figcaption>
       <b>${esc(broadcastDisplayName(p))}</b>
       <a class="btn btn-line" href="${esc(broadcastPhotoUrl(p))}" download target="_blank" rel="noopener">Download photo</a>
@@ -5825,7 +5825,7 @@ function broadcastPickerMatches() {
 function broadcastPickerItemHTML(p) {
   const status = broadcastPickerStatus(p);
   return `<button type="button" class="mk-bc-picker-item" data-bc-choose="${esc(String(p.id))}">
-    <img src="${esc(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="" loading="lazy" onerror="fallbackImg(event)" />
+    <img src="${esc(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="" loading="lazy" data-fallback-img />
     <span><b>${esc(broadcastDisplayName(p))}</b><small>${esc(p.sku || p.id || "")} · ${esc(JA.categoryName ? JA.categoryName(p.category) : (p.category || ""))} · ${broadcastPriceLine(p)}</small><em class="mk-bc-status ${status.cls}">${status.label}</em></span>
   </button>`;
 }
@@ -5992,7 +5992,7 @@ function broadcastCardHTML(p) {
   return `<article class="mk-bc-card${custom ? " is-custom" : ""}" data-bc-pid="${esc(String(p.id))}">
     ${custom ? `<span class="mk-bc-custom-badge">Custom pick</span>` : ""}
     <label class="mk-bc-pick"><input type="checkbox" data-bc-select="${esc(String(p.id))}" ${checked} /> Select</label>
-    <img src="${esc(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="" onerror="fallbackImg(event)" />
+    <img src="${esc(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="" data-fallback-img />
     <div class="mk-bc-body">
       <b>${esc(broadcastDisplayName(p))}</b>
       <small>${esc(JA.categoryName ? JA.categoryName(p.category) : (p.category || ""))} · ${esc(p.sku || p.id || "")}</small>
@@ -6398,7 +6398,7 @@ async function fillMarketing() {
   try {
     const d = await api("api/admin/growth/settings"); const s = d.settings || {}; mkGrowthSettings = s; const card = $("#mk-settings-card");
     if (card) {
-      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><hr /><h4>Season Preset Vault</h4><p class="admin-note">One click dresses the <strong>home hero</strong>, the <strong>shop welcome plaque</strong> and the <strong>/deals header</strong> in the same season, and switching to <strong>Off</strong> strips every piece on the next page load — no rebuild, no countdown timer, nothing cached.</p><label>Season<select name="seasonalDecor" data-season-picker>${(window.JA_SEASON_PRESETS || [["off","Off (clean baseline)"],["christmas_new_year","Christmas & New Year"],["valentines","Valentine's Day"],["easter","Easter"],["mothers_day","Mother's Day"],["fathers_day","Father's Day"],["childrens_day","Children's Day"],["boyfriends_day","Boyfriend's Day / National Gifting"],["harmattan","Harmattan / Dry Season Edit"],["independence","Nigeria & Benin Independence"],["black_friday","Black Friday / Year-End Clearance"],["custom","Custom occasion"]]).map(([id, label]) => `<option value="${id}" ${s.seasonalDecor === id ? "selected" : ""}>${label}</option>`).join("")}</select></label><div class="admin-grid" data-season-custom ${s.seasonalDecor === "custom" ? "" : "hidden"}><label>Custom label<input name="seasonCustomLabel" maxlength="60" value="${esc((s.seasonalCustom || {}).label || "")}" placeholder="e.g. Cotonou Pop-Up Week" /></label><label>Accent trim<input name="seasonCustomAccent" type="color" value="${esc((s.seasonalCustom || {}).accent || "#D4AF6A")}" /></label><label>Decor image URL (optional)<input name="seasonCustomImage" maxlength="600" value="${esc((s.seasonalCustom || {}).image || "")}" placeholder="https://… or images/brand/…" /></label></div><p class="admin-note">Every season is drawn in the house material palette (pine, brushed brass, silk, champagne hairline) — never clip-art. A season can also be attached to a campaign in <a href="/admin.html?tab=deals">Deals &amp; Campaigns</a>.</p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
+      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
       const cfaNote = () => { const f = $("#mk-set-form"); const note = $("#mk-cfa-note"); if (!f || !note) return; const spend = Number(f.minSpendNgn.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = rate > 0 ? `CFA shoppers qualify from ${Math.round(spend * rate).toLocaleString()} CFA (₦${spend.toLocaleString()} × ${rate}).` : ""; };
       const minNote = () => { const f = $("#mk-set-form"); const note = $("#mk-min-note"); if (!f || !note) return; const minCfa = Number(f.minOrderCfa.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = minCfa <= 0 ? "the rule is OFF — any basket total is accepted." : rate > 0 ? `${Math.round(minCfa).toLocaleString()} CFA ≈ ₦${Math.round(minCfa / rate).toLocaleString()}.` : ""; };
       cfaNote(); minNote(); ["minSpendNgn"].forEach((n) => { const el = $("#mk-set-form") && $("#mk-set-form")[n]; if (el) el.addEventListener("input", cfaNote); });
@@ -6424,10 +6424,6 @@ async function fillMarketing() {
         const el = $("#mk-set-form") && $("#mk-set-form")[n];
         if (el) { el.addEventListener("input", flashNote); el.addEventListener("change", flashNote); }
       });
-      // The Season Preset Vault's custom fields are toggled by a document-level
-      // listener installed once at boot (syncSeasonPickers), so a later growth
-      // refresh that re-renders this form can never lose the binding.
-      syncSeasonPickers();
       $("#mk-set-form").onsubmit = async (e) => {
         e.preventDefault(); const fd = new FormData(e.target);
         const pct = Math.max(0, Math.min(90, Math.round(Number(fd.get("flashSalePercent")) || 0)));
@@ -6453,14 +6449,6 @@ async function fillMarketing() {
           flashSaleStart: start,
           flashSaleEnd: end,
           flashSaleBanner: String(fd.get("flashSaleBanner") || "").trim(),
-          // The Season Preset Vault: one id, plus the custom season's own
-          // label / accent / decor image when "custom" is picked.
-          seasonalDecor: String(fd.get("seasonalDecor") || "off").trim(),
-          seasonalCustom: {
-            label: String(fd.get("seasonCustomLabel") || "").trim(),
-            accent: String(fd.get("seasonCustomAccent") || "#D4AF6A").trim(),
-            image: String(fd.get("seasonCustomImage") || "").trim(),
-          },
         };
         try {
           const saved = await api("api/admin/growth/settings", { method: "POST", json: patch });
@@ -7002,7 +6990,7 @@ function paintDesk(tab = "home") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=274" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=277" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -7082,7 +7070,7 @@ function paintDesk(tab = "home") {
   if (tab === "marketing") { fillMarketing(); bindBroadcastFeed(); }
   if (tab === "account") bindAccount();
   if (tab === "settings") {
-    bindHeroVideo(); bindHomepageFeatured(); bindBanner(); bindWelcome(); bindCustomerCare(); bindSocialLinks(); bindSiteBranding(); bindExchangeRate();
+    bindHomepageFeatured(); bindBanner(); bindWelcome(); bindCustomerCare(); bindSocialLinks(); bindSiteBranding(); bindExchangeRate();
     const statusToggle = $("#store-active-toggle");
     if (statusToggle) statusToggle.addEventListener("change", async () => {
       const wanted = statusToggle.checked; statusToggle.disabled = true;
@@ -7285,7 +7273,7 @@ function _catAssetHTML(image) {
   // collectCats() keeps saving the original (see the data-cat-stored
   // anchor), so a network hiccup can never permanently blank a category
   // image the way it used to.
-  const onErr = typeof window.fallbackImg === "function" ? ' onerror="fallbackImg(event)"' : "";
+  const onErr = typeof window.fallbackImg === "function" ? ' data-fallback-img' : "";
   return `<img src="${JA.asset(u)}" alt="" loading="lazy" decoding="async" data-cat-original="${JA.escape(u)}"${onErr} />`;
 }
 function collectCats() {
@@ -7436,7 +7424,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=274", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=277", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
@@ -7514,7 +7502,7 @@ function paintHomepageFeaturedPicker() {
       <div class="home-featured-admin-grid">${rows.map((p) => `
         <label class="home-featured-choice">
           <input type="checkbox" value="${JA.escape(p.id)}" data-home-featured-pid="${JA.escape(p.id)}" data-home-featured-cat="${JA.escape(c.id)}" ${selected.has(String(p.id)) ? "checked" : ""} />
-          <img src="${JA.escape(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="" onerror="fallbackImg(event)" />
+          <img src="${JA.escape(JA.asset(p.image || "images/products/_placeholder.jpg"))}" alt="" data-fallback-img />
           <span><b>${JA.escape(JA.displayName ? JA.displayName(p) : p.name || "Product")}</b><small>${JA.escape(p.sku || p.id || "")}</small></span>
         </label>`).join("")}</div>
     </details>`;
@@ -7647,15 +7635,6 @@ function settingsForm() {
   // the input moved OUT of Referral/Marketing and INTO Store Settings).
   const fxRate = settingsFxRate == null ? "" : settingsFxRate;
   return `
-  <details class="admin-settings-section" open>
-    <summary>Homepage hero video</summary>
-    <div class="admin-card adx-hero-card">
-    <p class="admin-note">Upload a video (MP4/WebM/MOV, up to 50 MB) and it plays silently on a loop at the top of the homepage. You can also attach a PDF or document (up to 15 MB). A photo sets the hero poster.</p>
-    <div id="hero-video-now"><p class="empty">Checking the current hero…</p></div>
-    <div class="adx-hero-actions"><label class="btn adx-upload-btn">Upload video / document<input type="file" id="hero-video-file" accept="image/*,video/*,.pdf,.doc,.docx,application/pdf" hidden /></label><button type="button" class="btn btn-line" id="hero-video-remove" hidden>Remove hero asset</button></div>
-    <p class="admin-note" id="hero-video-msg"></p>
-    </div>
-  </details>
   ${homepageFeaturedSection()}
   <details class="admin-settings-section" open>
     <summary>Store branding — logo &amp; shop banner</summary>
@@ -8448,47 +8427,6 @@ function bindBanner() {
     }
   });
 }
-function paintHeroVideoNow(site) {
-  const box = $("#hero-video-now"); const rm = $("#hero-video-remove"); if (!box) return; site = site || {};
-  const video = site.heroVideo || ""; const doc = site.heroDoc || ""; const poster = site.heroPoster || "";
-  if (video) { box.innerHTML = `<video class="adx-hero-preview" src="${JA.escape(video)}" ${poster ? `poster="${JA.escape(JA.asset(poster))}"` : ""} muted loop playsinline controls preload="metadata"></video><p class="admin-note">This video is live on the homepage right now.</p>`; if (rm) rm.hidden = false; }
-  else if (doc) { box.innerHTML = `<a class="media-doc-chip adx-hero-doc" href="${JA.escape(JA.asset(doc))}" target="_blank" rel="noopener">${/\.docx?$/i.test(doc) ? "DOC" : "PDF"}<span>View / Download</span></a><p class="admin-note">This document is linked from the homepage hero.</p>`; if (rm) rm.hidden = false; }
-  else if (poster) { box.innerHTML = `<img class="adx-hero-preview" src="${JA.escape(JA.asset(poster))}" alt="Hero poster" /><p class="admin-note">This photo is the homepage hero poster.</p>`; if (rm) rm.hidden = false; }
-  else { box.innerHTML = `<p class="empty">No hero asset uploaded — default static hero shows.</p>`; if (rm) rm.hidden = true; }
-}
-function bindHeroVideo() {
-  const file = $("#hero-video-file"); const msg = $("#hero-video-msg"); if (!file) return;
-  fetch("api/site", { cache: "no-store" }).then((r) => r.json()).then((d) => {
-    const site = (d && d.site) || {};
-    // server (Supabase) values are the source of truth for every field
-    paintHeroVideoNow(site);
-    try { fillSiteForm(site); } catch (e) {}
-    // also fill logo/banner preview
-    paintBrandingNow(site);
-  }).catch(() => paintHeroVideoNow({}));
-  file.addEventListener("change", async () => {
-    const f = file.files && file.files[0]; if (!f) return;
-    if (!window.JA_NET) { JA.toast("Hero upload needs the live server."); return; }
-    const isVideo = /^video\//.test(f.type || "") || _VIDEO_EXT.test(String(f.name || ""));
-    const cap = isVideo ? 40 * 1024 * 1024 : 15 * 1024 * 1024;
-    if (f.size > cap) { if (msg) msg.textContent = "That file is " + (f.size / 1048576).toFixed(1) + " MB. Limit is " + (cap / (1024 * 1024)) + " MB."; JA.toast("Too big."); file.value = ""; return; }
-    if (msg) msg.textContent = "Uploading " + (f.name || "asset") + "… keep this tab open.";
-    const res = await window.JA_NET.api("api/admin/uploads/hero", { method: "POST", blob: f, field: "file", filename: f.name || "hero.mp4", timeout: 180000, });
-    file.value = "";
-    if (!res || !res.url) { if (msg) msg.textContent = (res && res.error) || "Upload failed."; JA.toast((res && res.error) || "Could not upload."); return; }
-    const freshUrl = bustMediaCache(res.url);
-    const patch = res.kind === "video" ? { heroVideo: freshUrl, heroDoc: "", heroPoster: "" } : res.kind === "document" ? { heroVideo: "", heroDoc: freshUrl, heroPoster: "" } : { heroVideo: "", heroPoster: freshUrl, heroDoc: "" };
-    const saved = await saveSiteConfig(patch);
-    if (saved && saved.ok !== false) { if (msg) msg.textContent = res.kind === "video" ? "Done — homepage hero now plays your video." : res.kind === "document" ? "Done — homepage hero links to your document." : "Done — homepage hero uses your photo."; JA.success("Hero asset is on the homepage."); paintHeroVideoNow(patch); }
-    else { if (msg) msg.textContent = (saved && saved.error) || "Uploaded, but saving failed."; }
-  });
-  $("#hero-video-remove")?.addEventListener("click", async () => {
-    if (!confirm("Remove the hero asset? Homepage goes back to default.")) return;
-    // Explicit clear: an empty value alone means "leave what is stored".
-    const saved = await saveSiteConfig({ _clear: ["heroVideo", "heroDoc", "heroPoster"] });
-    if (saved && saved.ok !== false) { JA.success("Hero removed."); paintHeroVideoNow({}); if (msg) msg.textContent = ""; } else JA.toast((saved && saved.error) || "Could not remove.");
-  });
-}
 function paintBrandingNow(site) {
   site = site || {};
   const logoBox = $("#logo-now"); const logoRm = $("#logo-remove");
@@ -8504,7 +8442,7 @@ function paintBrandingNow(site) {
       if (form) form.dataset.logoUrl = logoUrl;
       if (form && form.elements && form.elements.site_logo_url) form.elements.site_logo_url.value = logoUrl;
     } else {
-      logoBox.innerHTML = `<p class="empty">No custom logo — default logo.jpg shows. Upload to change sitewide.</p>`;
+      logoBox.innerHTML = `<p class="empty">No custom logo — the committed Jaura emblem shows.</p>`;
       if (logoRm) logoRm.hidden = true;
       if (form) form.dataset.logoUrl = "";
     }
@@ -8782,7 +8720,6 @@ async function bootAdmin() {
   try { await JA.ready; } catch (e) {}
   JA.mountChrome();
   await (JA.loadServerCategories ? JA.loadServerCategories() : Promise.resolve());
-  try { bindSeasonPicker(); } catch (e) {}
   const ok = await JA.isAdmin();
   if (ok) {
     const desk = applyAdminDeepLink();
@@ -8849,8 +8786,8 @@ document.addEventListener("visibilitychange", () => {
  * date/time, or a repeating daily midnight window).
  *
  * The composer never invents a stored shape: it posts the same campaign
- * object deals.py validates and serves back, so what the owner sees here is
- * exactly what the storefront renders.
+ * object deals.py validates and returns to this owner workspace. These
+ * campaigns are not public Deals content after the storefront narrowing.
  * ====================================================================== */
 const DEAL_FALLBACK_TYPES = [
   ["flash_sale", "Flash Sale"],
@@ -8869,27 +8806,12 @@ const DEAL_FALLBACK_DURATIONS = [
   ["24h", "24 hours"], ["3d", "3 days"], ["7d", "7 days"],
   ["14d", "14 days"], ["30d", "30 days"], ["open", "Open-ended"],
 ];
-const DEAL_FALLBACK_SEASONS = [
-  ["off", "Off (clean baseline)"],
-  ["christmas_new_year", "Christmas & New Year"],
-  ["valentines", "Valentine's Day"],
-  ["easter", "Easter"],
-  ["mothers_day", "Mother's Day"],
-  ["fathers_day", "Father's Day"],
-  ["childrens_day", "Children's Day"],
-  ["boyfriends_day", "Boyfriend's Day / National Gifting"],
-  ["harmattan", "Harmattan / Dry Season Edit"],
-  ["independence", "Nigeria & Benin Independence"],
-  ["black_friday", "Black Friday / Year-End Clearance"],
-  ["custom", "Custom occasion"],
-];
 // A countdown may only ever attach to an urgency campaign (owner rule).
 const DEAL_URGENCY_TYPES = ["flash_sale", "midnight_sale", "bogo"];
 let dealPresets = {
   types: DEAL_FALLBACK_TYPES.map(([id, label]) => ({ id, label })),
   occasions: DEAL_FALLBACK_OCCASIONS.slice(),
   durations: DEAL_FALLBACK_DURATIONS.map(([id, label]) => ({ id, label })),
-  seasons: DEAL_FALLBACK_SEASONS.map(([id, label]) => ({ id, label })),
 };
 let dealBulkRows = [];
 let dealRows = [];
@@ -8921,24 +8843,15 @@ function dealFormHTML(campaign) {
     <div class="field">
       <label for="deal-status">Status</label>
       <select id="deal-status" name="status">
-        <option value="draft"${(c.status || (c.id ? "live" : "draft")) === "draft" ? " selected" : ""}>Draft — OFF (not on /deals)</option>
-        <option value="live"${(c.status || (c.id ? "live" : "draft")) === "live" ? " selected" : ""}>Live — ON</option>
+        <option value="draft"${(c.status || (c.id ? "live" : "draft")) === "draft" ? " selected" : ""}>Draft — OFF</option>
+        <option value="live"${(c.status || (c.id ? "live" : "draft")) === "live" ? " selected" : ""}>Live — enabled</option>
       </select>
-      <p class="hint">New promos start as a Draft. Nothing reaches the storefront until you switch it to Live.</p>
+      <p class="hint">New promos start as a Draft. The public Deals page now presents catalogue bulk offers; campaign scheduling remains an owner workspace.</p>
     </div>
     <div class="field">
       <label for="deal-second-percent">BOGO — discount on the 2nd item (%)</label>
       <input id="deal-second-percent" name="secondPercent" type="number" min="0" max="100" step="1" value="${Number(c.secondPercent) || 0}" />
       <p class="hint">100 = the second item is free. Used by “Buy One, Get One”.</p>
-    </div>
-    <div class="field">
-      <label for="deal-season">Link to a season (optional)</label>
-      <select id="deal-season" name="season">
-        <option value=""${!c.season ? " selected" : ""}>No season link</option>
-        ${((dealPresets.seasons || DEAL_FALLBACK_SEASONS.map(([id, label]) => ({ id, label })))
-          .filter((row) => row.id && row.id !== "off")
-          .map((row) => `<option value="${JA.escape(row.id)}"${c.season === row.id ? " selected" : ""}>${JA.escape(row.label)}</option>`).join(""))}
-      </select>
     </div>
     <div class="field full">
       <label for="deal-occasion">Occasion</label>
@@ -9013,7 +8926,7 @@ function dealFormHTML(campaign) {
     </div>
     <div class="field">
       <label><input type="checkbox" name="showCountdown" data-deal-countdown-toggle ${c.showCountdown ? "checked" : ""} /> Show the countdown badge</label>
-      <p class="hint" data-deal-countdown-note>Optional, and only for Flash Sale, Midnight Sale and BOGO. Bulk discounts and seasonal presets never carry a clock.</p>
+      <p class="hint" data-deal-countdown-note>Optional, and only for Flash Sale, Midnight Sale and BOGO. Permanent bulk discounts never carry a clock.</p>
     </div>
     <div class="field">
       <label for="deal-priority">Priority (higher shows first)</label>
@@ -9073,8 +8986,8 @@ function dealLocalValue(iso) {
 function dealsPanel() {
   return `<div class="deal-admin">
     <div class="deal-admin__intro">
-      <h2>Deals engine</h2>
-      <p>Configure any occasion and any deal type. The storefront’s /deals page shows a live stack of what is running; when nothing is running it keeps its warm card and a compact shelf of your tiered bulk items and gift picks.</p>
+      <h2>Deals &amp; campaigns</h2>
+      <p>Manage owner campaigns here. The public /deals page presents the active catalogue bulk and percentage offers below; seasonal decoration is no longer used.</p>
     </div>
     <div class="deal-admin__grid">
       <div data-deal-form-host>${dealFormHTML({})}</div>
@@ -9136,7 +9049,6 @@ function readDealForm(form) {
     headline: val("headline"),
     pitch: val("pitch"),
     secondPercent: Number(val("secondPercent")) || 0,
-    season: val("season"),
     showCountdown: !!(form.querySelector('[name="showCountdown"]') || {}).checked,
   };
 }
@@ -9146,7 +9058,7 @@ function paintDealList(rows) {
   if (!host) return;
   dealRows = Array.isArray(rows) ? rows : [];
   if (!dealRows.length) {
-    host.innerHTML = `<p class="admin-note">No campaigns yet. Fill the composer and save the first one — /deals currently shows its warm empty state.</p>`;
+    host.innerHTML = `<p class="admin-note">No campaigns yet. Fill the composer and save the first owner campaign.</p>`;
     return;
   }
   host.innerHTML = dealRows.map((row) => {
@@ -9181,26 +9093,6 @@ function paintDealList(rows) {
   host.querySelectorAll("[data-deal-delete]").forEach((btn) => {
     btn.onclick = () => deleteDeal(btn.getAttribute("data-deal-delete"));
   });
-}
-
-let seasonPickerBound = false;
-
-/* Show the custom-season fields only when "Custom occasion" is picked.
- * Bound once on the document: the settings form is re-rendered every time the
- * growth row is refreshed, and a per-render listener would be lost. */
-function syncSeasonPickers() {
-  const picker = $("#mk-set-form [data-season-picker]");
-  const box = $("#mk-set-form [data-season-custom]");
-  if (picker && box) box.hidden = picker.value !== "custom";
-}
-
-function bindSeasonPicker() {
-  if (seasonPickerBound || !document.addEventListener) return;
-  document.addEventListener("change", (ev) => {
-    const el = ev && ev.target;
-    if (el && el.closest && el.closest("[data-season-picker]")) syncSeasonPickers();
-  });
-  seasonPickerBound = true;
 }
 
 function paintBulkPanel(rows, overrides) {
@@ -9322,7 +9214,7 @@ function bindDeals() {
       if (msg) { msg.textContent = saved.message || "Campaign saved."; msg.classList.remove("is-bad"); }
       const box = document.querySelector("[data-deal-form-host]");
       if (box) { box.innerHTML = dealFormHTML({}); bindDeals(); }
-      if (JA.toast) JA.toast("Campaign saved — live on /deals.");
+      if (JA.toast) JA.toast("Campaign saved.");
     } catch (err) {
       if (msg) { msg.textContent = err && err.message ? err.message : "Could not save the campaign."; msg.classList.add("is-bad"); }
     } finally {
@@ -9355,7 +9247,6 @@ async function fillDeals() {
       if (Array.isArray(payload.presets.types) && payload.presets.types.length) dealPresets.types = payload.presets.types;
       if (Array.isArray(payload.presets.occasions) && payload.presets.occasions.length) dealPresets.occasions = payload.presets.occasions;
       if (Array.isArray(payload.presets.durations) && payload.presets.durations.length) dealPresets.durations = payload.presets.durations;
-      if (Array.isArray(payload.presets.seasons) && payload.presets.seasons.length) dealPresets.seasons = payload.presets.seasons;
     }
     paintDealList(payload && payload.campaigns ? payload.campaigns : []);
     paintBulkPanel((payload && payload.bulk && payload.bulk.items) || [],
