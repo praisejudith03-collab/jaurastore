@@ -98,19 +98,20 @@ table td, table th, .line.total, .line strong {
   pointer-events: none;
   overflow: hidden;
   contain: layout paint style;
-  opacity: 0.5;
+  opacity: 0.85;
 }
 .ja-waves svg {
   position: absolute;
   left: 0;
   width: 200%;
-  height: 100%;
+  height: 220px;
   display: block;
   will-change: transform;
 }
 .ja-waves .ja-wave-a { top: 4%; animation: ja-wave-drift 76s linear infinite; }
 .ja-waves .ja-wave-b { top: 48%; animation: ja-wave-drift-rev 104s linear infinite; }
 .ja-waves .ja-wave-c { top: 82%; animation: ja-wave-drift 132s linear infinite; }
+.ja-waves .ja-wave-d { top: 20%; animation: ja-wave-drift-rev 92s linear infinite; }
 @keyframes ja-wave-drift {
   from { transform: translate3d(0, 0, 0); }
   to { transform: translate3d(-50%, 0, 0); }
@@ -127,7 +128,9 @@ body { isolation: isolate; position: relative; }
 .ja-waves { z-index: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ja-waves { display: none !important; }
+  /* Static ribbons, not a blank ground: the drift stops, the textured
+     sand-and-ribbon page the shopper chose to reduce motion for remains. */
+  .ja-waves svg { animation: none !important; transform: none !important; }
   * { animation-duration: 0.001s !important; animation-iteration-count: 1 !important; }
 }
 
@@ -1331,19 +1334,19 @@ body .card-stock.is-low::before {
   box-shadow: 0 0 0 3px rgba(185, 138, 78, 0.18);
 }
 
-/* Shop category strip: one clipped, drifting row whose underline is never
-   cut - the padding-bottom is INSIDE the scroll box, so the offset underline
-   and the active 2.5px rule both stay visible. */
+/* Shop categories: EVERY category visible at once as a wrapping grid of
+   underlined links - no horizontal strip, no drift, nothing hiding
+   off-screen (the final cascade at the foot of this file pins the label
+   size/weight and the active state). */
 body[data-page="shop"] .cat-pills {
   display: flex !important;
-  flex-wrap: nowrap !important;
-  overflow-x: auto !important;
-  overflow-y: hidden !important;
+  flex-wrap: wrap !important;
+  overflow-x: visible !important;
+  overflow-y: visible !important;
   padding: 8px 2px 18px !important;
   gap: 4px 20px !important;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
   /* The shop drifts in requestAnimationFrame. A CSS smooth scroll on every
      per-frame scrollLeft write interrupts itself and leaves the rail still;
      the frame updates already provide the motion. Home uses scrollTo's
@@ -1962,11 +1965,306 @@ body .wa-channel {
 }
 
 /* The legacy :not(...) category rule has higher specificity than the earlier
-   shop-only scroller and resets both overflow axes to visible. Keep the strip
-   itself scrollable (and its underline padding inside the scroll box) so the
-   long category list cannot widen the shop page on a phone. */
+   shop-only scroller and resets both overflow axes to visible. The category
+   links WRAP onto multiple rows and are never scrollable: every category is
+   on screen at once (owner directive 2026-12-28), and the flex-wrap layout
+   cannot widen the shop page on a phone. */
 body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills {
-  flex-wrap: nowrap !important;
-  overflow-x: auto !important;
-  overflow-y: hidden !important;
+  flex-wrap: wrap !important;
+  overflow-x: visible !important;
+  overflow-y: visible !important;
+}
+
+/* ================================================================
+   Round 6 — waves at every scroll depth, best-seller proportions,
+   shop categories, cart treatment (2026-12-28). Final cascade: these
+   rules intentionally come LAST and are scoped above the legacy
+   layers they supersede, so no older !important band, strip scroller
+   or contain-fit photo can quietly revert them.
+   ================================================================ */
+
+/* ------------------------------------------------ waves everywhere
+   The fixed ribbon sheet can only show where nothing opaque paints over
+   it. The legacy layers gave whole page bands solid backgrounds
+   (.section-tight #fbf6f0, .how-bar, .ck-hero white, the footer), which
+   is exactly why scrolling produced plain empty bands between the
+   ribbons. Storefront page bands are transparent now; cards, panels,
+   drawers and buttons keep their own surfaces for legibility. */
+body:not([data-page="admin"]):not([data-page="accounting"]) {
+  background-color: #EDE4D8 !important;
+  background-image: linear-gradient(180deg, #F3E9D7 0%, #EDE4D8 45%, #EADDC6 100%) !important;
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) section,
+body:not([data-page="admin"]):not([data-page="accounting"]) main,
+body:not([data-page="admin"]):not([data-page="accounting"]) .shop-page,
+body:not([data-page="admin"]):not([data-page="accounting"]) .ck-hero,
+body:not([data-page="admin"]):not([data-page="accounting"]) .page-hero,
+body:not([data-page="admin"]):not([data-page="accounting"]) .hero-slim,
+body:not([data-page="admin"]):not([data-page="accounting"]) .home-hero-static,
+body:not([data-page="admin"]):not([data-page="accounting"]) .au-footer,
+body:not([data-page="admin"]):not([data-page="accounting"]) .footer,
+body:not([data-page="admin"]):not([data-page="accounting"]) #site-footer {
+  background: transparent !important;
+  background-image: none !important;
+}
+/* The removed shop welcome plaque must stay gone even if a phone holds a
+   cached shop.html from before this build. */
+body:not([data-page="admin"]):not([data-page="accounting"]) .shop-greeting {
+  display: none !important;
+}
+/* Back-office pages never carry the storefront ribbon sheet. */
+body[data-page="admin"] .ja-waves,
+body[data-page="accounting"] .ja-waves {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ja-waves svg { animation: none !important; }
+}
+
+/* ---------------------------------------------------------- badges at zero
+   An empty count renders NOTHING: the badge element is hidden instead of
+   showing "0", and a stale wishlist id can never surface as a phantom
+   count (wishCount() in store.js derives the number itself). */
+body .badge-count[hidden],
+body .dock-badge[hidden] {
+  display: none !important;
+}
+
+/* --------------------------------------------------- header cart glyph
+   The reference treatment: a filled cart silhouette with the terracotta
+   count riding its top-right corner, inside the warm champagne pill the
+   header lock already pins. Layout (menu / centred logo / search+cart)
+   is untouched; only the glyph fill and badge seat change. */
+body:not([data-page="admin"]):not([data-page="accounting"]) .cart-3d svg {
+  fill: var(--ja-terra-deep) !important;
+  stroke: none !important;
+  width: 24px !important;
+  height: 24px !important;
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) .cart-3d .badge-count {
+  top: -6px !important;
+  right: -6px !important;
+  min-width: 19px !important;
+  height: 19px !important;
+  font-size: 10px !important;
+  padding: 0 5px !important;
+  z-index: 2;
+}
+
+/* ------------------------------------------- BEST SELLERS label (home)
+   Sits directly under the SHOP NOW / Deals row and immediately above the
+   stack, aligned to the stack's own width at every breakpoint, so the
+   auto-scrolling stack is never mistaken for a generic promo slot. */
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .best-sellers-label {
+  position: relative;
+  z-index: 2;
+  width: min(520px, 92vw);
+  margin: 0 auto 10px;
+  padding: 0 4px;
+  font-family: var(--ja-sans);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--ja-terra-deep);
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .best-sellers-label::after {
+  content: "";
+  display: block;
+  width: 54px;
+  height: 3px;
+  margin-top: 7px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--ja-terra), var(--ja-champagne));
+}
+@media (min-width: 1600px) {
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .best-sellers-label { width: min(760px, 88vw); }
+}
+@media (min-width: 2200px) {
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .best-sellers-label { width: min(980px, 82vw); }
+}
+
+/* ------------------------------------- best-seller stack proportions
+   The stack's OUTER dimensions are pinned by the layers above and do not
+   change here. Inside the same card the terracotta copy block gives its
+   height/padding back to the photograph: on phones the photo row grows
+   from ~46% to ~65% of the card and fills its window (cover, centred -
+   no cream side pillars, no letterboxed thumbnail), while the copy
+   block compacts to kicker + title + price + one button row. */
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy {
+  padding: 16px 6px 16px 20px !important;
+  gap: 5px !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo {
+  margin: 10px 10px 10px 0 !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy .add-mini {
+  margin-top: 6px !important;
+  min-height: 38px !important;
+}
+@media (max-width: 640px) {
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__inner {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: 1.3fr 0.7fr !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo {
+    order: 1 !important;
+    margin: 10px 10px 4px !important;
+    border-radius: 16px !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo img,
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo picture img {
+    object-fit: cover !important;
+    object-position: center !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy {
+    order: 2 !important;
+    padding: 4px 18px 12px !important;
+    gap: 3px !important;
+    justify-content: flex-start !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__kicker {
+    font-size: 9px !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-body {
+    display: grid !important;
+    gap: 2px !important;
+    padding: 0 !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-body h3,
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy h3 {
+    font-size: clamp(18px, 5.2vw, 22px) !important;
+    line-height: 1.05 !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy .price,
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-body .price {
+    font-size: 15px !important;
+    margin-top: 0 !important;
+  }
+  body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy .add-mini {
+    margin-top: 5px !important;
+    min-height: 34px !important;
+    padding: 0 16px !important;
+    font-size: 13px !important;
+  }
+}
+
+/* ------------------------------------------------ shop categories, all at once
+   A wrapping grid of larger, bold, underlined labels - every category
+   visible without scrolling, dragging or drifting. The active category
+   is unmistakable: deep terracotta, heavy weight, thick underline. */
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  overflow: visible !important;
+  overflow-x: visible !important;
+  gap: 10px 24px !important;
+  padding: 12px 2px 16px !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill {
+  flex: 0 1 auto !important;
+  white-space: normal !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 4px 2px 7px !important;
+  font-size: 16px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  color: #5A3A26 !important;
+  text-decoration: underline !important;
+  text-decoration-color: rgba(110, 50, 29, 0.45) !important;
+  text-decoration-thickness: 1.5px !important;
+  text-underline-offset: 6px !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill:hover {
+  color: var(--ja-terra) !important;
+  text-decoration-color: var(--ja-terra) !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill.is-on {
+  background: transparent !important;
+  color: var(--ja-terra-deep) !important;
+  font-weight: 800 !important;
+  text-decoration-color: var(--ja-terra) !important;
+  text-decoration-thickness: 3px !important;
+  text-underline-offset: 7px !important;
+}
+@media (min-width: 700px) {
+  body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill {
+    font-size: 17px !important;
+  }
+}
+
+/* ------------------------------------------------------------- cart page
+   Same rows, quantities, currency and checkout link - dressed in the
+   house treatment: cream card surface, champagne hairlines, terracotta
+   summary heading and a terracotta checkout pill. The mini-cart drawer
+   gets the same coat (paintMini markup is unchanged). */
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .cart-table {
+  background: linear-gradient(180deg, #FFF9EF, #FDF3E0) !important;
+  border: 1px solid var(--ja-line) !important;
+  border-radius: 18px !important;
+  overflow: hidden;
+  box-shadow: var(--ja-shadow-soft);
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .cart-table th {
+  color: var(--ja-terra-deep) !important;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 11px;
+  border-bottom: 2px solid var(--ja-champagne) !important;
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .cart-table td {
+  border-bottom: 1px solid rgba(212, 175, 106, 0.45) !important;
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .cart-table img {
+  border-radius: 12px;
+  border: 1px solid var(--ja-line);
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .summary {
+  background: linear-gradient(180deg, #FFF9EF, #F7EBD2) !important;
+  border: 1px solid var(--ja-line) !important;
+  border-radius: 20px !important;
+  box-shadow: var(--ja-shadow-soft);
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .summary h3 {
+  color: var(--ja-terra-deep) !important;
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .summary .line.total {
+  color: var(--ja-terra-deep) !important;
+  border-top: 2px solid var(--ja-champagne);
+  padding-top: 10px;
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .summary .btn {
+  background: linear-gradient(180deg, #B05634, #9E4728) !important;
+  border: 1px solid var(--ja-terra-deep) !important;
+  color: #FFF6E4 !important;
+  border-radius: 999px !important;
+  box-shadow: 0 10px 20px rgba(110, 50, 29, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+}
+body[data-page="cart"]:not([data-page="admin"]):not([data-page="accounting"]) .qty button {
+  border: 1px solid var(--ja-champagne) !important;
+  background: #FFF9EF !important;
+  color: var(--ja-terra-deep) !important;
+  border-radius: 999px;
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) .mini-cart {
+  background: linear-gradient(180deg, #FFF9EF, #F7EBD2) !important;
+  border-left: 1px solid var(--ja-line) !important;
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) .mini-cart .mini-head h3 {
+  color: var(--ja-terra-deep) !important;
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) .mini-cart .mini-go {
+  background: linear-gradient(180deg, #B05634, #9E4728) !important;
+  border: 1px solid var(--ja-terra-deep) !important;
+  color: #FFF6E4 !important;
+  border-radius: 999px !important;
+}
+body:not([data-page="admin"]):not([data-page="accounting"]) .mini-cart .mini-view {
+  border: 1px solid var(--ja-champagne) !important;
+  color: var(--ja-terra-deep) !important;
+  border-radius: 999px !important;
+  background: #FFF9EF !important;
 }

@@ -116,9 +116,13 @@ def test_seasonal_settings_and_painter_are_removed():
         assert removed not in css, removed
 
 
-def test_the_shop_plaque_is_plain_and_has_no_seasonal_art():
+def test_the_shop_has_no_welcome_plaque_at_all():
+    # Owner directive 2026-12-28: the hanging "Welcome to Jaura Store."
+    # banner above the shop hero is removed entirely (it duplicated the
+    # wordmark banner below it). Nothing of the plaque may render.
     html = _read("shop.html")
-    assert "Welcome to Jaura Store." in html
+    assert "data-shop-greeting" not in html
+    assert "shop-greeting__text" not in html
     for removed in ("shop-greeting__chain", "shop-greeting__silk",
                     "shop-greeting__bell", "shop-greeting__snow"):
         assert removed not in html, removed

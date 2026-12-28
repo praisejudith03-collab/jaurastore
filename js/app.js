@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=277";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=277";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=279";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=279";
 }
 
 function renderCategories() {
@@ -612,13 +612,14 @@ function renderShop() {
 
   const filters = document.querySelector("[data-filters]");
   if (filters) {
-    // The owner's EXISTING category names, unchanged - the strip only gets a
-    // continuous, pausable drift so a long list stays reachable on a phone.
-    filters.innerHTML = `<a class="cat-pill ${cat === "all" ? "is-on" : ""}" href="shop.html">${t("shop.all")}</a>` +
+    // Every category at once: the CSS lays these links out as a wrapping,
+    // non-scrolling grid of bold underlined labels (see atelier.css), so
+    // there is no horizontal strip to drift, drag or hide behind. The
+    // owner's EXISTING category names are rendered unchanged.
+    filters.innerHTML = `<a class="cat-pill ${cat === "all" ? "is-on" : ""}" href="shop.html" aria-current="${cat === "all" ? "true" : "false"}">${t("shop.all")}</a>` +
       shopCategoryIds().map((id) =>
-        `<a class="cat-pill ${cat === id ? "is-on" : ""}" href="shop.html?cat=${encodeURIComponent(id)}">${JA.escape(JA.categoryName(id))}</a>`
+        `<a class="cat-pill ${cat === id ? "is-on" : ""}" href="shop.html?cat=${encodeURIComponent(id)}" aria-current="${cat === id ? "true" : "false"}">${JA.escape(JA.categoryName(id))}</a>`
       ).join("");
-    startCatStripDrift(filters);
   }
 
   const grid = document.querySelector("[data-shop-grid]");
@@ -645,49 +646,6 @@ function renderShop() {
     });
     if (window.I18N && typeof window.I18N.apply === "function") try { window.I18N.apply(pager); } catch (e) {}
   } else if (pager) pager.innerHTML = "";
-}
-
-/* A slow, continuous drift along the shop's category strip.
- *
- * Long category lists used to end off-screen with no affordance that there
- * was more; this walks the strip gently and stops the moment the shopper
- * touches, drags or wheels it (for a beat, then resumes). Reduced-motion
- * visitors keep a plain, manually scrollable strip. */
-function startCatStripDrift(strip) {
-  if (!strip || strip.__jaDrift) return;
-  if (typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  if (typeof requestAnimationFrame !== "function") return;
-  let pausedUntil = 0;
-  // Some Chromium builds round scrollLeft to an integer. Keep the fractional
-  // position here instead of adding a sub-pixel delta to the DOM value on
-  // every frame, which would otherwise be rounded away and never move.
-  let position = strip.scrollLeft;
-  const pause = () => {
-    position = strip.scrollLeft;
-    pausedUntil = performance.now() + 3200;
-  };
-  ["pointerdown", "touchstart", "wheel", "focusin"].forEach((ev) => {
-    try { strip.addEventListener(ev, pause, { passive: true }); } catch (e) {}
-  });
-  let last = performance.now();
-  const step = (now) => {
-    const dt = Math.min(50, Math.max(0, now - last));
-    last = now;
-    if (strip.isConnected && document.visibilityState === "visible" && now >= pausedUntil) {
-      const max = strip.scrollWidth - strip.clientWidth;
-      if (max > 12) {
-        // A manual scroll or a repaint may have moved the DOM position. Sync
-        // only on a real jump; sub-pixel rounding is expected between frames.
-        if (Math.abs(strip.scrollLeft - position) > 1) position = strip.scrollLeft;
-        position += dt * 0.012;
-        if (position >= max - 1) position = 0;
-        strip.scrollLeft = position;
-      }
-    }
-    strip.__jaDrift = requestAnimationFrame(step);
-  };
-  strip.__jaDrift = requestAnimationFrame(step);
 }
 
 function paintMostViewed(host, items) {

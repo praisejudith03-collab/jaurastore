@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=277" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=279" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -6990,7 +6990,7 @@ function paintDesk(tab = "home") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=277" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=279" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
         <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
@@ -7424,7 +7424,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=277", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=279", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
@@ -8779,8 +8779,8 @@ document.addEventListener("visibilitychange", () => {
  * DEALS — the Admin campaign manager
  *
  * Everything on /deals is configured HERE: the deal type (flash sale,
- * midnight sale, combo, tiered price reduction, BOGO, coupon, or a custom
- * promo the owner types), the occasion (any preset - New Year, Valentine,
+ * midnight sale, site-wide discount, combo, tiered price reduction, BOGO,
+ * coupon, or a custom promo the owner types), the occasion (any preset - New Year, Valentine,
  * Gifting, Easter, Back to School, Boyfriend Day, Girlfriend Day, Kids'
  * Birthdays - or free text), and an optional ON/OFF countdown (a fixed
  * date/time, or a repeating daily midnight window).
@@ -8792,6 +8792,7 @@ document.addEventListener("visibilitychange", () => {
 const DEAL_FALLBACK_TYPES = [
   ["flash_sale", "Flash Sale"],
   ["midnight_sale", "Midnight Sale"],
+  ["site_wide", "Site-Wide Discount"],
   ["combo", "Combo Deals"],
   ["price_reduction", "Price Reduction / Tiered Bulk"],
   ["bogo", "Buy One, Get One"],
@@ -8846,7 +8847,7 @@ function dealFormHTML(campaign) {
         <option value="draft"${(c.status || (c.id ? "live" : "draft")) === "draft" ? " selected" : ""}>Draft — OFF</option>
         <option value="live"${(c.status || (c.id ? "live" : "draft")) === "live" ? " selected" : ""}>Live — enabled</option>
       </select>
-      <p class="hint">New promos start as a Draft. The public Deals page now presents catalogue bulk offers; campaign scheduling remains an owner workspace.</p>
+      <p class="hint">New promos start as a Draft. The public Deals page presents catalogue bulk offers; every campaign type here (combo, BOGO, site-wide, flash sale, coupon) is stored and schedulable in this workspace, and none appears on the storefront until its kind is deliberately promoted.</p>
     </div>
     <div class="field">
       <label for="deal-second-percent">BOGO — discount on the 2nd item (%)</label>
