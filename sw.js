@@ -2,7 +2,7 @@
    Pages are network-first so a visitor with a connection always sees the
    newest store; when the connection drops, the last copy is served instead of
    an error. Saving is handled separately by js/net.js (outbox + retry). */
-const VERSION = "jaura-v282";
+const VERSION = "jaura-v284";
 const CORE = [
   "./",
   "./index.html",
@@ -12,36 +12,36 @@ const CORE = [
   "./cart.html",
   "./checkout.html",
   "./order-complete.html",
-  "./css/style.css?v=283",
-  "./css/atelier.css?v=283",
-  "./js/products-data.js?v=283",
-  "./js/boot.js?v=283",
-  "./js/i18n.js?v=283",
-  "./js/net.js?v=283",
-  "./js/meta-pixel.js?v=283",
-  "./js/store.js?v=283",
-  "./js/app.js?v=283",
-  "./js/deals.js?v=283",
-  "./images/brand/logo.jpg?v=283",
-  "./images/brand/logo-emblem.png?v=283",
-  "./images/brand/favicon.png?v=283",
-  "./images/brand/apple-touch.png?v=283",
-  "./images/brand/og-cover.jpg?v=283",
+  "./css/style.css?v=284",
+  "./css/atelier.css?v=284",
+  "./js/products-data.js?v=284",
+  "./js/boot.js?v=284",
+  "./js/i18n.js?v=284",
+  "./js/net.js?v=284",
+  "./js/meta-pixel.js?v=284",
+  "./js/store.js?v=284",
+  "./js/app.js?v=284",
+  "./js/deals.js?v=284",
+  "./images/brand/logo.jpg?v=284",
+  "./images/brand/logo-emblem.png?v=284",
+  "./images/brand/favicon.png?v=284",
+  "./images/brand/apple-touch.png?v=284",
+  "./images/brand/og-cover.jpg?v=284",
   // The same-origin favicon fallback. The 32/48/180/192 icons the <head>
   // points at are Supabase objects on another origin: they are immutable at
   // their key and served by that CDN, so the worker never precaches them.
-  "./images/brand/favicon-16.png?v=283",
+  "./images/brand/favicon-16.png?v=284",
   "./static/logo.png",
-  "./static/fonts/allura-latin-400-normal.woff2?v=283",
-  "./static/fonts/cormorant-garamond-latin-400-normal.woff2?v=283",
-  "./static/fonts/cormorant-garamond-latin-500-normal.woff2?v=283",
-  "./static/fonts/cormorant-garamond-latin-600-normal.woff2?v=283",
-  "./static/fonts/cormorant-garamond-latin-700-normal.woff2?v=283",
-  "./static/fonts/cormorant-garamond-latin-400-italic.woff2?v=283",
-  "./static/fonts/outfit-latin-300-normal.woff2?v=283",
-  "./static/fonts/outfit-latin-400-normal.woff2?v=283",
-  "./static/fonts/outfit-latin-500-normal.woff2?v=283",
-  "./static/fonts/outfit-latin-600-normal.woff2?v=283",
+  "./static/fonts/allura-latin-400-normal.woff2?v=284",
+  "./static/fonts/cormorant-garamond-latin-400-normal.woff2?v=284",
+  "./static/fonts/cormorant-garamond-latin-500-normal.woff2?v=284",
+  "./static/fonts/cormorant-garamond-latin-600-normal.woff2?v=284",
+  "./static/fonts/cormorant-garamond-latin-700-normal.woff2?v=284",
+  "./static/fonts/cormorant-garamond-latin-400-italic.woff2?v=284",
+  "./static/fonts/outfit-latin-300-normal.woff2?v=284",
+  "./static/fonts/outfit-latin-400-normal.woff2?v=284",
+  "./static/fonts/outfit-latin-500-normal.woff2?v=284",
+  "./static/fonts/outfit-latin-600-normal.woff2?v=284",
 ];
 const MAX_ASSETS = 140;
 

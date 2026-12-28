@@ -5,11 +5,13 @@ Pins the six owner fixes so they cannot quietly regress:
   1. Home best-seller stack: outer dimensions unchanged, the terracotta
      copy block gives height back to the photo on phones, a BEST SELLERS
      label sits above the stack, and auto-scroll stays.
-  2. Multi-ribbon waves on every storefront page at every scroll depth:
+  2. Three silk ribbons on every storefront page at every scroll depth:
      page bands are transparent over the fixed sheet, reduced-motion
-     shoppers keep static ribbons, back-office pages mount none.
+     shoppers keep static ribbons, back-office pages mount none, and the
+     ribbons span the full mobile viewport edge-to-edge.
   3. /shop: no "Welcome to Jaura Store." plaque; categories are a
-     wrapping, non-scrolling set of bold underlined links (no drift).
+     nowrap, auto-scrolling marquee in the locked order (All, Home &
+     Kitchen, Perfume, Bags, then the rest).
   4. Cart treatment + wishlist truthfulness: filled cart glyph/terracotta
      badge and a dressed cart page with checkout/currency logic intact;
      the wishlist badge derives from wishCount() (persisted ∩ catalogue),
@@ -61,7 +63,10 @@ def test_best_stack_outer_dimensions_are_unchanged():
     assert "height: clamp(300px, 50vw, 360px);" in css
     assert "height: clamp(330px, 96vw, 400px);" in css  # phone height, kept
     round6 = _round6_css()
-    assert ".best-stack {" not in round6, (
+    # The Round 6 section itself must not resize the stack; the later Final
+    # Refresh rounds own the deck's outer box, so scope the check to Round 6.
+    round6_only = round6[:round6.index("Final Refresh")]
+    assert ".best-stack {" not in round6_only, (
         "Round 6 must not resize the stack container itself")
 
 
@@ -91,11 +96,11 @@ def test_best_sellers_label_sits_above_the_stack_with_auto_scroll_intact():
     round6 = _round6_css()
     assert ".best-sellers-label" in round6
     assert "text-transform: uppercase;" in round6
-    # Auto-scroll untouched: the 3.8s interval + stepBy driver stays.
+    # Auto-scroll untouched: the 4s interval + stepBy driver stays.
     app = _read("js", "app.js")
     block = app[app.index("function renderBestStack("):]
     block = block[:block.index("async function renderMostViewed")]
-    assert "setInterval" in block and "3800" in block
+    assert "setInterval" in block and "4000" in block
     assert "stepBy(1)" in block
 
 
@@ -104,10 +109,17 @@ def test_wave_sheet_is_a_multiribbon_fixed_layer_on_storefront_pages():
     store = _read("js", "store.js")
     mount = store[store.index("function mountWaves()"):]
     mount = mount[:mount.index("const HEART_SVG")]
-    ribbons = re.findall(r'wave\("ja-wave-[abcd]"', mount)
-    assert len(ribbons) == 10, f"expected ten ribbons in three clusters, got {len(ribbons)}"
-    for cls in ("ja-wave-a", "ja-wave-b", "ja-wave-c", "ja-wave-d"):
+    # Three wide silk ribbons (peach / terracotta / gold), never on
+    # back-office pages.
+    ribbons = re.findall(r'wave\("ja-wave-[abc]"', mount)
+    assert len(ribbons) == 3, f"expected three silk ribbons, got {len(ribbons)}"
+    for cls in ("ja-wave-a", "ja-wave-b", "ja-wave-c"):
         assert cls in mount
+    # The ribbons span the full mobile viewport edge-to-edge, clipped so they
+    # never add a horizontal scrollbar.
+    css = _read("css", "atelier.css")
+    assert "width: 200vw !important;" in css
+    assert "inset: -4vh 0 !important;" in css
     assert 'pageName === "admin"' in mount and '"accounting"' in mount, (
         "back-office pages must never mount the storefront sheet")
     # Mounted from mountChrome, so every page that mounts chrome gets it.
@@ -146,28 +158,26 @@ def test_shop_has_no_welcome_plaque():
     assert ".shop-greeting" in _round6_css()
 
 
-def test_shop_categories_wrap_and_never_scroll_or_drift():
+def test_shop_categories_auto_scroll_in_locked_order():
+    """/shop category pills are a nowrap, auto-scrolling marquee in the
+    locked order (All, Home & Kitchen, Perfume, Bags, then the rest)."""
     app = _read("js", "app.js")
-    assert "startCatStripDrift" not in app, "the category strip must not auto-drift"
+    assert "startCatStripDrift" not in app, "the legacy category strip must not return"
     assert "__jaDrift" not in app
-    render = app[app.index("function renderShop()"):]
-    render = render[:render.index("function paintMostViewed")]
-    # Every category id still renders its own link.
-    assert "shopCategoryIds()" in render and "cat-pill" in render
-    assert "encodeURIComponent(id)" in render
+    # The shared marquee helper renders every category as its own pill link,
+    # duplicated for a seamless loop, in the order fixed by shopCategoryIds().
+    assert "function mountCategoryPills(" in app
+    assert "shopCategoryIds()" in app
+    assert "cat-pills-track" in app and "cat-pills-dup" in app
+    assert "startCatPillsAutoScroll" in app
+    assert "encodeURIComponent(id)" in app
 
+    # The /shop rail is a horizontally-scrolling, non-wrapping marquee.
     round6 = _round6_css()
-    pills = round6[round6.index(".cat-pills {"):]
-    assert "flex-wrap: wrap !important;" in pills
-    assert "overflow-x: visible !important;" in pills
-    assert "overflow-x: auto" not in pills.split(".cat-pill:hover")[0]
-    label = round6[round6.index(".cat-pill {"):]
-    assert "font-size: 16px !important;" in label
-    assert "font-weight: 650 !important;" in label
-    assert "text-decoration: underline !important;" in label
-    active = label[label.index(".cat-pill.is-on"):]
-    assert "font-weight: 800 !important;" in active
-    assert "text-decoration-thickness: 3px !important;" in active
+    final = round6[round6.index("Final Refresh"):]
+    shop = final[final.index('body[data-page="shop"]'):]
+    assert "overflow-x: auto !important;" in shop
+    assert "flex-wrap: nowrap !important;" in shop
 
 
 # ------------------------------------------------------- 4. cart & wishlist
@@ -338,7 +348,7 @@ def test_round6_behaviour_is_proved_in_a_real_dom():
     """jsdom is a developer dependency (`npm install jsdom`, or JA_JSDOM_DIR),
     so a laptop without it skips. CI installs it and sets JA_REQUIRE_BROWSER,
     where a missing install is a FAILURE. The harness boots the real home
-    and shop pages and proves: label above stack, ten ribbons, no shop
+    and shop pages and proves: label above stack, three ribbons, no shop
     plaque, all categories with a marked active state, and - the phantom
     "1" regression - a stale persisted wishlist id renders a hidden badge
     at 0 while a live wish shows 1 and unwishing hides it again."""

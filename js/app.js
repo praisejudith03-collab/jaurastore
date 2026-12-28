@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=283";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=283";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=284";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=284";
 }
 
 function renderCategories() {
@@ -633,14 +633,11 @@ function renderShop() {
     // One horizontal row of rounded pills auto-scrolling right to left in an
     // endless seamless loop: All, Home & Kitchen, Perfume, Bags, then the rest.
     // Pauses on touch or hover; manual swipe and selection remain available.
-    const pillMarkup =
-      `<a class="cat-pill ${cat === "all" ? "is-on" : ""}" href="shop.html" aria-current="${cat === "all" ? "true" : "false"}">${t("shop.all")}</a>` +
-      shopCategoryIds().map((id) =>
-        `<a class="cat-pill ${cat === id ? "is-on" : ""}" href="shop.html?cat=${encodeURIComponent(id)}" aria-current="${cat === id ? "true" : "false"}">${JA.escape(JA.categoryName(id))}</a>`
-      ).join("");
-    filters.innerHTML = `<div class="cat-pills-track">${pillMarkup}<span class="cat-pills-dup" aria-hidden="true">${pillMarkup}</span></div>`;
-    filters.querySelectorAll(".cat-pills-dup a").forEach((a) => a.setAttribute("tabindex", "-1"));
-    startCatPillsAutoScroll(filters);
+    mountCategoryPills(filters, {
+      allHref: "shop.html",
+      catHref: (id) => "shop.html?cat=" + encodeURIComponent(id),
+      active: cat,
+    });
   }
 
   const grid = document.querySelector("[data-shop-grid]");
@@ -698,14 +695,20 @@ function startCatPillsAutoScroll(host) {
   if (typeof requestAnimationFrame !== "function") return;
   let paused = false;
   let resumeAt = 0;
-  const pauseHover = () => { paused = true; };
-  const resumeHover = () => { paused = false; };
-  const pauseTouch = () => { resumeAt = performance.now() + 2600; };
-  host.addEventListener("pointerenter", pauseHover, { passive: true });
-  host.addEventListener("pointerleave", resumeHover, { passive: true });
-  host.addEventListener("touchstart", pauseTouch, { passive: true });
-  host.addEventListener("touchmove", pauseTouch, { passive: true });
-  host.addEventListener("wheel", pauseTouch, { passive: true });
+  // Pause on interaction, resume on release. Desktop pauses while the cursor
+  // hovers (mouseenter/leave never fire on touch); touch/press pauses on
+  // pointerdown/touchstart and resumes on pointerup — so a phone rail keeps
+  // auto-scrolling on its own and a tap never traps it in a sticky :hover.
+  const pause = () => { paused = true; resumeAt = performance.now() + 2600; };
+  const resume = () => { paused = false; };
+  host.addEventListener("mouseenter", pause, { passive: true });
+  host.addEventListener("mouseleave", resume, { passive: true });
+  ["pointerdown", "touchstart", "wheel"].forEach((ev) => {
+    host.addEventListener(ev, pause, { passive: true });
+  });
+  ["pointerup", "pointercancel", "blur"].forEach((ev) => {
+    host.addEventListener(ev, resume, { passive: true });
+  });
   let last = performance.now();
   const speedPxPerSec = 36;
   const step = (now) => {
@@ -722,6 +725,46 @@ function startCatPillsAutoScroll(host) {
     host.__jaCatRaf = requestAnimationFrame(step);
   };
   host.__jaCatRaf = requestAnimationFrame(step);
+}
+
+/** Paint one auto-scrolling category-pill marquee inside `host`.
+ *
+ *  Locked order, identical on /shop and /deals: "All" first, then the pinned
+ *  leaders (Home & Kitchen, Perfume, Bags), then every remaining category —
+ *  the order is fixed by shopCategoryIds(). The set is duplicated inside a
+ *  .cat-pills-track so the rail loops seamlessly, and the auto-scroll is
+ *  started (it self-pauses on hover/touch and keeps going otherwise). */
+function mountCategoryPills(host, opts) {
+  if (!host) return;
+  const o = opts || {};
+  const allHref = o.allHref || "shop.html";
+  const catHref = o.catHref || ((id) => "shop.html?cat=" + encodeURIComponent(id));
+  const allLabel = o.allLabel || t("shop.all");
+  const active = o.active || "all";
+  const pill = (href, label, isOn) =>
+    `<a class="cat-pill ${isOn ? "is-on" : ""}" href="${JA.escape(href)}" aria-current="${isOn ? "true" : "false"}">${JA.escape(label)}</a>`;
+  const pillMarkup =
+    pill(allHref, allLabel, active === "all") +
+    shopCategoryIds().map((id) =>
+      pill(catHref(id), JA.categoryName(id), active === id)
+    ).join("");
+  host.innerHTML = `<div class="cat-pills-track">${pillMarkup}<span class="cat-pills-dup" aria-hidden="true">${pillMarkup}</span></div>`;
+  host.querySelectorAll(".cat-pills-dup a").forEach((a) => a.setAttribute("tabindex", "-1"));
+  startCatPillsAutoScroll(host);
+}
+
+/** /deals category rail: mount once, re-mount only if the category set changes. */
+function mountDealsCategoryPills() {
+  const host = document.querySelector("[data-deals-cats]");
+  if (!host) return;
+  const sig = shopCategoryIds().join("|");
+  if (host.dataset.sig === sig && host.querySelector(".cat-pills-track")) return;
+  mountCategoryPills(host, {
+    allHref: "shop.html",
+    catHref: (id) => "shop.html?cat=" + encodeURIComponent(id),
+    active: "all",
+  });
+  host.dataset.sig = sig;
 }
 
 function startTrendingAutoScroll(host) {
@@ -870,11 +913,22 @@ function renderBestStack() {
   const reduceMotion = typeof window.matchMedia === "function"
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!reduceMotion && cards.length > 1) {
-    host.addEventListener("touchstart", () => { resumeAt = Date.now() + 6000; }, { ...sig, passive: true });
+    // Auto-scroll the deck on its own, continuously, on mobile (and desktop).
+    // It pauses while the shopper touches/drags and resumes on release —
+    // the old `:hover` gate read as sticky on touch and stopped the deck
+    // after the first tap, so it is replaced by explicit pointer pause/resume.
+    let stackPaused = false;
+    const pauseStack = () => { stackPaused = true; resumeAt = Date.now() + 6000; };
+    const resumeStack = () => { stackPaused = false; };
+    host.addEventListener("touchstart", pauseStack, { ...sig, passive: true });
+    host.addEventListener("pointerdown", pauseStack, { ...sig, passive: true });
+    host.addEventListener("pointerup", resumeStack, { ...sig, passive: true });
+    host.addEventListener("pointercancel", resumeStack, { ...sig, passive: true });
+    host.addEventListener("pointerleave", resumeStack, { ...sig, passive: true });
     host.__jaStackTimer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
+      if (stackPaused) return;
       if (Date.now() < resumeAt) return;
-      if (host.matches && host.matches(":hover")) return;
       stepBy(1);
     }, 4000);
   }
@@ -3591,6 +3645,7 @@ async function boot() {
       renderShop();
       showEmptyCartShopNotice();
     }
+    if (page === "deals") mountDealsCategoryPills();
     if (page === "product") renderProduct();
     if (page === "home" || page === "shop") renderMostViewed();
     try { JA.startCardPlay && JA.startCardPlay(); } catch (e) {}
