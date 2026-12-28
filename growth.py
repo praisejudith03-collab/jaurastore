@@ -60,14 +60,6 @@ DEFAULTS = {
     "marketingRecentPicks": {},
     "marketingRotationSegment": "all",   # all | newest | category
     "marketingRotationCategory": "",      # used when the segment is "category"
-    # Seasonal storefront décor preset. "christmas_new_year" dresses the home
-    # hero (pine, brass bell, clipped snow) and the shop's welcome plaque
-    # (ribbon, swinging bell, snow); "off" removes every one of those pieces on
-    # the next page load, with no rebuild and no countdown timer anywhere.
-    "seasonalDecor": "christmas_new_year",
-    # A custom season's own dressing: label, accent trim and an optional
-    # uploaded decor image (any https URL or same-origin path).
-    "seasonalCustom": {"label": "", "accent": "#D4AF6A", "image": ""},
 }
 
 INT_KEYS = ("referralEnabled", "promosEnabled", "minimumOrderEnabled", "minOrderCfa", "minSpendNgn",
@@ -76,46 +68,12 @@ INT_KEYS = ("referralEnabled", "promosEnabled", "minimumOrderEnabled", "minOrder
 FLOAT_KEYS = ("cfaRate",)
 # List OR dict values, stored as JSON in growth_settings (and mirrored to
 # Supabase the same way).
-JSON_KEYS = ("marketingRecentPicks", "seasonalCustom")
+JSON_KEYS = ("marketingRecentPicks",)
 # String keys are handled by the generic branch in save_settings(); listed
 # here for documentation / validation.
 STR_KEYS = ("flashSaleStart", "flashSaleEnd", "flashSaleBanner",
-            "marketingRotationSegment", "marketingRotationCategory",
-            "seasonalDecor")
+            "marketingRotationSegment", "marketingRotationCategory")
 
-# The Season Preset Vault. This tuple is the single source of truth: the
-# storefront painter, /api/site and the admin selector all read it, so adding a
-# season is one line here and no rebuild anywhere else. The value stored in
-# `seasonalDecor` must be one of these ids; anything else (a typo, an old
-# value) means OFF, so a bad string can never half-dress the shop.
-SEASONAL_PRESETS = (
-    "off",
-    "christmas_new_year",
-    "valentines",
-    "easter",
-    "mothers_day",
-    "fathers_day",
-    "childrens_day",
-    "boyfriends_day",
-    "harmattan",
-    "independence",
-    "black_friday",
-    "custom",
-)
-SEASONAL_LABELS = {
-    "off": "Off (clean baseline)",
-    "christmas_new_year": "Christmas & New Year",
-    "valentines": "Valentine's Day",
-    "easter": "Easter",
-    "mothers_day": "Mother's Day",
-    "fathers_day": "Father's Day",
-    "childrens_day": "Children's Day",
-    "boyfriends_day": "Boyfriend's Day / National Gifting",
-    "harmattan": "Harmattan / Dry Season Edit",
-    "independence": "Nigeria & Benin Independence",
-    "black_friday": "Black Friday / Year-End Clearance",
-    "custom": "Custom occasion",
-}
 
 
 def _utcnow():
@@ -148,6 +106,10 @@ def settings():
 
 def _cap(s):
     """Keep every number sane. The referrer reward is STRICTLY capped at 10%."""
+    # Retired seasonal keys are ignored even when a caller passes an old raw
+    # settings dictionary directly; they must not survive as dormant state.
+    s.pop("seasonalDecor", None)
+    s.pop("seasonalCustom", None)
     s["referrerPercent"] = max(1, min(int(s.get("referrerPercent", 10)), 10))
     s["buyerPercent"] = max(1, min(int(s.get("buyerPercent", 5)), 50))
     s["milestone"] = max(1, min(int(s.get("milestone", 2)), 100))
@@ -155,29 +117,6 @@ def _cap(s):
     s["referralEnabled"] = 1 if int(s.get("referralEnabled", 1)) else 0
     s["promosEnabled"] = 1 if int(s.get("promosEnabled", 1)) else 0
     s["sheetsAutoSync"] = 1 if int(s.get("sheetsAutoSync", 1)) else 0
-    decor = str(s.get("seasonalDecor", DEFAULTS["seasonalDecor"]) or "").strip()
-    s["seasonalDecor"] = decor if decor in SEASONAL_PRESETS else "off"
-    # A custom season's dressing. Only ever a short label, a #rrggbb accent
-    # and an uploaded/absolute image path - never markup or a data: blob.
-    custom = s.get("seasonalCustom")
-    if isinstance(custom, str):
-        import json as _json
-        try:
-            custom = _json.loads(custom)
-        except (TypeError, ValueError):
-            custom = {}
-    custom = custom if isinstance(custom, dict) else {}
-    label = str(custom.get("label") or "").strip()[:60]
-    accent = str(custom.get("accent") or "").strip()
-    image = str(custom.get("image") or "").strip()[:600]
-    if image and not (image.startswith("https://") or image.startswith("/")
-                      or image.startswith("images/")):
-        image = ""
-    s["seasonalCustom"] = {
-        "label": re.sub(r"<[^>]*>", "", label),
-        "accent": accent if re.match(r"^#[0-9A-Fa-f]{6}$", accent) else "#D4AF6A",
-        "image": image,
-    }
     s["minimumOrderEnabled"] = 1 if int(s.get("minimumOrderEnabled", 1)) else 0
     # 5,000 F CFA is the house default; an admin may lower it, raise it, or
     # set 0 to switch the Benin & Togo minimum-order rule off completely.

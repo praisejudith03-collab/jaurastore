@@ -258,7 +258,7 @@ def test_photo_extraction_downloads_and_clipboard_copies():
     assert "new ClipboardItem" in photos
     grid = _func(ADMIN_JS, "broadcastPhotosGridHTML")
     assert 'download' in grid
-    assert 'onerror="fallbackImg(event)"' in grid
+    assert 'data-fallback-img' in grid
     drawer = _func(ADMIN_JS, "openBroadcastPhotosDrawer")
     assert 'mk-bc-photos-grid' in drawer
     assert "broadcastPhotosGridHTML(products)" in drawer

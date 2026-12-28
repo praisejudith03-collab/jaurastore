@@ -70,6 +70,12 @@ def test_homepage_prioritizes_hero_and_defers_external_scripts():
     assert '<link rel="preload" as="font"' in html
     assert '<link rel="preconnect" href="https://rvkweyipqgsggcnimhxf.supabase.co" crossorigin' in html
     external_scripts = re.findall(r'<script\s+([^>]*\bsrc="[^"]+"[^>]*)>', html)
-    assert external_scripts and all("defer" in attrs for attrs in external_scripts)
+    early = [attrs for attrs in external_scripts if 'data-early-catalog="1"' in attrs]
+    # The external bootstrap is the one deliberate non-deferred script: it
+    # starts the catalogue request while the head is still parsing. Every
+    # other external script retains deferred first-paint behavior.
+    assert len(early) == 1 and "defer" not in early[0]
+    deferred = [attrs for attrs in external_scripts if attrs not in early]
+    assert deferred and all("defer" in attrs for attrs in deferred)
     assert 'http-equiv="cache-control"' not in html.lower()
     assert 'http-equiv="pragma"' not in html.lower()

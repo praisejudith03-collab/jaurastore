@@ -14,21 +14,21 @@
   <meta property="og:title" content="All Products · Jaura Store" />
   <meta property="og:description" content="Browse 250+ pieces at Jaura Store. Filter by category, colour and size. Pay in ₦ or CFA." />
   <meta property="og:url" content="https://jaurastore.com.ng/shop.html" />
-  <meta property="og:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=274" />
+  <meta property="og:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=277" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="All Products · Jaura Store" />
   <meta name="twitter:description" content="Browse 250+ pieces at Jaura Store. Filter by category, colour and size. Pay in ₦ or CFA." />
-  <meta name="twitter:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=274" />
+  <meta name="twitter:image" content="https://jaurastore.com.ng/images/brand/og-cover.jpg?v=277" />
   <!-- brand icons: Supabase public-assets bucket (tools/upload_brand_assets.py) -->
   <link rel="icon" type="image/png" sizes="32x32" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="48x48" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/favicon-48.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/apple-touch-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="https://rvkweyipqgsggcnimhxf.supabase.co/storage/v1/object/public/public-assets/brand/icon-192.png" />
   <!-- same-origin fallback: still a legible mark if the bucket is unreachable -->
-  <link rel="icon" type="image/png" sizes="16x16" href="/images/brand/favicon-16.png?v=274" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/brand/favicon-16.png?v=277" />
   <!-- /brand icons -->
   <link rel="preload" as="image" href="images/banners/wordmark-bg.jpg" fetchpriority="high" />
-  <link rel="stylesheet" href="css/fonts.css?v=274" />
+  <link rel="stylesheet" href="css/fonts.css?v=277" />
   <!-- product photos live in the shop's Supabase storage bucket:
        open that connection while the HTML is still parsing so the
        first photo starts the moment the grid renders -->
@@ -48,21 +48,9 @@
     @keyframes ja-shimmer{0%{background-position:100% 0}100%{background-position:0 0}}
     @media (prefers-reduced-motion:reduce){.catalog-skeleton-grid i,.catalog-skeleton-head,.product-grid>i.ja-sk{animation:none}}
   </style>
-  <script>
-    /* Start the catalogue request while the HTML is still parsing. The shop
-       grid used to wait for ~500 KB of scripts before its first API call; the
-       response is reused by js/store.js (never fetched twice). A failure is
-       ignored - store.js retries on its own. */
-    (function () {
-      try {
-        window.__JA_CATALOG_FETCH__ = fetch("api/catalog", {
-          credentials: "same-origin", cache: "default"
-        }).catch(function () { return null; });
-      } catch (e) {}
-    })();
-  </script>
-  <link rel="stylesheet" href="css/style.css?v=274" />
-  <link rel="stylesheet" href="css/atelier.css?v=274" />
+    <script src="js/boot.js?v=277" data-early-catalog="1"></script>
+  <link rel="stylesheet" href="css/style.css?v=277" />
+  <link rel="stylesheet" href="css/atelier.css?v=277" />
 </head>
 <body data-page="shop" class="au-shop">
   <div id="site-header"></div>
@@ -70,13 +58,8 @@
     <div class="wrap">
       <p class="crumbs"><a href="index.html" data-i18n="nav.home">Home</a> <span>›</span> <span data-shop-title>All Products</span></p>
       <div class="shop-greeting" data-shop-greeting>
-        <span class="shop-greeting__chain shop-greeting__chain--l" aria-hidden="true"></span>
-        <span class="shop-greeting__chain shop-greeting__chain--r" aria-hidden="true"></span>
         <div class="shop-greeting__plaque">
-          <span class="shop-greeting__silk" aria-hidden="true"></span>
-          <span class="shop-greeting__bell" aria-hidden="true"><span class="shop-greeting__bell-swing"><svg viewBox="0 0 64 74" aria-hidden="true" focusable="false"><defs><linearGradient id="ja-plaque-bell" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#F4E0B0"/><stop offset=".42" stop-color="#D4AF6A"/><stop offset=".78" stop-color="#B9924C"/><stop offset="1" stop-color="#8A6B33"/></linearGradient></defs><path d="M32 8v7" stroke="#B9924C" stroke-width="1.6"/><path d="M32 15c3 0 5 2 5 5v2c7 2 11 9 11 17 0 8 2 12 4 15 1 1 0 3-2 3H14c-2 0-3-2-2-3 2-3 4-7 4-15 0-8 4-15 11-17v-2c0-3 2-5 5-5z" fill="url(#ja-plaque-bell)" stroke="#8A6B33" stroke-width="1.1"/><path d="M25 20c-3 6-4 12-4 19" stroke="#FFF1CE" stroke-width="2" fill="none" opacity=".55" stroke-linecap="round"/><circle cx="32" cy="58" r="4.6" fill="#D4AF6A" stroke="#8A6B33" stroke-width="1"/></svg></span></span>
-          <p class="shop-greeting__text" data-i18n="shop.welcome">Welcome to JauraStore</p>
-          <span class="shop-greeting__snow" aria-hidden="true"><i style="--x:2%;--s:0.50;--d:9s;--dl:-0s;--sway:-12px"></i><i style="--x:39%;--s:0.90;--d:16s;--dl:-12s;--sway:-6px"></i><i style="--x:76%;--s:1.30;--d:12s;--dl:-5s;--sway:0px"></i><i style="--x:16%;--s:0.80;--d:19s;--dl:-17s;--sway:6px"></i><i style="--x:53%;--s:1.20;--d:15s;--dl:-10s;--sway:12px"></i><i style="--x:90%;--s:0.70;--d:11s;--dl:-3s;--sway:-12px"></i><i style="--x:30%;--s:1.10;--d:18s;--dl:-15s;--sway:-6px"></i><i style="--x:67%;--s:0.60;--d:14s;--dl:-8s;--sway:0px"></i><i style="--x:7%;--s:1.00;--d:10s;--dl:-1s;--sway:6px"></i><i style="--x:44%;--s:0.50;--d:17s;--dl:-13s;--sway:12px"></i><i style="--x:81%;--s:0.90;--d:13s;--dl:-6s;--sway:-12px"></i><i style="--x:21%;--s:1.30;--d:9s;--dl:-18s;--sway:-6px"></i><i style="--x:58%;--s:0.80;--d:16s;--dl:-11s;--sway:0px"></i><i style="--x:95%;--s:1.20;--d:12s;--dl:-4s;--sway:6px"></i><i style="--x:35%;--s:0.70;--d:19s;--dl:-16s;--sway:12px"></i><i style="--x:72%;--s:1.10;--d:15s;--dl:-9s;--sway:-12px"></i><i style="--x:12%;--s:0.60;--d:11s;--dl:-2s;--sway:-6px"></i><i style="--x:49%;--s:1.00;--d:18s;--dl:-14s;--sway:0px"></i></span>
+          <p class="shop-greeting__text" data-i18n="shop.welcome">Welcome to Jaura Store.</p>
         </div>
       </div>
       <div class="shop-banner">
@@ -109,12 +92,12 @@
   </aside>
   <section class="wrap" data-most-viewed aria-label="Trending right now"></section>
   <div id="site-footer"></div>
-  <script src="js/products-data.js?v=274"></script>
-  <script src="js/i18n-phrases.js?v=274"></script>
-  <script src="js/i18n.js?v=274"></script>
-  <script src="js/net.js?v=274"></script>
-  <script src="js/meta-pixel.js?v=274"></script>
-  <script src="js/store.js?v=274"></script>
-  <script src="js/app.js?v=274"></script>
+  <script src="js/products-data.js?v=277"></script>
+  <script src="js/i18n-phrases.js?v=277"></script>
+  <script src="js/i18n.js?v=277"></script>
+  <script src="js/net.js?v=277"></script>
+  <script src="js/meta-pixel.js?v=277"></script>
+  <script src="js/store.js?v=277"></script>
+  <script src="js/app.js?v=277"></script>
 </body>
 </html>

@@ -23,8 +23,8 @@ def test_category_asset_images_render_with_a_fallback():
     src = _admin_js()
     start = src.index("function _catAssetHTML(image)")
     fn = src[start:src.index("\nfunction ", start + 1)]
-    # The shop's own onerror handler + the stored-url anchor + lazy loading.
-    assert 'onerror="fallbackImg(event)"' in fn
+    # The delegated fallback + the stored-url anchor + lazy loading.
+    assert 'data-fallback-img' in fn
     assert "data-cat-original" in fn
     assert 'loading="lazy"' in fn
 

@@ -699,14 +699,16 @@ def test_stock_manager_rejects_unknown_products(client):
 
 
 # ================================================= E. storefront contract
-def test_store_js_caps_cart_quantities_and_shows_exact_limit_text():
+def test_store_js_caps_cart_quantities_with_numberless_customer_copy():
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "js", "store.js"), encoding="utf-8").read()
     app_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "js", "app.js"), encoding="utf-8").read()
     assert OUT_OF_STOCK in src and OUT_OF_STOCK in app_src
-    assert "Only ${remaining} items remaining in stock" in src
-    assert "Only ${room} items remaining in stock" in app_src
+    assert "function stockLimitMessage()" in src
+    assert "cart.quantityUnavailable" in src and "cart.quantityUnavailable" in app_src
+    assert "Only ${remaining} items remaining in stock" not in src
+    assert "Only ${room} items remaining in stock" not in app_src
     assert "stockProblems" in src
     assert "data-qty-stock-error" in app_src
     assert "qty.max = String(inputMax)" in app_src

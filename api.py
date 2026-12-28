@@ -984,17 +984,16 @@ def admin_homepage_featured_save():
                    groups=[_featured_group_payload(g, public=False) for g in groups])
 
 # ==================================================================== deals
-# The flexible Deals engine (deals.py) is the single source of truth for what
-# /deals shows: any occasion, any deal type, an optional countdown, and a warm
-# empty state when nothing is running. The storefront never hard-codes an
-# occasion, and the admin composer never invents a stored shape - both speak
-# the one payload deals.public_payload / deals.admin_payload produce.
+# deals.py is the single source of truth for both payloads. The public page
+# receives only active catalogue bulk/percentage offers; the campaign manager
+# remains an owner workspace and never becomes public Deals content.
 def _deals_public_products():
-    """The live catalogue the fallback shelf is drawn from (never hidden)."""
+    """The live public catalogue scanned for product-specific offer rules."""
     try:
         return [{k: v for k, v in dict(p or {}).items()
                  if k in ("id", "name", "online", "hidden", "featured", "badge",
-                          "bulkQty", "bulkPercent")}
+                          "bulkQty", "bulkPercent", "variants", "optionsStock",
+                          "option_stock_available")}
                 for p in catalog_mod.merged()]
     except Exception:
         return []
@@ -1002,19 +1001,17 @@ def _deals_public_products():
 
 @api.get("/deals")
 def deals_public():
-    """Live campaigns + the empty-state copy + the fallback shelf."""
+    """Active catalogue bulk/percentage discounts for the public Deals page."""
     try:
         payload = deals_mod.public_payload(_deals_public_products())
     except Exception as exc:
         print(f"[deals] public payload failed: {exc}")
         payload = {"ok": False, "activeCount": 0, "campaigns": [],
-                   "empty": {"title": "Gift a little joy",
+                   "empty": {"title": "No active discounts",
                              "message": deals_mod.EMPTY_COPY,
                              "ctaLabel": "Browse All Products",
                              "ctaHref": "shop.html"},
-                   "fallback": {"bulk": [], "gifts": []},
-                   "presets": {"types": [], "occasions": [],
-                               "countdownModes": []}}
+                   "bulk": {"heading": "Bulk Discounts", "autoCount": 0, "items": []}}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     etag = 'W/"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:28] + '"'
     return _etag_response(body, etag, sec.NO_STORE)
@@ -1046,7 +1043,7 @@ def admin_deals_save():
         return jsonify(ok=False,
                        error="The campaign could not be saved. Please try again."), 503
     return jsonify(ok=True, campaign=saved,
-                   message="Campaign saved — it is live on /deals as configured.",
+                   message="Campaign saved.",
                    **{k: v for k, v in deals_mod.admin_payload(
                        _deals_public_products()).items() if k != "ok"})
 
@@ -8163,22 +8160,6 @@ def site_config():
         # bulk discounts).
         promos_on = bool(_growth.get("promosEnabled", 1))
         site["promosEnabled"] = promos_on
-        # Seasonal décor preset (Admin -> Marketing -> Seasonal storefront
-        # décor). The storefront paints pine/bell/snow ONLY while this says
-        # "christmas_new_year"; switching it to "off" strips every piece on
-        # the next page load - nothing is baked into the HTML or the CSS.
-        site["seasonalDecor"] = str(_growth.get("seasonalDecor") or "off")
-        # The Season Preset Vault: the custom dressing plus the catalogue of
-        # presets, so the storefront can label the trim and the admin can list
-        # the vault without a second request.
-        _custom = _growth.get("seasonalCustom")
-        site["seasonalCustom"] = _custom if isinstance(_custom, dict) else {}
-        try:
-            import growth as _g
-            site["seasonPresets"] = [{"id": sid, "label": label}
-                                     for sid, label in _g.SEASONAL_LABELS.items()]
-        except Exception:
-            site["seasonPresets"] = []
         # Global / store-wide BULK TIERS ARE GONE (owner directive
         # 2026-12-10): a product is discounted for quantity ONLY from its own
         # bulkQty + bulkPercent. The key is still served as an empty list so

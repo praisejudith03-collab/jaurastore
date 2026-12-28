@@ -126,6 +126,39 @@ const offlineFixture = (id, name) => ({
     !ids.has("jau-stock-a") && !ids.has("jau-mtot3318"));
 }
 
+// Legacy category ids stay folded even when a malformed local override forces
+// the bundled/offline fallback rather than the normal live-row pipeline.
+{
+  const served = [
+    { ...offlineFixture("legacy-skincare", "Legacy skincare"), category: "skincare", online: true },
+    { ...offlineFixture("legacy-nails", "Legacy nails"), category: "nails", online: true },
+    { ...offlineFixture("legacy-packaging", "Legacy packaging"), category: "packaging", online: true },
+  ];
+  const { JA, storage } = makeSandbox(served);
+  await JA.reloadCatalog();
+  check("legacy product categories fold on the live path",
+    JA.products().every((p) => !["skincare", "nails", "packaging"].includes(p.category)));
+  check("legacy category URLs resolve to their canonical products",
+    JA.searchProducts("", "skincare").length === 2
+      && JA.searchProducts("", "nails").length === 2
+      && JA.searchProducts("", "packaging").length === 1);
+  storage.set("jaura_categories", JSON.stringify([
+    { id: "skincare", name: "Soins & beauté", nameFr: "Beauté & soins" },
+    { id: "packaging", name: "Coffrets & emballage", nameFr: "Coffrets & emballage" },
+  ]));
+  check("legacy cached category rows keep their live labels after folding",
+    JA.categories().map((c) => c.id).join(",") === "beauty,gift-set"
+      && JA.categoryName("skincare") === "Soins & beauté"
+      && JA.categoryName("beauty") === "Soins & beauté"
+      && JA.categoryName("packaging") === "Coffrets & emballage",
+    JA.categories().map((c) => `${c.id}:${JA.categoryName(c.id)}`).join(" | "));
+  storage.set("jaura_custom_products", "{}");
+  const fallback = JA.products();
+  check("the offline fallback folds legacy categories too",
+    fallback.length === 3 && fallback.every((p) => !["skincare", "nails", "packaging"].includes(p.category)),
+    fallback.map((p) => p.category).join(","));
+}
+
 // An open page must repaint for field-only updates and an empty live result.
 {
   const served = [{ id: "live-one", name: "Live item", category: "beauty",

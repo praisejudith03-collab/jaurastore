@@ -604,7 +604,8 @@ def test_first_paint_markup_ships_with_the_html():
     for name in ("index.html", "shop.html"):
         html = _read(name)
         style = html.index("<style>")
-        fetch = html.index("__JA_CATALOG_FETCH__")
+        fetch = html.index('data-early-catalog="1"')
+        assert "js/boot.js" in html, f"{name}: no external early bootstrap"
         sheet = html.index("css/style.css")
         assert style < sheet, f"{name}: the critical CSS must come first"
         assert fetch < sheet, f"{name}: the early catalogue fetch must come first"
@@ -614,6 +615,7 @@ def test_first_paint_markup_ships_with_the_html():
             f"{name}: the shimmer ignores reduced motion"
     store = _read("js", "store.js")
     assert "__JA_CATALOG_FETCH__" in store, "store.js ignores the early fetch"
+    assert "__JA_CATALOG_FETCH__" in _read("js", "boot.js"), "the external bootstrap must start the early fetch"
 
 
 def test_shell_first_boot_paints_chrome_before_the_data_roundtrip():

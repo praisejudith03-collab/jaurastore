@@ -576,9 +576,9 @@ def test_admin_pages_always_fall_back_to_the_branded_placeholder():
     admin = (ROOT / "js" / "admin.js").read_text()
     # The catalogue grid card is the one that used to show a broken-image icon.
     assert 'class="adx-card-pic"><img src="${JA.asset(p.image || "images/products/_placeholder.jpg")}"' in admin
-    assert 'onerror="fallbackImg(event)"' in admin
+    assert 'data-fallback-img' in admin
     # Supplier alert cards and the marketing picker do too.
-    assert "supplierAlertCardHTML" in admin and "onerror=\"fallbackImg(event)\"" in admin
+    assert "supplierAlertCardHTML" in admin and "data-fallback-img" in admin
     assert (ROOT / "images" / "products" / "_placeholder.jpg").is_file()
     assert (ROOT / "images" / "products" / "_placeholder.400w.webp").is_file()
     store = (ROOT / "js" / "store.js").read_text()

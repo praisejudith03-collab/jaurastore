@@ -159,7 +159,7 @@ clearToasts();
 const over = await call('JA.addToCart("p-five", 1)');
 check("one more than the shelf is refused", over === false);
 check("the shopper is told exactly what is left",
-  toastText() === "Only 0 items remaining in stock", toastText());
+  toastText() === "The requested quantity is not available", toastText());
 check("the cart was not changed by the refusal", call('JA.cartQtyFor("p-five")') === 5);
 check("a cart sitting exactly on the cap is not flagged",
   call('JA.stockProblems().length') === 0);
@@ -170,7 +170,7 @@ check("a cart holding more than the shelf is reported",
   call('JA.stockProblems().length') === 1,
   JSON.stringify(call('JA.stockProblems()')));
 check("the over-filled line is told what is really available",
-  call('JA.stockProblems()[0].available') === 5 && call('JA.stockProblemLine()') === "Only 5 items remaining in stock",
+  call('JA.stockProblems()[0].available') === 5 && call('JA.stockProblemLine()') === "The requested quantity is not available",
   call('JA.stockProblemLine()'));
 storage.delete("jaura_cart");
 
@@ -181,7 +181,7 @@ clearToasts();
 const oneOver = await call('JA.addToCart("p-ten", 11)');
 check("an 11th unit on a 10-unit shelf is refused", oneOver === false);
 check("the refusal names the exact remaining count",
-  toastText() === "Only 10 items remaining in stock", toastText());
+  toastText() === "The requested quantity is not available", toastText());
 check("nothing was added", call('JA.cartQtyFor("p-ten")') === 0);
 
 const tenOk = await call('JA.addToCart("p-ten", 10)');
@@ -192,7 +192,7 @@ clearToasts();
 const grew = await call('JA.setQty("p-ten", "", 11)');
 check("raising a line above the shelf count is refused", grew === false);
 check("the line keeps its previous quantity", call('JA.cartQtyFor("p-ten")') === 10);
-check("the message names the cap", toastText() === "Only 10 items remaining in stock", toastText());
+check("the message names the cap", toastText() === "The requested quantity is not available", toastText());
 const shrankOk = await call('JA.setQty("p-ten", "", 3)');
 check("lowering a line is always allowed", shrankOk === true && call('JA.cartQtyFor("p-ten")') === 3);
 const backUp = await call('JA.setQty("p-ten", "", 10)');
@@ -202,11 +202,11 @@ check("coming back up to the cap is allowed", backUp === true && call('JA.cartQt
 vm.runInContext('JA.clearCart()', sandbox);
 vm.runInContext('localStorage.removeItem("jaura_cart")', sandbox);
 clearToasts();
-serverError = { ok: false, code: "insufficient_stock", error: "Only 2 items remaining in stock" };
+serverError = { ok: false, code: "insufficient_stock", error: "The requested quantity is not available" };
 const raced = await call('JA.addToCart("p-five", 3)');
 check("a server-side shortage refuses the add", raced === false);
 check("the server's own message reaches the shopper",
-  toastText() === "Only 2 items remaining in stock", toastText());
+  toastText() === "The requested quantity is not available", toastText());
 check("no cart line survives the refusal", call('JA.cartQtyFor("p-five")') === 0);
 serverError = null;
 
@@ -217,9 +217,10 @@ check("a sold-out product cannot be added", soldOut === false);
 check("sold out says so plainly", toastText() === "Out of Stock", toastText());
 
 const src = storeSrc;
-check("the refusal string is the literal the server also uses",
-  src.includes("`Only ${remaining} items remaining in stock`")
-  && src.includes('return "Out of Stock";'));
+check("customer stock copy is numberless",
+  !src.includes("`Only ${remaining} items remaining in stock`")
+  && src.includes('cart.quantityUnavailable')
+  && src.includes('function stockLimitMessage()'));
 
 if (errors.length) {
   console.error("unhandled rejection in the shipped code: " + errors.join(" | "));

@@ -196,8 +196,8 @@ def test_stale_locale_storage_is_migrated_away():
 
 def test_i18n_carries_the_hero_greeting_and_verbatim_headline():
     src = _read(os.path.join("js", "i18n.js"))
-    assert '"home.kicker": "Welcome to Jaura Store"' in src
-    assert '"home.kicker": "Bienvenue chez Jaura Store"' in src
+    assert '"home.kicker": "Welcome to Jaura Store."' in src
+    assert '"home.kicker": "Bienvenue chez Jaura Store."' in src
     assert '"home.heroLine": "Experience effortless elegance and curated essentials"' in src, (
         "the main hero headline must stay verbatim")
 
