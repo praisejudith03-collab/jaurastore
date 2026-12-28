@@ -2327,3 +2327,260 @@ body:not([data-page="admin"]):not([data-page="accounting"]) .home-hero-slim {
   background: transparent !important;
   background-image: none !important;
 }
+
+/* ================================================================
+   Final Refresh — welcome slide-in, 3 silk ribbons, butterfly,
+   deck-shaped bestseller stack (IMG_9749 shape + IMG_9772 layout),
+   and /shop auto-scrolling rounded category pills (IMG_9770).
+   ================================================================ */
+
+/* 1. Homepage welcome: slide in TOGETHER left -> right, 0.9s ease-out */
+@keyframes ja-welcome-together {
+  from { opacity: 0; transform: translate3d(-28px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+body[data-page="home"] .hang-plate .kicker,
+body[data-page="home"] .hang-plate h1,
+body[data-page="home"] .hang-plate .hero-lede,
+body[data-page="home"] .home-hero-static__cta {
+  animation: ja-welcome-together 0.9s ease-out 0s 1 both !important;
+}
+
+/* 2. Three wide, soft, silk-like ribbons (peach 25s, terracotta 35s, light gold 45s) */
+.ja-waves {
+  position: fixed !important;
+  inset: -4vh -12vw !important;
+  z-index: 0 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+  opacity: 1 !important;
+}
+.ja-waves svg.ja-wave-a,
+.ja-waves svg.ja-wave-b,
+.ja-waves svg.ja-wave-c {
+  position: absolute !important;
+  left: 0 !important;
+  width: 240% !important;
+  height: clamp(220px, 34vh, 360px) !important;
+  will-change: transform !important;
+}
+.ja-waves .ja-wave-a { animation: ja-wave-drift 25s linear infinite !important; }
+.ja-waves .ja-wave-b { animation: ja-wave-drift-rev 35s linear infinite !important; }
+.ja-waves .ja-wave-c { animation: ja-wave-drift 45s linear infinite !important; }
+
+/* 3. Two small matching butterflies inside the fixed background layer (never blocks taps) */
+.ja-butterfly {
+  position: fixed !important;
+  left: 68% !important;
+  top: 26% !important;
+  width: 38px !important;
+  height: 30px !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+  opacity: 0.72 !important;
+  will-change: transform !important;
+  animation: ja-butterfly-float 9s ease-in-out infinite !important;
+}
+.ja-butterfly--two {
+  left: 10% !important;
+  top: 58% !important;
+  width: 32px !important;
+  height: 25px !important;
+  opacity: 0.62 !important;
+  animation: ja-butterfly-float-alt 12.5s ease-in-out -3.5s infinite !important;
+}
+.ja-butterfly svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.ja-butterfly .ja-wing { transform-origin: 32px 25px; will-change: transform; }
+.ja-butterfly .ja-wing--l { animation: ja-wing-flap-l 0.9s ease-in-out infinite !important; }
+.ja-butterfly .ja-wing--r { animation: ja-wing-flap-r 0.9s ease-in-out infinite !important; }
+.ja-butterfly--two .ja-wing--l { animation: ja-wing-flap-l 1.15s ease-in-out -0.4s infinite !important; }
+.ja-butterfly--two .ja-wing--r { animation: ja-wing-flap-r 1.15s ease-in-out -0.4s infinite !important; }
+@keyframes ja-butterfly-float {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-6deg); }
+  25% { transform: translate3d(-16px, -18px, 0) rotate(5deg); }
+  50% { transform: translate3d(10px, -28px, 0) rotate(-4deg); }
+  75% { transform: translate3d(-8px, -10px, 0) rotate(6deg); }
+}
+@keyframes ja-butterfly-float-alt {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(7deg); }
+  30% { transform: translate3d(14px, -14px, 0) rotate(-5deg); }
+  60% { transform: translate3d(-6px, -22px, 0) rotate(4deg); }
+  85% { transform: translate3d(10px, -6px, 0) rotate(-4deg); }
+}
+@keyframes ja-wing-flap-l {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(0.45); }
+}
+@keyframes ja-wing-flap-r {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(0.45); }
+}
+
+/* 4. Bestseller stack (homepage only):
+      Shape from IMG_9749 (cards behind peek out at the TOP with slight offset),
+      Content layout from IMG_9772 (terracotta card + gold border, full white-framed
+      image on top, kicker/title/price/wide cream ADD TO CART pill below). */
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .best-stack {
+  width: min(350px, 90vw) !important;
+  height: clamp(440px, 118vw, 500px) !important;
+  margin: 28px auto 14px !important;
+  perspective: none !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card {
+  border-radius: 26px !important;
+  background: #7A381F !important;
+  border: 1.5px solid #D4AF6A !important;
+  box-shadow: 0 18px 34px rgba(74, 34, 18, 0.24) !important;
+  transition: transform 0.55s cubic-bezier(0.22, 0.8, 0.35, 1), opacity 0.45s ease !important;
+  overflow: hidden !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card[data-pos="0"] {
+  transform: translate3d(0, 0, 0) scale(1) !important;
+  opacity: 1 !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card[data-pos="1"] {
+  transform: translate3d(0, -14px, 0) scale(0.93) !important;
+  background: #9E593F !important;
+  opacity: 0.96 !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card[data-pos="2"] {
+  transform: translate3d(0, -26px, 0) scale(0.86) !important;
+  background: #C9B09A !important;
+  opacity: 0.88 !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card[data-pos="3"],
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card[data-pos="4"],
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card[data-pos="5"],
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card[data-pos="9"] {
+  transform: translate3d(0, -32px, 0) scale(0.80) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__inner {
+  display: grid !important;
+  grid-template-columns: 1fr !important;
+  grid-template-rows: 1.45fr auto !important;
+  height: 100% !important;
+  padding: 14px 14px 16px !important;
+  gap: 12px !important;
+  box-sizing: border-box !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo {
+  order: 1 !important;
+  margin: 0 !important;
+  border-radius: 20px !important;
+  background: #FFFFFF !important;
+  overflow: hidden !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo img,
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo picture img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  object-position: center !important;
+  padding: 6px !important;
+  box-sizing: border-box !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy {
+  order: 2 !important;
+  padding: 0 4px !important;
+  gap: 4px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: flex-end !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__kicker {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.14em !important;
+  text-transform: uppercase !important;
+  color: #F4DEC0 !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-body h3,
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy h3 {
+  font-size: clamp(20px, 5.4vw, 24px) !important;
+  line-height: 1.15 !important;
+  margin: 0 !important;
+  color: #FFFFFF !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy .price,
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-body .price {
+  font-size: 20px !important;
+  font-weight: 800 !important;
+  color: #FFFFFF !important;
+  margin: 4px 0 8px !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy .add-mini {
+  width: 100% !important;
+  min-height: 46px !important;
+  border-radius: 999px !important;
+  background: #FFF6E6 !important;
+  color: #5A2814 !important;
+  border: 0 !important;
+  font-size: 14px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+  margin-top: 2px !important;
+}
+
+/* 5. /shop categories: one horizontal row of rounded pills (IMG_9770), auto-scrolling */
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  gap: 10px !important;
+  padding: 12px 4px 16px !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills::-webkit-scrollbar {
+  display: none !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills-track,
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills-dup {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 10px !important;
+  flex: 0 0 auto !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill {
+  flex: 0 0 auto !important;
+  white-space: nowrap !important;
+  background: #FFF8EC !important;
+  border: 1.5px solid #C9A46B !important;
+  border-radius: 999px !important;
+  padding: 10px 20px !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  line-height: 1.1 !important;
+  color: #3E2216 !important;
+  text-decoration: none !important;
+  box-shadow: 0 2px 6px rgba(90, 50, 28, 0.06) !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill.is-on {
+  background: #8C3B22 !important;
+  border-color: #C9A46B !important;
+  color: #FFFFFF !important;
+  font-weight: 800 !important;
+}
+
+/* 6. Respect prefers-reduced-motion everywhere */
+@media (prefers-reduced-motion: reduce) {
+  body[data-page="home"] .hang-plate .kicker,
+  body[data-page="home"] .hang-plate h1,
+  body[data-page="home"] .hang-plate .hero-lede,
+  body[data-page="home"] .home-hero-static__cta,
+  .ja-waves svg,
+  .ja-butterfly,
+  .ja-butterfly .ja-wing {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+

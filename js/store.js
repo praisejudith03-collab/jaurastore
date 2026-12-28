@@ -3394,32 +3394,37 @@ const JA = (() => {
     const pageName = (document.body && document.body.dataset.page) || "";
     if (pageName === "admin" || pageName === "accounting") return;
     if (document.querySelector(".ja-waves")) return;
-    // Thin closed ribbons: the lower edge mirrors the upper curve offset by
-    // ~34 units, so each band reads as a silk ribbon, not a filled wash.
-    const ribbonA = "M0,120 C240,52 480,188 720,120 C960,52 1200,188 1440,120 L1440,154 C1200,222 960,86 720,154 C480,222 240,86 0,154 Z";
-    const ribbonB = "M0,170 C220,96 460,240 720,170 C980,100 1220,244 1440,170 L1440,202 C1220,274 980,132 720,202 C460,272 220,128 0,202 Z";
-    const wave = (cls, fill, opacity, top) => {
-      const path = cls.indexOf("ja-wave-b") !== -1 || cls.indexOf("ja-wave-d") !== -1 ? ribbonB : ribbonA;
-      return `<svg class="${cls}" style="top:${top}" viewBox="0 0 1440 320" preserveAspectRatio="none" focusable="false" aria-hidden="true"><path fill="${fill}" fill-opacity="${opacity}" d="${path}"/></svg>`;
+    // Three wide, soft, silk-like ribbons with smooth periodic bezier curves
+    // (same Y and slope at x=0, x=720, x=1440 so translate3d(-50%) loops seamlessly).
+    const ribbonA = "M0,130 C180,40 360,220 720,130 C1080,40 1260,220 1440,130 L1440,260 C1260,350 1080,170 720,260 C360,350 180,170 0,260 Z";
+    const ribbonB = "M0,160 C240,55 480,265 720,160 C960,55 1200,265 1440,160 L1440,305 C1200,410 960,200 720,305 C480,410 240,200 0,305 Z";
+    const ribbonC = "M0,145 C200,245 520,45 720,145 C920,245 1240,45 1440,145 L1440,280 C1240,180 920,380 720,280 C520,180 200,380 0,280 Z";
+    const wave = (cls, fill, opacity, top, path) => {
+      const unit = `<path fill="${fill}" fill-opacity="${opacity}" d="${path}"/>`;
+      return `<svg class="${cls}" style="top:${top}" viewBox="0 0 2880 420" preserveAspectRatio="none" focusable="false" aria-hidden="true">${unit}<g transform="translate(1440,0)">${unit}</g></svg>`;
     };
+    const butterflySvg = `<svg viewBox="0 0 64 48" focusable="false" aria-hidden="true">
+      <g class="ja-wing ja-wing--l">
+        <path fill="#C97C5D" fill-opacity="0.72" d="M31,24 C24,6 6,2 4,16 C2,26 14,30 31,25 Z"/>
+        <path fill="#E3B97E" fill-opacity="0.68" d="M31,26 C18,28 8,36 14,44 C20,49 28,39 31,27 Z"/>
+      </g>
+      <g class="ja-wing ja-wing--r">
+        <path fill="#C97C5D" fill-opacity="0.72" d="M33,24 C40,6 58,2 60,16 C62,26 50,30 33,25 Z"/>
+        <path fill="#E3B97E" fill-opacity="0.68" d="M33,26 C46,28 56,36 50,44 C44,49 36,39 33,27 Z"/>
+      </g>
+      <ellipse cx="32" cy="25" rx="1.6" ry="8" fill="#5A3A26" fill-opacity="0.75"/>
+    </svg>`;
+    const butterfly = `<div class="ja-butterfly ja-butterfly--one" aria-hidden="true">${butterflySvg}</div><div class="ja-butterfly ja-butterfly--two" aria-hidden="true">${butterflySvg}</div>`;
     const el = document.createElement("div");
     el.className = "ja-waves";
     el.setAttribute("aria-hidden", "true");
-    // Three ribbon clusters, mirroring the reference artwork: a soft group
-    // at the top of the viewport, one across the middle and one at the foot.
-    // Alternating drift directions/durations keep the sheet alive without
-    // any single ribbon marching in step with another.
+    // Exactly three wide silk ribbons: peach (25s), terracotta (35s), light gold (45s),
+    // each between 10-20% opacity on cream.
     el.innerHTML =
-      wave("ja-wave-a", "#E9C9A0", "0.55", "-3%") +
-      wave("ja-wave-b", "#DDA87C", "0.42", "1%") +
-      wave("ja-wave-c", "#F0D7B4", "0.60", "5%") +
-      wave("ja-wave-d", "#CE9A72", "0.34", "9%") +
-      wave("ja-wave-b", "#E9C9A0", "0.50", "40%") +
-      wave("ja-wave-a", "#DDA87C", "0.38", "45%") +
-      wave("ja-wave-c", "#CE9A72", "0.28", "50%") +
-      wave("ja-wave-d", "#E9C9A0", "0.46", "78%") +
-      wave("ja-wave-b", "#DDA87C", "0.36", "83%") +
-      wave("ja-wave-a", "#CE9A72", "0.30", "88%");
+      wave("ja-wave-a", "#EBB59A", "0.18", "2%", ribbonA) +
+      wave("ja-wave-b", "#B85D3B", "0.13", "36%", ribbonB) +
+      wave("ja-wave-c", "#DFBA78", "0.16", "68%", ribbonC) +
+      butterfly;
     (document.body || document.documentElement).insertBefore(el, (document.body || document.documentElement).firstChild);
   }
 
@@ -3614,8 +3619,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=280";
-        const FLYER = "images/brand/logo-emblem.png?v=280";
+        const LOGO = "images/brand/logo-emblem.png?v=282";
+        const FLYER = "images/brand/logo-emblem.png?v=282";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3629,7 +3634,7 @@ const JA = (() => {
       // The storefront header uses the committed, legible emblem at every
       // breakpoint. Do not let a stale custom-logo value change that asset.
       document.querySelectorAll('header [data-brand-fixed]').forEach((img) => {
-        const fallback = "images/brand/logo-emblem.png?v=280";
+        const fallback = "images/brand/logo-emblem.png?v=282";
         if (!String(img.getAttribute("src") || "").includes("logo-emblem.png")) img.src = fallback;
       });
       if (site.shopBannerUrl) {
@@ -3842,7 +3847,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=280" srcset="images/brand/logo-emblem.png?v=280 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
+          <img src="images/brand/logo-emblem.png?v=282" srcset="images/brand/logo-emblem.png?v=282 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -4142,7 +4147,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=280" srcset="images/brand/logo-emblem.png?v=280 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=282" srcset="images/brand/logo-emblem.png?v=282 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
           <p class="foot-waybill">${tx("footer.waybill")}</p>
         </div>
@@ -4274,7 +4279,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=280", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=282", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4308,7 +4313,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=280";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=282";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4367,7 +4372,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=280");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=282");
     document.title = title;
     [
       ["name", "description", description],
