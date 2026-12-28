@@ -4,6 +4,12 @@ Campaign storage and admin countdown helpers remain available for existing
 owner workflows. The public ``/deals`` payload is deliberately limited to
 active catalogue bulk/percentage offers; seasonal decoration and season-linked
 campaigns are retired.
+
+Future campaign kinds (combo, BOGO, site-wide, flash sale/countdown) are
+first-class in the Admin/data model - see ``CAMPAIGN_CAPABILITIES`` and
+``PUBLIC_CAMPAIGN_TYPES`` - but none of them is public Deals content until
+the owner deliberately promotes the kind. Configuring a campaign therefore
+never adds an unrequested promo to the live storefront.
 """
 from __future__ import annotations
 
@@ -25,12 +31,62 @@ STORE_TZ = datetime.timezone(datetime.timedelta(hours=1))
 CAMPAIGN_TYPES = {
     "flash_sale": "Flash Sale",
     "midnight_sale": "Midnight Sale",
+    "site_wide": "Site-Wide Discount",
     "combo": "Combo Deals",
     "price_reduction": "Price Reduction / Tiered Bulk",
     "bogo": "Buy One, Get One",
     "coupon": "Discount Coupon",
     "custom": "Custom Typed Promo",
 }
+
+# ---------------------------------------------------------------------------
+# Future-campaign extensibility contract (no new live promos)
+# ---------------------------------------------------------------------------
+# Every campaign kind the owner may configure later already has a declared
+# capability shape here, so Admin, the storefront and checkout can grow into
+# combo sales, BOGO, site-wide discounts and flash-sale countdowns WITHOUT a
+# data-model change. ``countdownAllowed`` is DERIVED from COUNTDOWN_TYPES
+# below (single source of truth, never duplicated by hand).
+#
+# Crucially, extensibility is not exposure: PUBLIC_CAMPAIGN_TYPES is empty,
+# so ``public_payload`` serves ONLY the live catalogue bulk scan today and
+# every campaign - live or draft - stays in the owner payload. Promoting a
+# kind to the storefront later is the deliberate act of adding it to that
+# one frozenset (plus its checkout/display pricing), never a side effect
+# of merely saving a campaign in Admin.
+CAMPAIGN_CAPABILITIES = {
+    # kind: (scope, requires_products, requires_code, second_item_percent, tiers)
+    "flash_sale": ("store", False, False, False, False),
+    "midnight_sale": ("products-or-store", False, False, False, False),
+    "site_wide": ("store", False, False, False, False),
+    "combo": ("products", True, False, False, False),
+    "price_reduction": ("products", False, False, False, True),
+    "bogo": ("products", False, False, True, False),
+    "coupon": ("code", False, True, False, False),
+    "custom": ("products", False, False, False, False),
+}
+
+PUBLIC_CAMPAIGN_TYPES = frozenset()
+
+
+def campaign_capabilities(kind):
+    """The declarative capability shape for one campaign kind.
+
+    Unknown/custom kinds get the permissive default (product-scoped, no
+    code, no second-item rule) rather than raising: the owner may always
+    invent a new promo wording, and it must save as ``custom``.
+    """
+    key = str(kind or "custom").strip().lower()
+    scope, products, code, second, tiers = CAMPAIGN_CAPABILITIES.get(
+        key, CAMPAIGN_CAPABILITIES["custom"])
+    return {
+        "scope": scope,
+        "countdownAllowed": key in COUNTDOWN_TYPES,
+        "requiresProducts": bool(products),
+        "requiresCode": bool(code),
+        "secondItemPercent": bool(second),
+        "tiersAllowed": bool(tiers),
+    }
 
 # One-tap presets. The admin may always type any other occasion, which is
 # stored verbatim as the campaign's ``occasion``.
@@ -252,6 +308,10 @@ def normalize_campaign(raw, existing=None):
         "subtitle": _text(data.get("subtitle"), 140),
         "occasion": _text(data.get("occasion"), 80),
         "type": kind,
+        # Derived, never taken from the request: the capability shape is a
+        # property of the KIND (see CAMPAIGN_CAPABILITIES), so a posted
+        # "capabilities" object can never widen what a campaign may do.
+        "capabilities": campaign_capabilities(kind),
         "customType": _text(data.get("customType"), 80) if kind == "custom" else "",
         "badge": _text(data.get("badge"), 40),
         "description": _text(data.get("description"), 600),
@@ -662,8 +722,13 @@ def public_payload(products=None, now=None):
         "ok": True,
         "activeCount": len(bulk_rows),
         # Compatibility field for older consumers; campaigns are not public
-        # Deals content after the storefront narrowing.
+        # Deals content after the storefront narrowing. The kind list is
+        # part of the contract too: it stays empty until the owner
+        # deliberately promotes a configured kind (PUBLIC_CAMPAIGN_TYPES),
+        # so saving a combo/BOGO/site-wide/flash campaign in Admin can
+        # never put an unrequested promo on the live storefront.
         "campaigns": [],
+        "publicCampaignTypes": sorted(PUBLIC_CAMPAIGN_TYPES),
         "empty": {
             "title": "No active discounts",
             "message": EMPTY_COPY,
@@ -690,7 +755,9 @@ def admin_payload(products=None):
         "ok": True,
         "campaigns": rows,
         "presets": {
-            "types": [{"id": k, "label": v} for k, v in CAMPAIGN_TYPES.items()],
+            "types": [{"id": k, "label": v,
+                       "capabilities": campaign_capabilities(k)}
+                      for k, v in CAMPAIGN_TYPES.items()],
             "occasions": list(OCCASION_PRESETS),
             "countdownModes": list(COUNTDOWN_MODES),
             "countdownTypes": list(COUNTDOWN_TYPES),

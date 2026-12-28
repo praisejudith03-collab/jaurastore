@@ -10,7 +10,8 @@
  *              not), every variant pill carries a swatch dot, sold-out
  *              variants are struck and aria-disabled, and the category is a
  *              link to the shop filtered by that category;
- *   SHOP     - the plain welcome plaque remains without seasonal artwork.
+ *   SHOP     - no welcome plaque/banner at all (removed 2026-12-28); the
+ *              category links render as one wrapping, non-scrolling set.
  *
  * Exit codes: 0 clean, 1 a contract broke, 3 jsdom missing (the pytest
  * wrapper skips locally and FAILS in CI, which installs jsdom).
@@ -177,16 +178,20 @@ function check(name, ok, detail) {
   dom.window.close();
 }
 
-/* ------------------------------------------- the plain shop welcome plaque */
+/* ------------------------------------------- no shop welcome plaque at all */
 {
   const dom = await boot("shop.html");
   const doc = dom.window.document;
   const plaque = doc.querySelector("[data-shop-greeting]");
-  check("shop: the plain welcome plaque remains", !!plaque);
-  check("shop: it reads Welcome to Jaura Store.",
-    /Welcome to Jaura Store\./.test((doc.querySelector(".shop-greeting__text") || {}).textContent || ""));
+  check("shop: no welcome plaque is rendered above the hero", !plaque);
+  check("shop: no greeting text hangs over the shop banner",
+    !/Welcome to Jaura Store\./.test((doc.querySelector(".shop-banner") || {}).textContent || ""));
   check("shop: no chains, seasonal ribbon, bell, or snow are rendered",
     doc.querySelectorAll(".shop-greeting__chain, .shop-greeting__silk, .shop-greeting__bell, .shop-greeting__snow").length === 0);
+  const pills = doc.querySelectorAll("[data-filters] .cat-pill");
+  check("shop: every category renders as a visible link (no hidden strip)",
+    pills.length > 1 && [...pills].every((a) => a.getAttribute("href")),
+    pills.length + " category links");
   check("shop: no seasonal class is added", !doc.documentElement.classList.contains("has-season"));
   const cards = doc.querySelectorAll("[data-shop-grid] .card");
   const linked = doc.querySelectorAll("[data-shop-grid] .card-media[href*='/products/']");

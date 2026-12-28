@@ -109,6 +109,7 @@ const JA = (() => {
     "badge.sale": "Sale",
     "badge.new": "New",
     "badge.bestseller": "Bestseller",
+    "home.bestSellers": "Best Sellers",
     "cart.empty": "Your cart is empty.",
     "lang.group": "Language",
     "footer.client": "Client Relations",
@@ -2124,20 +2125,57 @@ const JA = (() => {
     saveCart([]);
   }
   function cartCount() { return cart().reduce((n, i) => n + i.qty, 0); }
-  function wish() { return read(KEYS.wish, []); }
-  function isWished(id) { return wish().includes(id); }
+  /** Persisted wishlist ids, sanitized before anyone counts them.
+   *
+   *  A previous build could leave anything in localStorage (a bare string,
+   *  a number, duplicates, empty entries) and every reader trusted it raw:
+   *  `[].length`-style counting then showed a phantom "1" in the dock for a
+   *  shopper whose wishlist page was perfectly empty. Only a deduplicated
+   *  list of non-empty string ids is ever handed back, so the stored shape
+   *  can never inflate the count. */
+  function wish() {
+    const raw = read(KEYS.wish, []);
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    raw.forEach((entry) => {
+      const id = String(entry == null ? "" : entry).trim();
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      out.push(id);
+    });
+    return out;
+  }
+  function isWished(id) { return wish().includes(String(id == null ? "" : id).trim()); }
   function toggleWish(id) {
     if (!id) return;
+    const key = String(id).trim();
+    if (!key) return;
     const w = wish();
-    const i = w.indexOf(id);
+    const i = w.indexOf(key);
     if (i >= 0) w.splice(i, 1);
-    else w.unshift(id);
+    else w.unshift(key);
     write(KEYS.wish, w);
     document.dispatchEvent(new CustomEvent("ja:wish"));
     toast(i >= 0 ? tx("toast.unwish") : tx("toast.wish"));
   }
   function wishDetailed() {
     return wish().map((id) => product(id)).filter(Boolean);
+  }
+  /** The ONLY number the wishlist badge may show.
+   *
+   *  It is the catalogue-verified wishlist - the same rows the wishlist
+   *  page renders - so an id whose product was deleted or unpublished can
+   *  never reappear as a phantom "1" over an empty page. Before the
+   *  catalogue has landed (products() empty) the sanitized persisted list
+   *  is the honest count; refreshChrome() re-runs on ja:catalog, so the
+   *  badge corrects itself the moment the verified rows arrive. Empty
+   *  persisted state is always exactly 0. */
+  function wishCount() {
+    let known = [];
+    try { known = products(); } catch (e) { known = []; }
+    if (known && known.length) return wishDetailed().length;
+    return wish().length;
   }
   function cartDetailed(cur) {
     const forcedCur = arguments.length && (cur === "NGN" || cur === "CFA") ? cur : "";
@@ -3229,23 +3267,45 @@ const JA = (() => {
    *  A fixed, GPU-composited layer (transform-only animation) rather than a
    *  background-position animation on <body>: it never repaints the document,
    *  it is clipped by html/body { overflow-x: clip } so it can never add a
-   *  horizontal scrollbar, and it is removed entirely for a shopper who asked
-   *  for reduced motion. */
+   *  horizontal scrollbar, and because it is FIXED it is present at every
+   *  scroll depth on every storefront page (Home, Shop, Deals, PDP, Cart,
+   *  Account, footer) - there is no "past the hero" region with a plain
+   *  white band. The ten thin ribbons are grouped in three clusters
+   *  (top / middle / foot of the viewport) after the owner's multi-ribbon
+   *  reference; each ribbon's path repeats every 720 units so the -50%
+   *  drift loops seamlessly. The back-office pages never mount it.
+   *  Shoppers who prefer reduced motion keep the static ribbons (CSS pins
+   *  the animation off) instead of losing the textured ground entirely. */
   function mountWaves() {
+    const pageName = (document.body && document.body.dataset.page) || "";
+    if (pageName === "admin" || pageName === "accounting") return;
     if (document.querySelector(".ja-waves")) return;
+    // Thin closed ribbons: the lower edge mirrors the upper curve offset by
+    // ~34 units, so each band reads as a silk ribbon, not a filled wash.
+    const ribbonA = "M0,120 C240,52 480,188 720,120 C960,52 1200,188 1440,120 L1440,154 C1200,222 960,86 720,154 C480,222 240,86 0,154 Z";
+    const ribbonB = "M0,170 C220,96 460,240 720,170 C980,100 1220,244 1440,170 L1440,202 C1220,274 980,132 720,202 C460,272 220,128 0,202 Z";
     const wave = (cls, fill, opacity, top) => {
-      const path = cls === "ja-wave-b"
-        ? "M0,150 C220,70 420,230 720,150 C1020,70 1220,230 1440,150 L1440,320 L0,320 Z"
-        : "M0,180 C240,90 480,250 720,180 C960,110 1200,250 1440,180 L1440,320 L0,320 Z";
+      const path = cls.indexOf("ja-wave-b") !== -1 || cls.indexOf("ja-wave-d") !== -1 ? ribbonB : ribbonA;
       return `<svg class="${cls}" style="top:${top}" viewBox="0 0 1440 320" preserveAspectRatio="none" focusable="false" aria-hidden="true"><path fill="${fill}" fill-opacity="${opacity}" d="${path}"/></svg>`;
     };
     const el = document.createElement("div");
     el.className = "ja-waves";
     el.setAttribute("aria-hidden", "true");
+    // Three ribbon clusters, mirroring the reference artwork: a soft group
+    // at the top of the viewport, one across the middle and one at the foot.
+    // Alternating drift directions/durations keep the sheet alive without
+    // any single ribbon marching in step with another.
     el.innerHTML =
-      wave("ja-wave-a", "#E7D3B4", "0.75", "-4%") +
-      wave("ja-wave-b", "#DDBE95", "0.55", "42%") +
-      wave("ja-wave-c", "#CE9A72", "0.32", "86%");
+      wave("ja-wave-a", "#E9C9A0", "0.55", "-3%") +
+      wave("ja-wave-b", "#DDA87C", "0.42", "1%") +
+      wave("ja-wave-c", "#F0D7B4", "0.60", "5%") +
+      wave("ja-wave-d", "#CE9A72", "0.34", "9%") +
+      wave("ja-wave-b", "#E9C9A0", "0.50", "40%") +
+      wave("ja-wave-a", "#DDA87C", "0.38", "45%") +
+      wave("ja-wave-c", "#CE9A72", "0.28", "50%") +
+      wave("ja-wave-d", "#E9C9A0", "0.46", "78%") +
+      wave("ja-wave-b", "#DDA87C", "0.36", "83%") +
+      wave("ja-wave-a", "#CE9A72", "0.30", "88%");
     (document.body || document.documentElement).insertBefore(el, (document.body || document.documentElement).firstChild);
   }
 
@@ -3440,8 +3500,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=277";
-        const FLYER = "images/brand/logo-emblem.png?v=277";
+        const LOGO = "images/brand/logo-emblem.png?v=279";
+        const FLYER = "images/brand/logo-emblem.png?v=279";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3455,7 +3515,7 @@ const JA = (() => {
       // The storefront header uses the committed, legible emblem at every
       // breakpoint. Do not let a stale custom-logo value change that asset.
       document.querySelectorAll('header [data-brand-fixed]').forEach((img) => {
-        const fallback = "images/brand/logo-emblem.png?v=277";
+        const fallback = "images/brand/logo-emblem.png?v=279";
         if (!String(img.getAttribute("src") || "").includes("logo-emblem.png")) img.src = fallback;
       });
       if (site.shopBannerUrl) {
@@ -3668,15 +3728,15 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=277" srcset="images/brand/logo-emblem.png?v=277 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
+          <img src="images/brand/logo-emblem.png?v=279" srcset="images/brand/logo-emblem.png?v=279 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>
           </button>
           <a class="icon-btn cart-3d" href="cart.html" data-open-mini data-cart-icon aria-label="${tx("nav.cart")}">
-            <svg viewBox="0 0 24 24"><path d="M6 7h15l-1.5 9h-12z"/><path d="M6 7L5 4H2"/><circle cx="9" cy="20" r="1.3"/><circle cx="18" cy="20" r="1.3"/></svg>
-            <span class="badge-count" data-cart-count>0</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.08-.13.12-.27.12-.42 0-.55-.45-1-1-1H5.21l-.94-2H1zm16 16c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z"/></svg>
+            <span class="badge-count" data-cart-count${cartCount() ? "" : " hidden"}>${cartCount()}</span>
           </a>
         </div>
       </div>
@@ -3968,7 +4028,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=277" srcset="images/brand/logo-emblem.png?v=277 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=279" srcset="images/brand/logo-emblem.png?v=279 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
           <p class="foot-waybill">${tx("footer.waybill")}</p>
         </div>
@@ -4017,7 +4077,7 @@ const JA = (() => {
       <a href="shop.html"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span>${tx("dock.shop")}</span></a>
       <button type="button" data-open-search><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg><span>${tx("dock.search")}</span></button>
       <a href="account.html"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 19c1.2-3.2 3.6-5 7-5s5.8 1.8 7 5"/></svg><span>${tx("dock.account")}</span></a>
-      <a href="wishlist.html"><svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span>${tx("dock.wish")}</span><i class="dock-badge" data-wish-count>0</i></a>
+      <a href="wishlist.html"><svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span>${tx("dock.wish")}</span><i class="dock-badge" data-wish-count${wishCount() ? "" : " hidden"}>${wishCount()}</i></a>
     </nav>
     <div class="search-overlay" data-search>
       <div class="search-box">
@@ -4100,7 +4160,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=277", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=279", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4134,7 +4194,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=277";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=279";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4193,7 +4253,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=277");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=279");
     document.title = title;
     [
       ["name", "description", description],
@@ -4446,6 +4506,9 @@ const JA = (() => {
     const n = cartCount();
     document.querySelectorAll("[data-cart-count]").forEach((el) => {
       el.textContent = n;
+      // No items, no badge: an empty cart reads as a clean cart glyph
+      // (and a "0" bubble can never be mistaken for one real item).
+      el.hidden = n === 0;
       if (_lastCartBadge >= 0 && n !== _lastCartBadge) {
         el.classList.remove("badge-pop");
         void el.offsetWidth;      // restart the keyframe on a back-to-back add
@@ -4453,8 +4516,13 @@ const JA = (() => {
       }
     });
     _lastCartBadge = n;
+    // Wishlist truthfulness: the badge shows wishCount() - the verified,
+    // persisted wishlist - and is HIDDEN at zero rather than rendering a
+    // "0" (or, worse, a stale "1" left over from a deleted product's id).
+    const wishN = wishCount();
     document.querySelectorAll("[data-wish-count]").forEach((el) => {
-      el.textContent = wish().length;
+      el.textContent = wishN;
+      el.hidden = wishN === 0;
     });
     if (document.querySelector("[data-mini].open")) paintMini();
     document.querySelectorAll("[data-cur]").forEach((btn) => {
@@ -4646,6 +4714,10 @@ const JA = (() => {
 
   document.addEventListener("ja:cart", refreshChrome);
   document.addEventListener("ja:wish", refreshChrome);
+  // The catalogue landing is what lets wishCount() verify persisted ids
+  // against live products; without this repaint a stale id counted at
+  // first paint would hang over an empty wishlist forever.
+  document.addEventListener("ja:catalog", refreshChrome);
   document.addEventListener("ja:currency", () => {
     // 1. Repaint IMMEDIATELY from what is already in memory, so the prices
     //    flip the instant the pill is tapped (no spinner, no blank grid).
@@ -4750,7 +4822,7 @@ const JA = (() => {
     referralEnabled, promosEnabled,
     cart, addToCart, setQty, clearCart, cartCount, cartDetailed, cartTotal,
     cartQtyFor, stockFor, stockLeft, stockProblems, stockProblemLine,
-    wish, isWished, toggleWish, wishDetailed, openMini, closeMini,
+    wish, isWished, toggleWish, wishDetailed, wishCount, openMini, closeMini,
     toast, upsertProduct, success, priceOnRequest, removeProduct, importProducts, applyServerProduct, syncPending, retryStrandedProducts, reloadCatalog,
     refreshCatalog, invalidateCatalogCache,
     orders, saveOrder, getOrder, updateOrder, nextOrderId,
