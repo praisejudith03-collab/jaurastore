@@ -8,9 +8,23 @@
       "hidden": false
     },
     {
+      "id": "perfume",
+      "name": "Perfume",
+      "nameFr": "Parfum",
+      "image": "images/categories/beauty.jpg",
+      "hidden": false
+    },
+    {
+      "id": "bags",
+      "name": "Bags",
+      "nameFr": "Sacs",
+      "image": "images/categories/bags.jpg",
+      "hidden": false
+    },
+    {
       "id": "ankara",
       "name": "Ankara ready to wear",
-      "nameFr": "Ankara pr\u00eat-\u00e0-porter",
+      "nameFr": "Ankara prêt-à-porter",
       "image": "images/categories/fashion.jpg",
       "hidden": false
     },
@@ -24,7 +38,7 @@
     {
       "id": "beauty",
       "name": "Beauty",
-      "nameFr": "Beaut\u00e9 & soins",
+      "nameFr": "Beauté & soins",
       "image": "images/categories/beauty.jpg",
       "hidden": false
     },
@@ -38,15 +52,8 @@
     {
       "id": "gadgets",
       "name": "Gadgets / Electronics",
-      "nameFr": "Gadgets / \u00c9lectronique",
+      "nameFr": "Gadgets / Électronique",
       "image": "images/categories/gadgets.jpg",
-      "hidden": false
-    },
-    {
-      "id": "bags",
-      "name": "Bags",
-      "nameFr": "Sacs",
-      "image": "images/categories/bags.jpg",
       "hidden": false
     },
     {
@@ -73,21 +80,14 @@
     {
       "id": "decor",
       "name": "Decor",
-      "nameFr": "D\u00e9coration",
+      "nameFr": "Décoration",
       "image": "images/categories/household.jpg",
-      "hidden": false
-    },
-    {
-      "id": "perfume",
-      "name": "Perfume",
-      "nameFr": "Parfum",
-      "image": "images/categories/beauty.jpg",
       "hidden": false
     },
     {
       "id": "clothing",
       "name": "Clothing",
-      "nameFr": "V\u00eatements",
+      "nameFr": "Vêtements",
       "image": "images/categories/fashion.jpg",
       "hidden": false
     }

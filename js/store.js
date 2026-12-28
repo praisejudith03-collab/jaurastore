@@ -141,7 +141,7 @@ const JA = (() => {
     // I18N has not loaded; in French they come from js/i18n.js.
     "cart.oos": "Out of Stock",
     "cart.quantityUnavailable": "The requested quantity is not available",
-    "cart.verifyFailed": "We couldn't verify current stock. Please try again.",
+    "cart.verifyFailed": "This item is temporarily unavailable. Please try again.",
     "store.paused": "The store is temporarily paused. Please chat with us on WhatsApp.",
   };
 
@@ -1151,19 +1151,27 @@ const JA = (() => {
     return String(value == null ? "" : value);
   }
 
+  // Global storefront category order (owner directive, Round 7): Household
+  // items & kitchen equipment, Perfume and Bags lead - in that exact order -
+  // on EVERY shopper surface; the remaining defaults keep their previous
+  // relative order. "All Products" is the shop's pseudo-category and is
+  // always rendered first by renderShop(). api.py PINNED_CATEGORY_IDS pins
+  // the same three server-side, so the API list, this fallback list, the
+  // cached list and data/categories.json can never disagree.
+  const PINNED_CATEGORY_IDS = ["household", "perfume", "bags"];
   const DEFAULT_CATEGORIES = [
     { id: "household", name: "Household & Kitchen", nameFr: "Maison & cuisine", image: "images/categories/household.jpg", hidden: false },
+    { id: "perfume", name: "Perfume", nameFr: "Parfum", image: "images/categories/beauty.jpg", hidden: false },
+    { id: "bags", name: "Bags", nameFr: "Sacs", image: "images/categories/bags.jpg", hidden: false },
     { id: "ankara", name: "Ankara ready to wear", nameFr: "Ankara prêt-à-porter", image: "images/categories/fashion.jpg", hidden: false },
     { id: "accessories", name: "Accessories", nameFr: "Accessoires", image: "images/categories/gadgets.jpg", hidden: false },
     { id: "beauty", name: "Beauty", nameFr: "Beauté & soins", image: "images/categories/beauty.jpg", hidden: false },
     { id: "shoes", name: "Shoes", nameFr: "Chaussures", image: "images/categories/shoes.jpg", hidden: false },
     { id: "gadgets", name: "Gadgets / Electronics", nameFr: "Gadgets / Électronique", image: "images/categories/gadgets.jpg", hidden: false },
-    { id: "bags", name: "Bags", nameFr: "Sacs", image: "images/categories/bags.jpg", hidden: false },
     { id: "hair-care", name: "Hair care", nameFr: "Soins des cheveux", image: "images/categories/beauty.jpg", hidden: false },
     { id: "gift-set", name: "Gift Sets & Packaging", nameFr: "Coffrets cadeaux & emballage", image: "images/categories/household.jpg", hidden: false },
     { id: "children", name: "Children items", nameFr: "Articles pour enfants", image: "images/categories/fashion.jpg", hidden: false },
     { id: "decor", name: "Decor", nameFr: "Décoration", image: "images/categories/household.jpg", hidden: false },
-    { id: "perfume", name: "Perfume", nameFr: "Parfum", image: "images/categories/beauty.jpg", hidden: false },
   ];
 
   function normalizeCatList(list) {
@@ -1185,18 +1193,44 @@ const JA = (() => {
     });
     return out;
   }
-  function normalizeOrder(cats) {
-    // Explicit order wins; otherwise Household & Kitchen leads the stable list.
-    const order = (c) => c.order != null && c.order !== "" && Number.isFinite(Number(c.order))
-      ? Number(c.order) : (c.id === "household" ? 0 : 1);
-    return [...(cats || [])].sort((a, b) => order(a) - order(b));
+  function normalizeOrder(cats, pinLeaders) {
+    // Storefront (pinLeaders): household, perfume and bags ALWAYS lead in
+    // that order, whatever order values the stored rows carry; every other
+    // category keeps its existing order (explicit `order`, then list
+    // position). Admin desk (no pinning): the stored order is shown exactly
+    // as saved so the owner can reorder it - the public API/storefront pin
+    // the leaders again on the way out (api._ordered_categories).
+    const list = [...(cats || [])];
+    const position = new Map(list.map((c, i) => [c, i]));
+    const explicit = (c) => (c.order != null && c.order !== "" && Number.isFinite(Number(c.order))
+      ? Number(c.order) : null);
+    const rank = (c) => {
+      const own = explicit(c);
+      if (own !== null) return own;
+      // The pre-Round-7 default: Household & Kitchen led the stable list.
+      // On the storefront it is pinned above anyway; in Admin this keeps a
+      // row with no order value in its old seat.
+      return (!pinLeaders && c.id === "household") ? 0 : 1;
+    };
+    return list.sort((a, b) => {
+      if (pinLeaders) {
+        const pa = PINNED_CATEGORY_IDS.indexOf(normalizeCategoryId(a.id));
+        const pb = PINNED_CATEGORY_IDS.indexOf(normalizeCategoryId(b.id));
+        if (pa !== -1 || pb !== -1) {
+          if (pa === -1) return 1;
+          if (pb === -1) return -1;
+          return pa - pb;
+        }
+      }
+      return (rank(a) - rank(b)) || (position.get(a) - position.get(b));
+    });
   }
 
   function categories() {
     const saved = read(KEYS.cats, null);
     const all = Array.isArray(saved) ? normalizeCatList(saved) : DEFAULT_CATEGORIES.map((c) => ({ ...c }));
-    if ((document.body && document.body.dataset.page || "") === "admin") return normalizeOrder(all);
-    return normalizeOrder(all.filter((c) => !c.hidden));
+    if ((document.body && document.body.dataset.page || "") === "admin") return normalizeOrder(all, false);
+    return normalizeOrder(all.filter((c) => !c.hidden), true);
   }
   async function loadServerCategories() {
     // Every page loads the owner's server-side category table (photos
@@ -1644,20 +1678,100 @@ const JA = (() => {
     cartMutationQueue = result.catch(() => {});
     return result;
   }
-  function validateCartOnServer(items, method) {
-    if (!window.JA_NET || typeof window.JA_NET.api !== "function") {
-      return Promise.reject(new Error("We couldn't verify current stock. Please try again."));
+  // The stock probe's failure classes (Round 7). A DEFINITIVE answer is the
+  // server saying no - out_of_stock / insufficient_stock / unknown_product,
+  // or the matching 400/409 - and only those ever refuse the add. Everything
+  // else (a timed-out or dropped request, a 429/5xx, the catalogue-read 503,
+  // a stale CSRF token after a restart) is TRANSIENT: the shopper already
+  // passed the local catalogue gate in addToCart/setQty, so after a retry
+  // the line is kept locally and checkout - which re-validates and reserves
+  // atomically on the server - stays the final word. That is what stops a
+  // valid In Stock item from ever hearing "We couldn't verify current
+  // stock. Please try again." over a cold/slow server, while a truly
+  // out-of-stock item or variant is still blocked, with its own message.
+  function cartValidationIsDefinitive(err) {
+    const data = (err && err.data) || {};
+    if (["out_of_stock", "insufficient_stock", "unknown_product"].includes(String(data.code || ""))) {
+      return true;
     }
+    const status = Number(err && err.status) || 0;
+    return status === 400 || status === 409;
+  }
+  function cartValidationDelay(ms) {
+    return new Promise((resolve) => { setTimeout(resolve, ms); });
+  }
+  // Direct fallback for a page where JA_NET failed to load (a blocked or
+  // truncated bundle): bootstrap the CSRF token the same way net.js does,
+  // then ask /api/cart. Resolves { provisional: true } when even that cannot
+  // reach the server - the caller's local stock gate has already run.
+  async function directCartValidation(lines, method) {
+    if (typeof fetch !== "function") return { ok: true, provisional: true };
+    const signalFor = () => {
+      try {
+        if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+          return AbortSignal.timeout(15000);
+        }
+      } catch (e) { /* fall through to an unbounded request */ }
+      return undefined;
+    };
+    const cfg = await fetch("/api/config", {
+      credentials: "same-origin", cache: "no-store", signal: signalFor(),
+    }).then((r) => r.json()).catch(() => null);
+    const tok = (cfg && cfg.csrf) || "";
+    const res = await fetch("/api/cart", {
+      method: method || "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        ...(tok ? { "X-CSRF-Token": tok } : {}),
+      },
+      body: JSON.stringify({ items: lines, currency: currency() }),
+      signal: signalFor(),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("HTTP " + res.status));
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+    return data || { ok: true };
+  }
+  async function validateCartOnServer(items, method) {
     const lines = (Array.isArray(items) ? items : []).map((item) => ({
       id: String(item && item.id || ""),
       qty: Math.round(Number(item && item.qty) || 0),
       color: String(item && item.color || ""),
     }));
-    return window.JA_NET.api("/api/cart", {
-      method: method || "POST",
-      json: { items: lines, currency: currency() },
-      timeout: 5000,
-    });
+    const send = () => (window.JA_NET && typeof window.JA_NET.api === "function")
+      ? window.JA_NET.api("/api/cart", {
+        method: method || "POST",
+        json: { items: lines, currency: currency() },
+        // 15s, not 5s: the old 5s budget had to cover the CSRF bootstrap
+        // AND the request on a cold dyno, so the first add after an idle
+        // spell timed out and reported a verification failure for a
+        // perfectly in-stock item.
+        timeout: 15000,
+      })
+      : directCartValidation(lines, method || "POST");
+    let refreshedCsrf = false;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await send();
+      } catch (err) {
+        if (cartValidationIsDefinitive(err)) throw err;
+        // A stale cached CSRF token (server restart, rotated secret) reads
+        // as 403: refresh it once and ask again inside the same add instead
+        // of telling the shopper the stock could not be verified.
+        if (Number(err && err.status) === 403 && !refreshedCsrf
+            && window.JA_NET && typeof window.JA_NET.csrf === "function") {
+          refreshedCsrf = true;
+          try { await window.JA_NET.csrf(true); } catch (e) { /* retry anyway */ }
+        }
+        if (attempt < 2) await cartValidationDelay(600 * (attempt + 1));
+      }
+    }
+    return { ok: true, provisional: true };
   }
   function stockLimitMessage() {
     // Never expose an exact remaining-unit count in customer-facing copy.
@@ -3500,8 +3614,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=279";
-        const FLYER = "images/brand/logo-emblem.png?v=279";
+        const LOGO = "images/brand/logo-emblem.png?v=280";
+        const FLYER = "images/brand/logo-emblem.png?v=280";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3515,7 +3629,7 @@ const JA = (() => {
       // The storefront header uses the committed, legible emblem at every
       // breakpoint. Do not let a stale custom-logo value change that asset.
       document.querySelectorAll('header [data-brand-fixed]').forEach((img) => {
-        const fallback = "images/brand/logo-emblem.png?v=279";
+        const fallback = "images/brand/logo-emblem.png?v=280";
         if (!String(img.getAttribute("src") || "").includes("logo-emblem.png")) img.src = fallback;
       });
       if (site.shopBannerUrl) {
@@ -3728,7 +3842,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=279" srcset="images/brand/logo-emblem.png?v=279 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
+          <img src="images/brand/logo-emblem.png?v=280" srcset="images/brand/logo-emblem.png?v=280 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -4028,7 +4142,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=279" srcset="images/brand/logo-emblem.png?v=279 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=280" srcset="images/brand/logo-emblem.png?v=280 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
           <p class="foot-waybill">${tx("footer.waybill")}</p>
         </div>
@@ -4160,7 +4274,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=279", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=280", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4194,7 +4308,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=279";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=280";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4253,7 +4367,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=279");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=280");
     document.title = title;
     [
       ["name", "description", description],
@@ -4813,7 +4927,7 @@ const JA = (() => {
   })();
 
   return {
-    ready, CATEGORIES: [], categories, loadServerCategories, saveCategories, deleteCategory, moveCategoryProducts, settings, saveSettings, setBanner, convBannerHTML,
+    ready, CATEGORIES: [], pinnedCategoryIds: PINNED_CATEGORY_IDS.slice(), categories, loadServerCategories, saveCategories, deleteCategory, moveCategoryProducts, settings, saveSettings, setBanner, convBannerHTML,
     products, product, publicProductSlug, productUrl, searchProducts, normalizeCategoryId, categoryName, displayName,
     displayDescription, displayOptionValue, displayOptionRaw, inFrench,
     homepageFeatured, homepageFeaturedProducts, homepageFeaturedGroups, loadHomepageFeatured, saveHomepageFeatured,

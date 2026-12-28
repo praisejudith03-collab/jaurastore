@@ -4447,8 +4447,11 @@ body[data-page="home"] .just-in-grid .card-media {
 }
 .card-media img,
 .au-shop .card-media img {
-  object-fit: contain !important;
-  padding: 6px !important;
+  /* Round 7: product photos FILL their rounded card window (the later
+     cover layers already assumed this; this contain+padding rule was the
+     one still letterboxing every card). */
+  object-fit: cover !important;
+  padding: 0 !important;
 }
 @media (min-width: 700px) {
   .card-media, .au-shop .card-media { max-height: 320px !important; min-height: 220px !important; }
@@ -4863,8 +4866,13 @@ body[data-page="admin"] .wa-float { display: none !important; }
   display: block !important;
   width: 100% !important;
   height: 100% !important;
-  object-fit: contain !important;
-  padding: 8px !important;
+  /* Round 7: the PDP main photo fills its rounded frame edge-to-edge
+     (cover, no inner padding) - this late legacy rule was overriding the
+     cover layers above it and leaving a white letterbox around every
+     product photo. */
+  object-fit: cover !important;
+  padding: 0 !important;
+  object-position: center !important;
   opacity: 1 !important;
   background: #ffffff;
 }
