@@ -109,7 +109,9 @@ def _load_all():
     if _supabase_enabled():
         try:
             from supabase_store import client
-            result = client().table("delivery_zones").select("*").execute()
+            result = client().table("delivery_zones").select(
+                "id,name,currency,fare_min,fare_max,kind,active,sort_order,note"
+            ).execute()
             rows = getattr(result, "data", None)
             if rows is not None:
                 out = [_row_to_zone(r) for r in rows]

@@ -573,7 +573,6 @@ body .foot-grid h4 {
 }
 body .foot-grid p, body .foot-grid a { font-size: 12.5px; line-height: 1.5; color: var(--ja-ink-soft); }
 body .foot-grid a:hover { color: var(--ja-terra); }
-body .foot-waybill { color: var(--ja-terra-deep) !important; font-weight: 600; }
 body .foot-copy { text-align: center; font-size: 11.5px; color: var(--ja-muted); padding: 14px 16px 10px; }
 /* WhatsApp channel: a clean HORIZONTAL pill, never a vertical strip. */
 body .wa-channel {
