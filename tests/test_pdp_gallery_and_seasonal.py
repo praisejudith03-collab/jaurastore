@@ -70,10 +70,14 @@ def test_swipe_zoom_and_reduced_motion_are_all_wired():
 def test_the_signature_hierarchy_is_the_one_rendered():
     app = _read("js", "app.js")
     for hook in ('class="kicker pdp-cat"', 'class="pdp-detail"', "<h1>", 'data-buy-label',
-                 'data-buy-now', 'class="opt-dot', 'data-q'):
+                 'class="opt-dot', 'data-q'):
         assert hook in app, f"{hook} missing from the PDP"
-    assert '`${t("pdp.add")} — ${priceText}`' in app, (
-        "the primary CTA must read Add to Cart — <live price>")
+    # Round 7 (owner directive): ONE purchase action on the PDP - a single
+    # ADD TO CART with NO price text inside the button (the live price stays
+    # in the price block above), and no "Buy It Now" anywhere.
+    assert "data-buy-now" not in app, "the PDP must not render a Buy It Now button"
+    assert '${t("pdp.add")} —' not in app, "no price text inside the ADD TO CART button"
+    assert 'label.textContent = inStock ? t("pdp.add") : t("pdp.oos");' in app
     # the category label is a real link into the filtered shop
     assert 'href="shop.html?cat=${encodeURIComponent(p.category || "")}"' in app
     # no shuffle icon beside the heart, ever
@@ -81,14 +85,16 @@ def test_the_signature_hierarchy_is_the_one_rendered():
     assert "[data-shuffle]" in css and "display: none" in css
 
 
-def test_the_buy_it_now_button_is_warm_brass_and_not_pink():
+def test_there_is_no_buy_it_now_button_or_styles_anywhere():
+    """Round 7 supersedes the old brass-button pin: the owner removed
+    "BUY IT NOW" outright, so neither the button, its handler, its styles
+    nor its copy keys may ship."""
+    app = _read("js", "app.js")
     css = _read("css", "atelier.css")
-    block = css[css.index(".pdp-buy-now {"):]
-    block = block[:block.index("}")]
-    assert "var(--ja-champagne)" in block, "gold trim"
-    lowered = block.lower()
-    for banned in ("#e91e63", "#ff0", "magenta", "pink", "purple", "#00f"):
-        assert banned not in lowered, f"{banned} must never reach the Buy It Now button"
+    i18n = _read("js", "i18n.js")
+    assert "data-buy-now" not in app and "pdp-buy-now" not in app
+    assert ".pdp-buy-now" not in css
+    assert "pdp.buyNow" not in i18n and "Buy It Now" not in i18n
 
 
 def test_no_sku_is_rendered_on_the_storefront_pdp():

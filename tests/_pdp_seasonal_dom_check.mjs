@@ -4,10 +4,10 @@
  * check proves the BEHAVIOUR on the two pages the owner named on 2026-12-27:
  *
  *   PDP      - ten photos render as ten stacked frames (one visible), the
- *              thumbnail strip matches them one-for-one, the primary action
- *              reads "Add to Cart — <live price>", the brass "Buy It Now"
- *              button exists beside the heart (and the shuffle icon does
- *              not), every variant pill carries a swatch dot, sold-out
+ *              thumbnail strip matches them one-for-one, the single primary
+ *              action reads exactly "Add to Cart" with NO price inside the
+ *              button and no "Buy It Now" button beside the heart (and the
+ *              shuffle icon does not), every variant pill carries a swatch dot, sold-out
  *              variants are struck and aria-disabled, and the category is a
  *              link to the shop filtered by that category;
  *   SHOP     - no welcome plaque/banner at all (removed 2026-12-28); the
@@ -156,9 +156,9 @@ function check(name, ok, detail) {
     q(".pdp-thumb").length + " thumb(s)");
   check("pdp: the open frame runs the Ken Burns drift", q(".pdp-slide.is-on.is-kb").length === 1);
   const label = (doc.querySelector("[data-buy-label]") || {}).textContent || "";
-  check("pdp: the primary CTA carries the live price",
-    /^Add to Cart — /.test(label) && /17,000/.test(label), label);
-  check("pdp: the brass Buy It Now button is present", !!doc.querySelector("[data-buy-now]"));
+  check("pdp: the single ADD TO CART button carries no price text",
+    label.trim() === "Add to Cart", label);
+  check("pdp: there is no Buy It Now button", !doc.querySelector("[data-buy-now]"));
   check("pdp: the heart sits in the action row, not a shuffle",
     !!doc.querySelector(".pdp-actions [data-wish]") && !doc.querySelector("[data-shuffle]"));
   check("pdp: every variant pill carries a swatch dot",

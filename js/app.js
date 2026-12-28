@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=279";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=279";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=280";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=280";
 }
 
 function renderCategories() {
@@ -496,7 +496,25 @@ function shopCategoryIds() {
   };
   try { (JA.categories() || []).forEach((c) => push(c && c.id)); } catch (e) {}
   try { (JA.products() || []).forEach((p) => push(p && p.category)); } catch (e) {}
-  return ids;
+  // Global order (Round 7): household, perfume and bags lead even when a
+  // product carries a category the category table has not caught up with
+  // yet - JA.categories() is already pinned storefront-side, and this keeps
+  // a product-only id from landing at the end of the pill grid. Every other
+  // id keeps its existing (table-first, then first-seen) position. The
+  // "All Products" pill itself is rendered ahead of this list in
+  // renderShop(), so it always leads the grid.
+  const pinned = (JA.pinnedCategoryIds && JA.pinnedCategoryIds.length)
+    ? JA.pinnedCategoryIds : ["household", "perfume", "bags"];
+  return ids
+    .map((id, i) => ({ id, i }))
+    .sort((a, b) => {
+      const pa = pinned.indexOf(a.id);
+      const pb = pinned.indexOf(b.id);
+      const ra = pa === -1 ? pinned.length : pa;
+      const rb = pb === -1 ? pinned.length : pb;
+      return (ra - rb) || (a.i - b.i);
+    })
+    .map((entry) => entry.id);
 }
 
 /** The grid's HTML, one card at a time.
@@ -1150,7 +1168,6 @@ function paintProduct(root, p) {
         <button class="btn pdp-add" data-buy ${stockN <= 0 ? "disabled" : ""}><span data-buy-label>${stockN <= 0 ? t("pdp.oos") : t("pdp.add")}</span></button>
         <button type="button" class="wish-btn pdp-wish ${JA.isWished(p.id) ? "is-on" : ""}" data-wish="${p.id}" aria-label="${t("nav.wishlist")}"><svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button>
       </div>
-      <button type="button" class="btn pdp-buy-now" data-buy-now ${stockN <= 0 ? "disabled" : ""}>${t("pdp.buyNow")}</button>
       <section class="pdp-reviews" id="reviews" data-reviews="${JA.escape(p.id)}">
         <h3>${t("rev.title")}</h3>
         <p class="rev-avg">${reviewSummary(initialReviews)}</p>
@@ -1338,17 +1355,11 @@ function paintProduct(root, p) {
     if (buyBtn) {
       const inStock = avail > 0 && left > 0;
       buyBtn.disabled = !inStock;
-      // "Add to Cart — ₦17,000.00": the price the shopper is about to pay,
-      // read from the live price block (so a variant choice or the store-wide
-      // flash sale updates the button with it).
+      // Round 7: the single ADD TO CART button carries NO price text - the
+      // live price (NGN/CFA, variant and flash-sale aware) stays in the
+      // price block above the actions, where it always was.
       const label = buyBtn.querySelector("[data-buy-label]") || buyBtn;
-      const priceEl = root.querySelector(`[data-price-for="${p.id}"] .now`);
-      const priceText = priceEl ? priceEl.textContent.trim() : "";
-      label.textContent = inStock
-        ? (priceText ? `${t("pdp.add")} — ${priceText}` : t("pdp.add"))
-        : t("pdp.oos");
-      const buyNow = root.querySelector("[data-buy-now]");
-      if (buyNow) buyNow.disabled = !inStock;
+      label.textContent = inStock ? t("pdp.add") : t("pdp.oos");
     }
   };
   window.addEventListener("ja:stock-limit", (event) => {
@@ -1407,9 +1418,9 @@ function paintProduct(root, p) {
   qty?.addEventListener("input", () => updateStockUI(true));
   qty?.addEventListener("change", () => updateStockUI(false));
   updateStockUI();
-  // One add path for both buttons: the same option gate, the same stock
-  // guard, the same note. "Buy It Now" simply takes the shopper straight to
-  // the checkout once the (server-validated) line is in the bag.
+  // The one add path: the option gate, the stock guard and the note. There
+  // is deliberately no second "buy it now" button any more (Round 7) - the
+  // single ADD TO CART button above is the only purchase action on the PDP.
   const addCurrentToCart = () => {
     for (let i = 0; i < opts.length; i += 1) {
       if (!chosen[i]) {
@@ -1428,15 +1439,6 @@ function paintProduct(root, p) {
     return Promise.resolve(result).catch(() => false);
   };
   root.querySelector("[data-buy]")?.addEventListener("click", () => { addCurrentToCart(); });
-  root.querySelector("[data-buy-now]")?.addEventListener("click", (e) => {
-    const btn = e.currentTarget;
-    if (btn && btn.disabled) return;
-    if (btn) btn.disabled = true;
-    addCurrentToCart().then((ok) => {
-      if (ok === false) { if (btn) btn.disabled = false; return; }
-      window.location.href = "checkout.html";
-    });
-  });
   // Tap the photo to inspect it (a second tap, or a swipe, puts it back), and
   // let a mouse drag step the gallery exactly like a finger does.
   const stage = root.querySelector("[data-pdp-stage]");

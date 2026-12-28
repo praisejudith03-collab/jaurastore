@@ -68,14 +68,14 @@ def test_best_stack_outer_dimensions_are_unchanged():
 def test_best_stack_phone_photo_grows_and_copy_compacts():
     round6 = _round6_css()
     # Photo row ~65% / copy row ~35% (was 0.92fr / 1.08fr - copy-heavy).
-    assert "grid-template-rows: 1.3fr 0.7fr !important;" in round6
+    assert "grid-template-rows: 1.45fr 0.55fr !important;" in round6  # Round 7: photo grows again
     # The photo fills its (now taller) window instead of letterboxing.
     assert "object-fit: cover !important;" in round6
     # Compact copy block: smaller title/price/button inside the same card.
     assert "padding: 4px 18px 12px !important;" in round6
     assert "min-height: 34px !important;" in round6
     # Desktop copy padding also slimmed so the photo gains room there too.
-    assert "padding: 16px 6px 16px 20px !important;" in round6
+    assert "padding: 12px 4px 12px 16px !important;" in round6  # Round 7: slimmer copy
 
 
 def test_best_sellers_label_sits_above_the_stack_with_auto_scroll_intact():

@@ -125,12 +125,22 @@ def test_many_categories_french_and_order_survive_redeploy(durable, monkeypatch)
         assert [c['id'] for c in rows[:2]] == ['household', 'perfume']
         assert rows[1]['nameFr'] == 'Parfum'
         assert rows[1]['image'] == 'images/brand/logo.jpg'
-    # Reordering is persisted, not a hard-coded household override.
+    # Round 7 (owner directive) supersedes the old reorder-to-front
+    # contract for the three pinned leaders: household, perfume and bags
+    # ALWAYS lead the shopper list in that order, whatever order values
+    # the stored rows carry. Reordering still persists for every other
+    # category - proved below with cat-0.
     cats[-1]['order'] = 0
     cats[-2]['order'] = 1
     api._save_categories(cats)
     with appmod.create_app().test_client() as shopper:
-        assert shopper.get('/api/categories').json['categories'][0]['id'] == 'perfume'
+        rows = shopper.get('/api/categories').json['categories']
+        assert [c['id'] for c in rows[:2]] == ['household', 'perfume']
+    cats[0]['order'] = -5
+    api._save_categories(cats)
+    with appmod.create_app().test_client() as shopper:
+        rows = shopper.get('/api/categories').json['categories']
+        assert rows[2]['id'] == 'cat-0', "a non-pinned reorder must still persist publicly"
 
 
 def test_metadata_failure_is_not_acknowledged_as_a_saved_order(durable, monkeypatch):
@@ -191,8 +201,10 @@ def test_owner_adds_category_and_shoppers_see_it_immediately(durable, monkeypatc
 def test_category_order_preserves_database_rows_without_inventing_defaults():
     rows = [{'id':'beauty','name':'Beauty'}, {'id':'household','name':'Household items'}]
     initial = api._ordered_categories(rows)
-    assert [c['id'] for c in initial] == ['beauty', 'household']
-    assert initial[1]['name'] == 'Household items'
+    # Round 7: household is a pinned leader, so it leads even with no order
+    # values stored - but no defaults are invented for any other row.
+    assert [c['id'] for c in initial] == ['household', 'beauty']
+    assert initial[0]['name'] == 'Household items'
     rows[0]['order'] = 1
     rows[1]['order'] = 0
     assert api._ordered_categories(rows)[0]['id'] == 'household'

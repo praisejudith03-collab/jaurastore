@@ -217,14 +217,38 @@ CATEGORIES_FILE = _os.environ.get(
     "CATEGORIES_PATH",
     _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "data", "categories.json"))
 
+PINNED_CATEGORY_IDS = ("household", "perfume", "bags")
+
+
 def _ordered_categories(categories):
-    categories = [dict(c) for c in categories]
-    def key(c):
+    """The global storefront category order (owner directive, Round 7).
+
+    ``household`` (Household items & kitchen equipment), then ``perfume``,
+    then ``bags`` ALWAYS lead, in that exact order, whatever ``order``
+    values the stored rows carry - the public list is what the shop grid,
+    the homepage sections, the filters, the menus and every other shopper
+    surface render, so the owner's order cannot drift between surfaces.
+    Every remaining category keeps its existing order (its stored ``order``
+    value, ties broken by the order rows arrived in). The Admin desk keeps
+    showing the stored order for editing (js/store.js ``normalizeOrder``);
+    this pinning lives at the public read, mirrored in js/store.js for the
+    cached/fallback list so both paths agree.
+    """
+    pinned = {cid: index for index, cid in enumerate(PINNED_CATEGORY_IDS)}
+
+    def key(item):
+        index, c = item
+        cid = str(c.get("id") or "").strip()
+        if cid in pinned:
+            return (0, pinned[cid], index)
         try:
-            return int(c["order"])
+            order = int(c["order"])
         except (KeyError, TypeError, ValueError):
-            return 0
-    return sorted(categories, key=key)
+            order = 0
+        return (1, order, index)
+
+    indexed = [(i, dict(c)) for i, c in enumerate(categories or [])]
+    return [c for _i, c in sorted(indexed, key=key)]
 
 
 def _categories_data_uncached():
@@ -993,7 +1017,14 @@ def _deals_public_products():
         return [{k: v for k, v in dict(p or {}).items()
                  if k in ("id", "name", "online", "hidden", "featured", "badge",
                           "bulkQty", "bulkPercent", "variants", "optionsStock",
-                          "option_stock_available")}
+                          "option_stock_available",
+                          # Round 7 first-paint fields: the public Deals page
+                          # can paint a bulk row from the deals payload alone
+                          # (photo/price/stock) instead of flashing its empty
+                          # state while the product catalogue is still landing.
+                          # All of these already ship on the public catalogue.
+                          "image", "images", "priceNgn", "priceCfa", "slug",
+                          "stock_available", "stock")}
                 for p in catalog_mod.merged()]
     except Exception:
         return []
@@ -10722,4 +10753,3 @@ def admin_order_manual():
           f"{oid} {currency} {total} {payload['status']} channel={payload['channel']}",
           _ip())
     return jsonify(ok=True, id=oid, order=payload), 201
-

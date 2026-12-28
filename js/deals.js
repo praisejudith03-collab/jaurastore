@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  var state = { payload: null, loading: false, failed: false, products: [] };
+  var state = { payload: null, loading: false, failed: false, products: [], catalogReady: false };
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function esc(value) {
@@ -24,6 +24,18 @@
     var JA = JAorNull();
     if (!JA || !id) return null;
     try { return JA.product(id) || null; } catch (e) { return null; }
+  }
+  // First-paint snapshot (Round 7): the deals payload now carries each
+  // row's public photo/price/stock fields, so a bulk row can paint on the
+  // deals response alone instead of flashing the empty state while the
+  // product catalogue is still landing. Once JA.product resolves, the
+  // catalogue record (same fields, live) takes over on ja:catalog.
+  function snapshotProductById(id) {
+    var products = state.payload && Array.isArray(state.payload.products) ? state.payload.products : [];
+    for (var i = 0; i < products.length; i += 1) {
+      if (String(products[i] && products[i].id || "") === String(id || "")) return products[i];
+    }
+    return null;
   }
   function productUrl(product) {
     var JA = JAorNull();
@@ -43,10 +55,24 @@
     }
     return '<img src="' + esc(src) + '" alt="' + esc(alt || "") + '" loading="lazy" decoding="async" />';
   }
-  function stockOf(product) {
+  function stockOf(product, variant, fromSnapshot) {
     var JA = JAorNull();
-    try { return JA && JA.stockFor ? JA.stockFor(product, "") : Number(product.stock) || 0; }
-    catch (e) { return 0; }
+    var counted = 0;
+    try { counted = JA && JA.stockFor ? Number(JA.stockFor(product, variant || "")) || 0 : 0; }
+    catch (e) { counted = 0; }
+    if (fromSnapshot) {
+      // A raw snapshot has no normalised variant map: trust its explicit
+      // availability/stock fields over the sentinel stockFor borrows.
+      if (product && product.stock_available === false) return 0;
+      var raw = Number(product && (product.stock_quantity != null ? product.stock_quantity : product.stock));
+      if (Number.isFinite(raw) && (product.stock_quantity != null || product.stock != null)) {
+        return variant ? counted : raw;
+      }
+      return counted;
+    }
+    // Variant rows are sold out on THEIR variant's count, not the whole
+    // product's (a sold-out shade must not hide behind a stocked sibling).
+    return counted;
   }
   function activeCurrency(product) {
     var JA = JAorNull();
@@ -88,8 +114,10 @@
 
   function rowHTML(row) {
     var product = productById(row.id);
+    var fromSnapshot = false;
+    if (!product) { product = snapshotProductById(row.id); fromSnapshot = !!product; }
     if (!product) return "";
-    var soldOut = stockOf(product) <= 0;
+    var soldOut = stockOf(product, row.variant, fromSnapshot) <= 0;
     var photo = photoOf(product);
     var url = productUrl(product);
     var name = row.name || product.name || row.id;
@@ -133,6 +161,14 @@
     }
     var rows = items.map(rowHTML).filter(Boolean).join("");
     if (!rows) {
+      if (!state.catalogReady) {
+        // Live offers exist but neither the catalogue nor the payload
+        // snapshot has landed yet: hold a quiet loading card instead of
+        // flashing the "no discounts" empty state at the shopper. The
+        // ja:catalog repaint (or the payload snapshot) fills it in.
+        host.innerHTML = '<div class="deals-empty-card" aria-busy="true"><h2 class="serif-title">Loading deals…</h2><p>Your bulk discounts are on their way.</p></div>';
+        return;
+      }
       host.innerHTML = '<div class="deals-empty-card"><h2 class="serif-title">No active discounts right now.</h2><a class="btn" href="shop.html">Browse All Products</a></div>';
       return;
     }
@@ -176,7 +212,11 @@
     // generic price repaint does not know this page's variant rows.
     document.addEventListener("ja:site", paintAll);
     document.addEventListener("ja:rerender", paintAll);
-    document.addEventListener("ja:catalog", function () { loadProducts(); paintAll(); });
+    document.addEventListener("ja:catalog", function () { state.catalogReady = true; loadProducts(); paintAll(); });
+    var JA = JAorNull();
+    if (JA && JA.ready && typeof JA.ready.then === "function") {
+      JA.ready.then(function () { state.catalogReady = true; paintAll(); }).catch(function () {});
+    }
   }
 
   function boot() {

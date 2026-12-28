@@ -1587,26 +1587,6 @@ body[data-page="product"] .pdp-actions .pdp-wish {
   color: var(--ja-terra);
 }
 body[data-page="product"] .pdp-actions .pdp-wish.is-on { color: var(--ja-red); border-color: var(--ja-champagne); }
-body[data-page="product"] .pdp-buy-now {
-  width: 100%;
-  margin-top: 10px;
-  min-height: 54px;
-  border-radius: 14px;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  font-weight: 800;
-  font-size: 14px;
-  color: #FFF4DC !important;
-  border: 1px solid var(--ja-champagne) !important;
-  background: linear-gradient(180deg, #6E321D, #55301F 60%, #3E2418) !important;
-  box-shadow: inset 0 1px 0 rgba(212, 175, 106, 0.55), 0 10px 22px -14px rgba(62, 36, 24, 0.9);
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
-}
-body[data-page="product"] .pdp-buy-now:active {
-  transform: translateY(2px) scale(0.994);
-  box-shadow: inset 0 1px 0 rgba(212, 175, 106, 0.4), 0 3px 10px -8px rgba(62, 36, 24, 0.8);
-}
-body[data-page="product"] .pdp-buy-now:disabled { opacity: 0.5; }
 
 /* Static storefront hero and the plain shop welcome plaque. There is no
    seasonal layer, bell, snow, ribbon, or hanging animation. */
@@ -2092,7 +2072,7 @@ body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .b
    no cream side pillars, no letterboxed thumbnail), while the copy
    block compacts to kicker + title + price + one button row. */
 body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__copy {
-  padding: 16px 6px 16px 20px !important;
+  padding: 12px 4px 12px 16px !important;
   gap: 5px !important;
 }
 body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo {
@@ -2105,7 +2085,7 @@ body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .b
 @media (max-width: 640px) {
   body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__inner {
     grid-template-columns: 1fr !important;
-    grid-template-rows: 1.3fr 0.7fr !important;
+    grid-template-rows: 1.45fr 0.55fr !important;
   }
   body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo {
     order: 1 !important;
@@ -2267,4 +2247,83 @@ body:not([data-page="admin"]):not([data-page="accounting"]) .mini-cart .mini-vie
   color: var(--ja-terra-deep) !important;
   border-radius: 999px !important;
   background: #FFF9EF !important;
+}
+
+/* ================================================================
+   Round 7 — glued sticky header, shop category grid, best-seller
+   proportions, wave-band reinforcement (2026-12-28). Final cascade:
+   scoped like Round 6 so no legacy !important layer can revert it.
+   ================================================================ */
+
+/* ------------------------------------------------ sticky header group
+   The running conversion banner and the header (hamburger left, centred
+   logo, search/cart right - the locked layout) are siblings inside
+   #site-header. The header alone was sticky on paper but a later legacy
+   rule set it position:relative, and #site-header itself was relative,
+   so neither bar followed the scroll. The WRAPPER is the sticky group
+   now: banner + header stay glued together as one top unit on every
+   storefront page; the inner header returns to plain relative flow and
+   keeps its own painted surface. Admin never mounts/shows the wrapper
+   (display:none there), accounting keeps its own chrome. */
+body:not([data-page="admin"]) #site-header {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 300 !important;
+}
+body:not([data-page="admin"]) #site-header .header {
+  position: relative !important;
+  top: auto !important;
+}
+
+/* ------------------------------------------------ shop categories grid
+   Every category on screen at once, compact rows, no scrolling strip and
+   no "More" toggle: an auto-fit grid gives 2 columns on a phone, 3+
+   columns as space allows (long labels wrap inside their cell), so the
+   full set - All Products first, then the pinned leaders - settles in
+   about three rows. */
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)) !important;
+  gap: 8px 18px !important;
+  padding: 10px 2px 14px !important;
+}
+body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pill {
+  min-width: 0 !important;
+  text-align: left !important;
+  overflow-wrap: anywhere !important;
+}
+@media (max-width: 430px) {
+  body[data-page="shop"]:not([data-page="admin"]):not([data-page="accounting"]) .cat-pills {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px 14px !important;
+  }
+}
+
+/* ------------------------------------------------ best-seller proportions
+   Outer container dims are untouched (pinned elsewhere); the terracotta
+   copy column simply gives width back to the photograph on desktop-size
+   cards too - the phone rows already favour the photo (see above). */
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__inner {
+  grid-template-columns: 0.82fr 1.18fr !important;
+}
+body[data-page="home"]:not([data-page="admin"]):not([data-page="accounting"]) .bstack-card__photo {
+  margin: 10px 10px 10px 0 !important;
+}
+
+/* ------------------------------------------------ waves: band reinforcement
+   Round 6 already clears section/main bands; name the remaining legacy
+   band classes explicitly (how-bar pink, section-tight cream, band-soft,
+   lux-reel) at Round 7 specificity so no layer can repaint an opaque
+   patch over the fixed ribbon sheet at any scroll depth. Cards, panels
+   and buttons keep their own surfaces. */
+body:not([data-page="admin"]):not([data-page="accounting"]) .how-bar,
+body:not([data-page="admin"]):not([data-page="accounting"]) .section-tight,
+body:not([data-page="admin"]):not([data-page="accounting"]) .band-soft,
+body:not([data-page="admin"]):not([data-page="accounting"]) .lux-reel,
+body:not([data-page="admin"]):not([data-page="accounting"]) .page-hero,
+body:not([data-page="admin"]):not([data-page="accounting"]) .hero-slim,
+body:not([data-page="admin"]):not([data-page="accounting"]) .home-hero,
+body:not([data-page="admin"]):not([data-page="accounting"]) .home-hero-slim {
+  background: transparent !important;
+  background-image: none !important;
 }
