@@ -79,7 +79,10 @@ SUPABASE_HTTP_TIMEOUT_SECONDS = 20.0
 #     as "empty shop".
 # The 10s TTL only bounds out-of-band edits (someone hand-editing rows in the
 # Supabase dashboard), which the app never performs.
-_READ_TTL_SECONDS = 10.0
+# v284: Raised to 60s to reduce Supabase egress ahead of the Jan 27, 2027
+# Fair Use Policy deadline. Admin writes still call invalidate_read_cache()
+# immediately, so the shop remains fresh owner-side.
+_READ_TTL_SECONDS = 60.0
 _read_cache_lock = _threading.Lock()
 _read_cache = {}
 _read_cache_generation = 0
@@ -2497,7 +2500,8 @@ def load_categories_table():
         # than silently hiding categories beyond an arbitrary 500-row limit.
         start = 0
         while True:
-            res = (c.table("categories").select("*").order("id")
+            res = (c.table("categories").select("id,name,name_fr,image_url,image,hidden")
+                   .order("id")
                    .range(start, start + 499).execute())
             batch = _res_data(res)
             rows.extend(batch)
