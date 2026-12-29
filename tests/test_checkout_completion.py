@@ -63,9 +63,9 @@ def test_place_order_immediately_shows_the_dedicated_success_view():
 
 def test_homepage_prioritizes_hero_and_defers_external_scripts():
     html = _read("index.html")
-    # 2026-12-27: the hero video/static pair is replaced by the swipeable 3D
-    # best-seller stack - no smartwatch preload, no hero img anymore.
-    assert 'data-best-stack' in html
+    # The hero video/static pair is replaced by the brown welcome hero
+    # with its moving Best Sellers wall - no smartwatch preload anymore.
+    assert 'data-hero-wall' in html
     assert 'id="hero-video"' not in html and 'hero-static-img' not in html
     assert '<link rel="preload" as="font"' in html
     assert '<link rel="preconnect" href="https://rvkweyipqgsggcnimhxf.supabase.co" crossorigin' in html

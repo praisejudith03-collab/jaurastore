@@ -2693,3 +2693,229 @@ body[data-page="deals"]:not([data-page="admin"]):not([data-page="accounting"]) .
   margin-left: 0 !important;
 }
 
+
+/* ------------------------------------------------- home: brown welcome hero
+   Owner directive: a short brown hero like the reference preview — the
+   real Best Sellers move upwards as a photo wall behind the shop's own
+   welcome words and buttons (the old hang-sign copy and the separate
+   Best Sellers stack section below the hero are retired). The plain
+   margin-top under the running banner is the only space added there:
+   no divider line, no symbol. The wall only animates when js/app.js
+   proved one unique set per column is taller than the visible wall,
+   so a picture can never appear twice on screen at once. */
+body[data-page="home"] section.home-hero-static.home-hero-brown {
+  margin-top: 18px;
+  padding: 0;
+  background: none;
+}
+body[data-page="home"] .hero-brown {
+  position: relative;
+  height: 500px;
+  overflow: hidden;
+  border-radius: 34px;
+  background: radial-gradient(120% 90% at 20% 0, #b9603f, #5c2814 75%);
+  color: #fff6e8;
+  box-shadow: 0 24px 48px rgba(92, 40, 20, 0.28);
+}
+body[data-page="home"] .hero-wall {
+  position: absolute;
+  left: -30px;
+  right: -30px;
+  top: -60px;
+  height: 420px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  transform: rotate(-7deg);
+  overflow: hidden;
+}
+body[data-page="home"] .hero-wall-col { overflow: hidden; min-width: 0; }
+body[data-page="home"] .hero-wall-track { display: flex; flex-direction: column; will-change: transform; }
+body[data-page="home"] .hero-wall.is-moving .hero-wall-track { animation: ja-hero-up 26s linear infinite; }
+body[data-page="home"] .hero-wall.is-moving .hero-wall-col[data-col="1"] .hero-wall-track { animation-duration: 34s; }
+body[data-page="home"] .hero-wall.is-paused .hero-wall-track,
+body[data-page="home"] .hero-brown:hover .hero-wall-track,
+body[data-page="home"] .hero-brown:focus-within .hero-wall-track,
+body[data-page="home"] .hero-brown:active .hero-wall-track { animation-play-state: paused; }
+@keyframes ja-hero-up { to { transform: translateY(-50%); } }
+body[data-page="home"] .hero-wall-set {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 10px;
+}
+body[data-page="home"] .hero-wall-item {
+  position: relative;
+  display: block;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #f4e7d2;
+  aspect-ratio: 1;
+  -webkit-tap-highlight-color: transparent;
+}
+body[data-page="home"] .hero-wall-item picture { position: absolute; inset: 0; display: block; }
+body[data-page="home"] .hero-wall-item img,
+body[data-page="home"] .hero-wall-item video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+body[data-page="home"] .hero-brown__tag {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 3;
+  background: #fff8ee;
+  color: var(--ja-ink);
+  border: 1px solid rgba(212, 175, 106, 0.9);
+  border-radius: 999px;
+  padding: 10px 16px;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+}
+body[data-page="home"] .hero-brown__tag:active { transform: translateY(2px); }
+body[data-page="home"] .hero-brown__copy {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 72px 22px 22px;
+  background: linear-gradient(transparent, #5c2814 42%);
+  color: #fff6e8;
+}
+body[data-page="home"] .hero-brown__copy .kicker {
+  color: #f2d59b !important;
+  letter-spacing: 0.24em;
+  font-size: 12px;
+  text-transform: uppercase;
+  margin: 0 0 8px;
+}
+body[data-page="home"] .hero-brown__copy h1 {
+  color: #fff6e8 !important;
+  font-size: clamp(36px, 9vw, 48px);
+  line-height: 1.02;
+  margin: 0 0 8px;
+}
+body[data-page="home"] .hero-brown__copy .hero-lede {
+  color: #ffeeda;
+  font-size: 15px;
+  line-height: 1.45;
+  margin: 0 0 16px;
+  max-width: 34ch;
+}
+body[data-page="home"] .hero-brown__cta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 0; }
+body[data-page="home"] .hero-brown__cta .btn-hero-shop {
+  background: #fff8ee !important;
+  color: var(--ja-ink) !important;
+  border: 1px solid #fff8ee !important;
+  box-shadow: 0 8px 18px rgba(60, 26, 12, 0.3) !important;
+  padding: 13px 26px;
+  font-weight: 600;
+}
+body[data-page="home"] .hero-brown__cta .btn-hero-ghost {
+  background: rgba(92, 40, 20, 0.25) !important;
+  color: #fff6e8 !important;
+  border: 1px solid var(--ja-champagne) !important;
+  box-shadow: none !important;
+  padding: 13px 26px;
+  font-weight: 600;
+}
+body[data-page="home"] .hero-brown__copy > * { animation: ja-hero-rise 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+body[data-page="home"] .hero-brown__copy h1 { animation-delay: 0.15s; }
+body[data-page="home"] .hero-brown__copy .hero-lede { animation-delay: 0.35s; }
+body[data-page="home"] .hero-brown__cta { animation-delay: 0.5s; }
+@keyframes ja-hero-rise { from { opacity: 0; transform: translateY(30px); } }
+@media (min-width: 700px) {
+  body[data-page="home"] .hero-brown { height: 540px; }
+  body[data-page="home"] .hero-wall { height: 460px; }
+  body[data-page="home"] .hero-brown__copy { max-width: 640px; }
+}
+
+/* --------------------------------------------- home: How to Order steps
+   The reference's animated five steps, adapted to the shop's own row:
+   numbered terracotta circles on a champagne line that draws itself,
+   each step sliding in with the reference's 0/.3/.6/.9/1.2s stagger
+   the first time the section scrolls into view (js/app.js adds .in).
+   Phones get the reference's vertical timeline; wider screens keep
+   the shop's five-across row. Hidden start states apply only under
+   .how-wait, which JS adds together with the observer. */
+body[data-page="home"] .how-row { position: relative; margin-top: 18px; }
+body[data-page="home"] .how-row::before {
+  content: "";
+  position: absolute;
+  top: 15px;
+  left: 6%;
+  right: 6%;
+  height: 2px;
+  background: var(--ja-champagne);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 1.8s cubic-bezier(0.2, 0.8, 0.2, 1);
+  z-index: 0;
+}
+body[data-page="home"] .how-row.in::before { transform: scaleX(1); }
+body[data-page="home"] .how-row > div { position: relative; z-index: 1; transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+body[data-page="home"] .how-row > div b {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ja-terra);
+  color: #fff;
+  font-family: var(--ja-sans);
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 10px;
+  box-shadow: 0 4px 10px rgba(110, 50, 29, 0.25);
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+body[data-page="home"] .how-row > div span { display: block; font-size: 14px; line-height: 1.4; color: var(--ja-ink-soft); }
+body[data-page="home"] .how-row.how-wait:not(.in) > div { opacity: 0; transform: translateY(30px); }
+body[data-page="home"] .how-row.how-wait:not(.in) > div b { transform: scale(0.3); }
+body[data-page="home"] .how-row.in > div:nth-child(1), body[data-page="home"] .how-row.in > div:nth-child(1) b { transition-delay: 0s; }
+body[data-page="home"] .how-row.in > div:nth-child(2), body[data-page="home"] .how-row.in > div:nth-child(2) b { transition-delay: 0.3s; }
+body[data-page="home"] .how-row.in > div:nth-child(3), body[data-page="home"] .how-row.in > div:nth-child(3) b { transition-delay: 0.6s; }
+body[data-page="home"] .how-row.in > div:nth-child(4), body[data-page="home"] .how-row.in > div:nth-child(4) b { transition-delay: 0.9s; }
+body[data-page="home"] .how-row.in > div:nth-child(5), body[data-page="home"] .how-row.in > div:nth-child(5) b { transition-delay: 1.2s; }
+@media (max-width: 800px) {
+  body[data-page="home"] .how-row { display: block; margin-left: 16px; }
+  body[data-page="home"] .how-row::before {
+    top: 16px;
+    bottom: 16px;
+    left: -1px;
+    right: auto;
+    width: 2px;
+    height: auto;
+    transform: scaleY(0);
+    transform-origin: top center;
+  }
+  body[data-page="home"] .how-row.in::before { transform: scaleY(1); }
+  body[data-page="home"] .how-row > div { padding: 10px 0 10px 30px; min-height: 52px; }
+  body[data-page="home"] .how-row > div b { position: absolute; left: -17px; top: 9px; margin: 0; }
+  body[data-page="home"] .how-row.how-wait:not(.in) > div { transform: translateX(40px); }
+}
+
+/* ------------------------------------------------------ best sellers page */
+body[data-page="bestsellers"] .best-page { padding: 6px 0 56px; }
+body[data-page="bestsellers"] .best-page__lede { color: var(--ja-ink-soft); margin: 6px 0 0; max-width: 44ch; }
+body[data-page="bestsellers"] .best-page__count { color: var(--ja-terra); font-weight: 600; font-size: 14px; white-space: nowrap; }
+body[data-page="bestsellers"] .best-page__empty { text-align: center; padding: 36px 16px; color: var(--ja-ink-soft); }
+body[data-page="bestsellers"] .best-page__empty .btn { margin-top: 10px; }
+
+/* Reduced motion: no wall movement, no entrance animation, and the
+   five steps are simply there (line fully drawn, nothing hidden). */
+@media (prefers-reduced-motion: reduce) {
+  body[data-page="home"] .hero-wall-track { animation: none !important; }
+  body[data-page="home"] .hero-brown__copy > *,
+  body[data-page="home"] .hero-brown__tag { animation: none !important; }
+  body[data-page="home"] .how-row > div,
+  body[data-page="home"] .how-row > div b { opacity: 1 !important; transform: none !important; transition: none !important; }
+  body[data-page="home"] .how-row::before { transform: none !important; transition: none !important; }
+}

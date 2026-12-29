@@ -59,6 +59,7 @@ SITEMAP_STATIC_PAGES = (
     ("/", "1.0", "daily"),
     ("/shop.html", "0.9", "daily"),
     ("/deals.html", "0.9", "daily"),
+    ("/bestsellers.html", "0.8", "weekly"),
     ("/categories.html", "0.8", "weekly"),
     ("/about.html", "0.6", "monthly"),
     ("/faq.html", "0.5", "monthly"),
@@ -814,6 +815,12 @@ def create_app():
     def deals_page():
         """The clean /deals link the owner shares (the page itself is flat)."""
         return static_for("deals.html")
+
+    @app.route("/bestsellers")
+    @app.route("/bestsellers/")
+    def bestsellers_page():
+        """The clean /bestsellers link, twin of /deals (the page itself is flat)."""
+        return static_for("bestsellers.html")
 
     @app.route("/product.html")
     def product_page():
