@@ -144,8 +144,8 @@ def test_the_product_image_opens_the_pdp_from_every_surface():
     assert 'data-wish=' in card and 'data-add=' in card, (
         "wishlist and Add to Cart stay their own clickable controls")
     app = _read("js", "app.js")
-    stack = app[app.index("function renderBestStack("):]
-    stack = stack[:stack.index("const cards = [...host.querySelectorAll")]
-    assert 'class="bstack-card__photo" href="${url}"' in stack
+    wall = app[app.index("function renderHeroWall("):]
+    wall = wall[:wall.index("host.innerHTML = cols.map")]
+    assert 'class="hero-wall-item" href="${url}"' in wall, "a hero wall photo links to its product page"
     deals = _read("js", "deals.js")
     assert '<a class="bulk-row__media" href="' in deals

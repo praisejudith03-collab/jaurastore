@@ -294,19 +294,21 @@ def test_the_retired_lower_bestsellers_shelf_stays_deleted():
     home = _read("index.html")
     assert "data-bestsellers" not in home
     assert 'data-i18n="home.bestsellers"' not in home
-    assert "data-best-stack" in home          # the hero stack is the only one
+    assert "data-hero-wall" in home          # the wall in the hero is the only one
+    assert "data-best-stack" not in home     # retired stack section stays retired
     app = _read("js/app.js")
     assert 'document.querySelector("[data-bestsellers]")' not in app
 
 
-def test_the_hero_stack_shows_each_product_on_one_side_with_its_own_photo():
+def test_the_hero_wall_shows_each_product_with_its_own_photo_linking_to_its_page():
     app = _read("js/app.js")
-    block = app[app.index("function renderBestStack"):]
+    block = app[app.index("function renderHeroWall"):]
     block = block[:block.index("async function renderMostViewed")]
-    assert "bstack-card__photo" in block and "bstack-card__copy" in block
-    assert "JA.mediaHTML" in block, "each slide must render its own product photo"
-    assert "JA.priceHTML" in block, "each slide must carry the shop's price block"
-    assert "background-image" not in block
+    assert 'class="hero-wall-item" href="${url}"' in block, "tapping a wall photo opens that product"
+    assert "JA.mediaHTML" in block, "each wall item must render its own product photo"
+    assert "JA.productUrl" in block, "wall photos link through the shop's product URLs"
+    page_block = block[block.index("function renderBestSellersPage"):]
+    assert "JA.cardHTML" in page_block, "the Best Sellers page reuses shop cards (price + Add to Cart)" 
 
 
 def test_compare_at_prices_are_red_and_use_the_calculator_font():

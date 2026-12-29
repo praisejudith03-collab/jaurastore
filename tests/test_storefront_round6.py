@@ -83,25 +83,28 @@ def test_best_stack_phone_photo_grows_and_copy_compacts():
     assert "padding: 12px 4px 12px 16px !important;" in round6  # Round 7: slimmer copy
 
 
-def test_best_sellers_label_sits_above_the_stack_with_auto_scroll_intact():
+def test_best_sellers_tag_sits_in_the_hero_with_the_wall_movement_intact():
     html = _read("index.html")
-    label = html.index('data-best-sellers-label')
-    stack = html.index("data-best-stack")
-    assert label < stack, "the label must introduce the stack, below SHOP NOW"
-    assert 'data-i18n="home.bestSellers"' in html
-    assert ">Best Sellers<" in html
+    hero = html.index('data-hero-wall')
+    tag = html.index('hero-brown__tag')
+    assert hero < tag, "the wall fills the hero behind the See-all tag"
+    assert 'href="bestsellers.html"' in html
+    assert 'data-i18n="home.seeAllBestSellers"' in html
+    assert "data-best-stack" not in html, "no separate Best Sellers section below the hero"
     i18n = _read("js", "i18n.js")
     assert '"home.bestSellers": "Best Sellers"' in i18n
     assert '"home.bestSellers": "Meilleures ventes"' in i18n
-    round6 = _round6_css()
-    assert ".best-sellers-label" in round6
-    assert "text-transform: uppercase;" in round6
-    # Auto-scroll untouched: the 4s interval + stepBy driver stays.
+    assert '"home.seeAllBestSellers": "Best sellers' in i18n
+    # Upwards movement intact: the measured -50% loop, gated so a picture
+    # can never appear twice on screen at once (data-hero-too-few).
     app = _read("js", "app.js")
-    block = app[app.index("function renderBestStack("):]
+    block = app[app.index("function renderHeroWall("):]
     block = block[:block.index("async function renderMostViewed")]
-    assert "setInterval" in block and "4000" in block
-    assert "stepBy(1)" in block
+    assert "requestAnimationFrame" in block
+    assert "heroTooFew" in block
+    css = _read("css", "atelier.css")
+    assert ".hero-brown__tag" in css
+    assert "@media (prefers-reduced-motion: reduce)" in css
 
 
 # ------------------------------------------------------------------- 2. waves
@@ -140,8 +143,17 @@ def test_page_bands_are_transparent_so_waves_show_at_every_scroll_depth():
 
 def test_reduced_motion_keeps_static_ribbons_instead_of_a_blank_ground():
     css = _read("css", "atelier.css")
-    segment = css[css.rindex("@media (prefers-reduced-motion: reduce)"):]
-    waves = segment[segment.index(".ja-waves"):]
+    # the waves rule lives in its own reduced-motion block; later blocks
+    # (e.g. the brown-hero one at EOF) must not hide it from this check.
+    waves = ""
+    probe = 0
+    while not waves:
+        start = css.index("@media (prefers-reduced-motion: reduce)", probe)
+        nxt = css.find("\n@media", start + 10)
+        segment = css[start:nxt if nxt > 0 else len(css)]
+        if ".ja-waves" in segment:
+            waves = segment[segment.index(".ja-waves"):]
+        probe = start + 10
     assert "animation: none !important;" in waves
     assert "display: none" not in waves.split("}")[0], (
         "reduced-motion must freeze the ribbons, not delete the texture")

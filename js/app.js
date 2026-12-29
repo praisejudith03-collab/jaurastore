@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=284";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=284";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=288";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=288";
 }
 
 function renderCategories() {
@@ -186,9 +186,10 @@ function renderHome() {
     }).join("");
     startCatSlide();
   }
-  // There is deliberately NO second "Bestsellers" shelf under the hero: the
-  // one best-seller stack above carries every pick (owner directive).
-  renderBestStack();
+  // The Best Sellers wall lives INSIDE the brown hero (owner directive):
+  // there is no separate Best Sellers section below it any more.
+  renderHeroWall();
+  observeHowSteps();
 }
 
 /* The shop's filter state.
@@ -796,142 +797,196 @@ function startTrendingAutoScroll(host) {
   host.__jaTr = requestAnimationFrame(step);
 }
 
-function renderBestStack() {
-  const host = document.querySelector("[data-best-stack]");
-  if (!host) return;
-  clearInterval(host.__jaStackTimer);
-  if (host.__jaStackAbort) { try { host.__jaStackAbort.abort(); } catch (e) {} }
-  let ac = null;
-  try { ac = new AbortController(); } catch (e) {}
-  host.__jaStackAbort = ac;
-  const sig = ac ? { signal: ac.signal } : {};
-  const seen = new Set();
+/* Best Sellers: ONE source list shared by the homepage hero wall and the
+ * Best Sellers page. The server derives real best sellers from confirmed
+ * sales (top lifetime quantities get badge "bestseller" / bestSeller —
+ * see api.py _apply_confirmed_best_sellers), so those rows, when present,
+ * are ALL of them. A catalogue carrying no sales-derived badges at all
+ * (the bundled seed, or a shop with no confirmed orders yet) falls back
+ * to the picks the old stack showed: featured products first (then sale,
+ * then the first rows). The hero wall caps itself at 8 photographable
+ * pieces; the page lists the whole source list. */
+function isRealBestSeller(prod) {
+  return !!(prod && (prod.badge === "bestseller" || prod.bestSeller === true));
+}
+
+function bestSellerSource() {
+  let all = [];
+  try { all = JA.products() || []; } catch (e) { all = []; }
+  if (!all.length) {
+    try { all = window.JA_SEED || []; } catch (e) { all = []; }
+  }
+  const real = (all || []).filter(isRealBestSeller);
+  if (real.length) return real;
   const row = [];
-  const push = (prod) => { if (prod && !seen.has(prod.id) && row.length < 6) { seen.add(prod.id); row.push(prod); } };
-  try { JA.products().filter((prod) => prod.badge === "bestseller").forEach(push); } catch (e) {}
-  try { JA.products().filter((prod) => prod.featured || prod.badge === "sale").forEach(push); } catch (e) {}
-  if (!row.length) { try { JA.products().slice(0, 4).forEach(push); } catch (e) {} }
-  if (!row.length) { host.innerHTML = ""; return; }
+  const seen = new Set();
+  const push = (prod) => {
+    if (prod && prod.id && !seen.has(prod.id)) { seen.add(prod.id); row.push(prod); }
+  };
+  (all || []).filter((prod) => prod.featured).forEach(push);
+  if (!row.length) (all || []).filter((prod) => prod.badge === "sale").forEach(push);
+  if (!row.length) (all || []).slice(0, 4).forEach(push);
+  return row;
+}
+
+/* The hero wall shows PICTURES only, one per product, never the same
+ * picture twice: placeholder photos are skipped (several products share
+ * the one placeholder graphic, which would read as a repeated picture)
+ * and duplicate image URLs are shown once. */
+function heroWallProducts() {
+  const seenIds = new Set();
+  const seenImgs = new Set();
+  const out = [];
+  for (const prod of bestSellerSource()) {
+    if (!prod || !prod.id || seenIds.has(prod.id)) continue;
+    seenIds.add(prod.id);
+    let src = "";
+    try {
+      const gals = JA.galleryOf ? JA.galleryOf(prod) : [prod.image];
+      src = (gals || []).find((s) => s && JA.mediaKind && JA.mediaKind(s) === "image") || "";
+    } catch (e) { src = prod.image || ""; }
+    if (!src || prod.usesPlaceholder || /_placeholder/.test(String(src))) continue;
+    if (seenImgs.has(src)) continue;
+    seenImgs.add(src);
+    out.push({ prod, src });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/* Render the moving Best Sellers wall inside the brown homepage hero.
+ * Two columns move upwards (the second slower); each column loops by
+ * translating -50% of a track that holds the column's pictures twice.
+ * The duplicate set is only added when one unique set is at least as
+ * tall as the visible wall — otherwise the same picture could appear
+ * twice on screen at once, so the wall stays still instead (and flags
+ * data-hero-too-few). Reduced-motion shoppers never get the duplicate
+ * set or the animation at all. */
+function renderHeroWall(force) {
+  const host = document.querySelector("[data-hero-wall]");
+  if (!host) return;
+  const items = heroWallProducts();
+  host.dataset.heroCount = String(items.length);
+  if (!items.length) {
+    host.__jaHeroSig = "";
+    host.innerHTML = "";
+    host.dataset.heroMoving = "0";
+    host.classList.remove("is-moving");
+    return;
+  }
+  let lang = "";
+  try { lang = (window.I18N && I18N.lang()) || ""; } catch (e) { lang = ""; }
+  const sig = items.map((x) => x.prod.id + "|" + x.src).join(",") + "|" + lang;
+  // Signature first, token second: a repaint that changes nothing (the
+  // catalogue/site promises landing after the first paint) must not
+  // invalidate the measurement already queued for this exact wall.
+  if (!force && host.__jaHeroSig === sig && host.querySelector(".hero-wall-set")) return;
+  host.__jaHeroSig = sig;
+  const token = (host.__jaHeroToken = (host.__jaHeroToken || 0) + 1);
+  const cols = [[], []];
+  items.forEach((item, i) => cols[i % 2].push(item));
   const urlOf = (prod) => JA.productUrl ? JA.productUrl(prod) : ("/products/" + encodeURIComponent(prod.slug || prod.name || "product"));
-  const priceText = (prod) => {
-    const displayCur = JA.displayCur ? JA.displayCur(prod) : JA.currency();
-    const range = JA.priceRangeOf ? JA.priceRangeOf(prod, displayCur) : null;
-    if (range) return JA.moneyRange ? JA.moneyRange(range, displayCur) : JA.money(range.min, displayCur);
-    return JA.money(JA.priceOf(prod, displayCur), displayCur);
-  };
-  host.innerHTML = row.map((prod) => {
-    const url = urlOf(prod);
-    const nm = JA.displayName(prod);
-    const sold = JA.stockFor ? JA.stockFor(prod, "") <= 0 : !(Number(prod.stock) > 0);
-    // Each slide carries ITS OWN product photo on ONE side of the card and
-    // the copy on the other - never one repeated backdrop behind every slide.
+  const itemHTML = (entry, eager) => {
+    const url = urlOf(entry.prod);
     const photo = JA.mediaHTML
-      ? JA.mediaHTML(prod.image, { alt: nm, ph: prod.placeholderImage })
-      : `<img src="${JA.asset(prod.image)}" alt="${JA.escape(nm)}" loading="lazy" decoding="async" data-fallback-img />`;
-    const money = JA.priceHTML
-      ? JA.priceHTML(prod)
-      : `<span class="price"><span class="now">${JA.escape(priceText(prod))}</span></span>`;
-    return `<article class="bstack-card${sold ? " is-oos" : ""}" data-pos="9">
-      <div class="bstack-card__inner">
-        <div class="bstack-card__copy">
-          <span class="bstack-card__kicker">${t("badge.bestseller")}</span>
-          <div class="bstack-body">
-            <h3><a href="${url}">${JA.escape(nm)}</a></h3>
-            ${money}
-            <button type="button" class="add-mini" data-add="${JA.escape(prod.id)}"${sold ? " disabled" : ""}>${sold ? t("card.oos") : t("card.add")}</button>
-          </div>
-        </div>
-        <a class="bstack-card__photo" href="${url}" aria-label="${JA.escape(nm)}">${photo}</a>
+      ? JA.mediaHTML(entry.src, { alt: "", ph: entry.prod.placeholderImage, eager: !!eager })
+      : `<img src="${JA.asset(entry.src)}" alt="" loading="lazy" decoding="async" data-fallback-img />`;
+    return `<a class="hero-wall-item" href="${url}" aria-label="${JA.escape(JA.displayName(entry.prod))}">${photo}</a>`;
+  };
+  host.innerHTML = cols.map((col, ci) => `
+    <div class="hero-wall-col" data-col="${ci}">
+      <div class="hero-wall-track">
+        <div class="hero-wall-set">${col.map((entry, ii) => itemHTML(entry, ii < 2)).join("")}</div>
       </div>
-    </article>`;
-  }).join("");
-  const cards = [...host.querySelectorAll(".bstack-card")];
-  if (!cards.length) return;
-  const wrap = (host.closest ? host.closest(".home-promo") : null) || host.parentElement;
-  const dotsBox = wrap && wrap.querySelector ? wrap.querySelector("[data-bstack-dots]") : null;
-  let top = 0;
-  let resumeAt = 0;
-  const paint = () => {
-    cards.forEach((card, i) => {
-      const off = (i - top + cards.length) % cards.length;
-      card.dataset.pos = String(off);
-      card.style.zIndex = String(100 - off);
-      if (off > 2) card.setAttribute("aria-hidden", "true"); else card.removeAttribute("aria-hidden");
-    });
-    if (dotsBox) {
-      dotsBox.innerHTML = cards.map((_, i) =>
-        `<button type="button" class="bstack-dot${i === top ? " is-on" : ""}" data-bstack-dot="${i}" aria-label="Best seller ${i + 1}"></button>`).join("");
-      dotsBox.querySelectorAll("[data-bstack-dot]").forEach((b) => {
-        b.addEventListener("click", () => { top = Number(b.dataset.bstackDot) || 0; paint(); resumeAt = Date.now() + 6000; }, sig);
-      });
-    }
-  };
-  const stepBy = (d) => { if (cards.length < 2) return; top = (top + d + cards.length) % cards.length; paint(); };
-  paint();
-  const prevBtn = wrap && wrap.querySelector ? wrap.querySelector("[data-bstack-prev]") : null;
-  const nextBtn = wrap && wrap.querySelector ? wrap.querySelector("[data-bstack-next]") : null;
-  prevBtn?.addEventListener("click", () => { stepBy(-1); resumeAt = Date.now() + 6000; }, sig);
-  nextBtn?.addEventListener("click", () => { stepBy(1); resumeAt = Date.now() + 6000; }, sig);
-  /* Swipe/drag: the front card leans with the pointer, then the stack
-     settles on the next card (or springs back) at release. */
-  let dragX = null;
-  const frontCard = () => host.querySelector('.bstack-card[data-pos="0"]');
-  host.addEventListener("pointerdown", (e) => {
-    if (cards.length < 2) return;
-    dragX = e.clientX;
-    resumeAt = Date.now() + 6000;
-    try { host.setPointerCapture(e.pointerId); } catch (err) {}
-    const front = frontCard();
-    if (front) front.style.transition = "none";
-  }, sig);
-  host.addEventListener("pointermove", (e) => {
-    if (dragX === null) return;
-    const dx = e.clientX - dragX;
-    const front = frontCard();
-    if (front) front.style.transform = `translateX(${dx * 0.35}px) rotateY(${dx * 0.05}deg)`;
-  }, sig);
-  const endDrag = (e) => {
-    if (dragX === null) return;
-    const dx = e.clientX - dragX;
-    dragX = null;
-    const front = frontCard();
-    if (front) { front.style.transition = ""; front.style.transform = ""; }
-    if (Math.abs(dx) > 45) {
-      host.dataset.dragged = "1";
-      stepBy(dx < 0 ? 1 : -1);
-      setTimeout(() => { delete host.dataset.dragged; }, 60);
-    }
-  };
-  host.addEventListener("pointerup", endDrag, sig);
-  host.addEventListener("pointercancel", endDrag, sig);
-  host.addEventListener("click", (e) => {
-    if (host.dataset.dragged && e.target.closest && e.target.closest("a")) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  }, { ...sig, capture: true });
+    </div>`).join("");
+  host.dataset.heroMoving = "0";
+  host.classList.remove("is-moving");
+  delete host.dataset.heroTooFew;
   const reduceMotion = typeof window.matchMedia === "function"
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!reduceMotion && cards.length > 1) {
-    // Auto-scroll the deck on its own, continuously, on mobile (and desktop).
-    // It pauses while the shopper touches/drags and resumes on release —
-    // the old `:hover` gate read as sticky on touch and stopped the deck
-    // after the first tap, so it is replaced by explicit pointer pause/resume.
-    let stackPaused = false;
-    const pauseStack = () => { stackPaused = true; resumeAt = Date.now() + 6000; };
-    const resumeStack = () => { stackPaused = false; };
-    host.addEventListener("touchstart", pauseStack, { ...sig, passive: true });
-    host.addEventListener("pointerdown", pauseStack, { ...sig, passive: true });
-    host.addEventListener("pointerup", resumeStack, { ...sig, passive: true });
-    host.addEventListener("pointercancel", resumeStack, { ...sig, passive: true });
-    host.addEventListener("pointerleave", resumeStack, { ...sig, passive: true });
-    host.__jaStackTimer = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      if (stackPaused) return;
-      if (Date.now() < resumeAt) return;
-      stepBy(1);
-    }, 4000);
+  if (reduceMotion) return;
+  const measure = () => {
+    if (token !== host.__jaHeroToken || !host.isConnected) return;
+    const wallH = host.clientHeight || 0;
+    const tracks = [...host.querySelectorAll(".hero-wall-track")];
+    const sets = tracks.map((track) => track.querySelector(".hero-wall-set"));
+    if (!wallH || sets.length < 2 || sets.some((set) => !set)) return;
+    const enough = sets.every((set) => (set.offsetHeight || 0) >= wallH);
+    if (!enough) { host.dataset.heroTooFew = "1"; return; }
+    tracks.forEach((track) => {
+      if (track.querySelectorAll(".hero-wall-set").length > 1) return;
+      const set = track.querySelector(".hero-wall-set");
+      const dup = set.cloneNode(true);
+      dup.setAttribute("aria-hidden", "true");
+      dup.querySelectorAll("a").forEach((a) => {
+        a.setAttribute("tabindex", "-1");
+        a.removeAttribute("aria-label");
+      });
+      track.appendChild(dup);
+    });
+    host.dataset.heroMoving = "1";
+    host.classList.add("is-moving");
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(measure);
+  else measure();
+  if (!host.__jaHeroResizeBound) {
+    host.__jaHeroResizeBound = true;
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => { if (host.isConnected) renderHeroWall(true); }, 180);
+    }, { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      host.classList.toggle("is-paused", document.visibilityState !== "visible");
+    });
   }
+}
+
+/* The Best Sellers page (bestsellers.html): every product from the same
+ * source list the hero wall uses, as ordinary shop cards — photo linking
+ * to the product page, shopper-currency price, and the shop's own
+ * Add to Cart button (data-add is bound once in store.js). */
+function renderBestSellersPage() {
+  const host = document.querySelector("[data-best-grid]");
+  if (!host) return;
+  let list = [];
+  try { list = bestSellerSource(); } catch (e) { list = []; }
+  const countEl = document.querySelector("[data-best-count]");
+  if (countEl) countEl.textContent = list.length ? t("best.count", { n: list.length }) : "";
+  const emptyEl = document.querySelector("[data-best-empty]");
+  if (emptyEl) emptyEl.hidden = list.length > 0;
+  try {
+    host.innerHTML = list.map((prod) => JA.cardHTML(prod)).join("");
+  } catch (e) {
+    host.innerHTML = "";
+  }
+}
+
+/* How to Order: play the staggered five-step entrance (line draws,
+ * steps slide in, numbered circles pop) the first time the section
+ * scrolls into view — the reference hero's steps animation, adapted to
+ * the shop's existing five steps and words. The hidden start state is
+ * only applied when this runs, so no-JS shoppers always see the steps. */
+function observeHowSteps() {
+  const row = document.querySelector(".how-row");
+  if (!row || row.__jaHowBound) return;
+  row.__jaHowBound = true;
+  const reduceMotion = typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduceMotion || typeof IntersectionObserver !== "function") {
+    row.classList.add("in");
+    return;
+  }
+  row.classList.add("how-wait");
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add("in");
+        io.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.2 });
+  io.observe(row);
 }
 
 async function renderMostViewed() {
@@ -3646,6 +3701,7 @@ async function boot() {
       showEmptyCartShopNotice();
     }
     if (page === "deals") mountDealsCategoryPills();
+    if (page === "bestsellers") renderBestSellersPage();
     if (page === "product") renderProduct();
     if (page === "home" || page === "shop") renderMostViewed();
     try { JA.startCardPlay && JA.startCardPlay(); } catch (e) {}
@@ -3662,7 +3718,7 @@ async function boot() {
 
   // Never paint cached catalogue rows or stock. A short skeleton is honest;
   // a stale in-stock card that disappears a second later is not.
-  const catalogPages = new Set(["home", "shop", "categories", "product", "cart", "checkout", "wishlist"]);
+  const catalogPages = new Set(["home", "shop", "categories", "product", "cart", "checkout", "wishlist", "bestsellers"]);
   let loading = null;
   if (catalogPages.has(page)) {
     loading = document.createElement("div");

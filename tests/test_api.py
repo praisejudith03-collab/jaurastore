@@ -1331,11 +1331,13 @@ def test_supabase_growth_mirrors_are_safe_noops_when_disabled(client):
 # =================================================== homepage & shop polish
 def test_homepage_hero_video_and_single_wave_layer(client):
     html = client.get("/index.html").get_data(as_text=True)
-    # 2026-12-27: the homepage video is replaced by the swipeable 3D
-    # best-seller stack in the same slot.
-    assert 'data-best-stack' in html
+    # The homepage video slot is now the short brown welcome hero whose
+    # Best Sellers wall moves upwards (owner directive); the retired 3D
+    # stack section and its controls are gone.
+    assert 'data-hero-wall' in html
+    assert 'class="hero-brown__tag" href="bestsellers.html"' in html
+    assert 'data-best-stack' not in html and 'data-bstack-prev' not in html
     assert 'id="hero-video"' not in html
-    assert 'data-bstack-prev' in html and 'data-bstack-next' in html
     assert 'data-i18n="home.kicker"' in html
     # the payment-upload widget is gone from the homepage
     assert "how-upload" not in html and "uploadProofText" not in html
@@ -1671,13 +1673,15 @@ def test_the_retired_delivery_window_cannot_be_written(client):
 def test_homepage_video_in_lower_card_container_and_fixes():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     html = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-    # the 3D stack is in .home-promo, not floating at top center #home-hero
-    assert 'data-best-stack' in html
-    assert 'home-promo' in html
-    # css check for .home-promo rounded corners and borders
+    # the Best Sellers wall lives INSIDE the brown hero (#home-hero); the
+    # separate stack section below the hero (.home-promo) is retired.
+    assert 'data-hero-wall' in html and 'hero-brown' in html
+    assert 'home-promo' not in html and 'data-best-stack' not in html
+    # css check for the hero's rounded corners
     css = open(os.path.join(root, "css", "style.css"), encoding="utf-8").read()
-    assert ".home-promo" in css
-    assert "border-radius: 12px" in css or "border-radius:12px" in css
+    atelier = open(os.path.join(root, "css", "atelier.css"), encoding="utf-8").read()
+    assert ".hero-brown" in atelier
+    assert "border-radius: 34px" in atelier
 
     # cart z-index check
     assert ".mini-cart" in css
@@ -1893,24 +1897,26 @@ def test_product_photos_are_compressed_and_time_out_quickly():
 
 # ================================================= homepage hero video autoplay
 
-def test_homepage_hero_is_the_3d_best_seller_stack():
-    """2026-12-27: the homepage video slot is now a compact, swipeable 3D
-    best-seller card stack (rendered by renderBestStack), honouring
-    prefers-reduced-motion; the video-era plumbing stays dormant."""
+def test_homepage_hero_is_the_brown_best_seller_wall():
+    """The homepage hero is the short brown welcome hero: the real Best
+    Sellers move upwards behind the welcome copy (renderHeroWall),
+    honouring prefers-reduced-motion; the video-era plumbing and the
+    retired 3D stack stay gone."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     html = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-    assert 'data-best-stack' in html
+    assert 'data-hero-wall' in html
     assert 'id="hero-video"' not in html
-    assert 'data-bstack-prev' in html and 'data-bstack-next' in html
+    assert 'data-best-stack' not in html and 'data-bstack-prev' not in html
 
     app_js = open(os.path.join(root, "js", "app.js"), encoding="utf-8").read()
-    assert "function renderBestStack" in app_js
+    assert "function renderHeroWall" in app_js
+    assert "function bestSellerSource" in app_js
     assert "prefers-reduced-motion" in app_js
 
-    css = open(os.path.join(root, "css", "style.css"), encoding="utf-8").read()
-    assert ".bstack-card" in css
-    assert '.bstack-card[data-pos="1"]' in css
-    assert '.bstack-card[data-pos="2"]' in css
+    css = open(os.path.join(root, "css", "atelier.css"), encoding="utf-8").read()
+    assert ".hero-wall-item" in css
+    assert "@keyframes ja-hero-up" in css
+    assert "translateY(-50%)" in css
 
 
 # ============================================ homepage hero: static media
@@ -1923,7 +1929,8 @@ def test_homepage_has_no_video_mount_or_reel_fallback(client):
                     "DEFAULT_POSTER", "lux-reel.mp4"):
         assert removed not in app_js, removed
     html = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-    assert "home-promo-backdrop" in html
+    assert "data-hero-wall" in html
+    assert "home-promo-backdrop" not in html
     assert 'id="hero-video"' not in html and 'id="hero-doc-slot"' not in html
 
 

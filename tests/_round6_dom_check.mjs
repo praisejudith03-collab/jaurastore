@@ -105,13 +105,11 @@ function check(name, ok, detail) {
 {
   const dom = await boot("index.html", JSON.stringify(["ghost-deleted-id"]));
   const doc = dom.window.document, JA = dom.window.eval("JA");
-  const label = doc.querySelector("[data-best-sellers-label]");
-  check("home: BEST SELLERS label rendered", !!label && /best sellers/i.test(label.textContent), label && label.textContent);
-  check("home: label precedes the stack in the DOM",
-    !!(label && doc.querySelector("[data-best-stack]")) &&
-    (label.compareDocumentPosition(doc.querySelector("[data-best-stack]")) & 4) !== 0);
-  check("home: best-seller stack rendered cards", doc.querySelectorAll(".bstack-card").length >= 1,
-    doc.querySelectorAll(".bstack-card").length + " card(s)");
+  const tag = doc.querySelector(".hero-brown__tag");
+  check("home: Best sellers See-all tag rendered in the hero", !!tag && /best sellers/i.test(tag.textContent) && (tag.getAttribute("href") || "").includes("bestsellers.html"), tag && tag.textContent + " -> " + tag.getAttribute("href"));
+  check("home: no separate best-seller stack section below the hero", !doc.querySelector("[data-best-stack]") && !doc.querySelector(".home-promo"));
+  check("home: hero wall rendered photo links", doc.querySelectorAll(".hero-wall-item").length >= 1,
+    doc.querySelectorAll(".hero-wall-item").length + " photo(s)");
   const homeRibbons = doc.querySelectorAll(".ja-waves .ja-wave-a, .ja-waves .ja-wave-b, .ja-waves .ja-wave-c");
   check("home: three silk wave ribbons mounted", homeRibbons.length === 3,
     homeRibbons.length + " ribbon(s)");
