@@ -186,8 +186,9 @@ def test_phone_nav_tabs_and_padding():
     # The pinned dock carries the five primary sections (owner directive
     # 2026-09-12); Categories / Delivery / Settings / Account live in the
     # "More" sheet directly above it. Every section must stay reachable.
-    for tab in ("analytics", "products", "orders", "sales", "marketing"):
+    for tab in ("analytics", "products", "orders", "marketing"):
         assert f'data-tab="{tab}"' in nav_block, tab
+    assert 'data-tab="sales"' not in nav_block, "Batch sales is removed from /admin"
     assert "data-admin-more" in nav_block, "the dock needs the More button"
     sheet_at = js.find("admin-more-sheet")
     assert sheet_at != -1, "the secondary sections need the More sheet"

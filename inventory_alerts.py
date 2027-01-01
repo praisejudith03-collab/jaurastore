@@ -80,11 +80,17 @@ def low_stock_threshold():
 
 
 def level_for(qty, threshold=None):
-    """``"out"`` / ``"low"`` / ``"ok"`` for one variant quantity."""
+    """``"out"`` / ``"low"`` / ``"ok"`` for one variant quantity.
+
+    An unknown / timed-out reading (``None`` or a non-numeric sentinel) is
+    ``"ok"`` for alerting purposes: silence, never a false out-of-stock email.
+    """
     try:
+        if qty is None or str(qty).strip() == "":
+            return "ok"
         units = max(0, int(float(qty)))
-    except (TypeError, ValueError):
-        units = 0
+    except (TypeError, ValueError, OverflowError):
+        return "ok"
     if units <= 0:
         return "out"
     if units <= (low_stock_threshold() if threshold is None else int(threshold)):
@@ -123,13 +129,16 @@ def _variant_label(product, option):
 
 
 def variant_quantities(product):
-    """``[(option_key, qty)]`` for one row — the full variant grid.
+    """``[(option_key, qty)]`` for one row — the ACTIVE variant grid.
 
     ``optionStock`` is the canonical per-variant quantity in this app (the
-    checkout reserves against it, the storefront greys out from it). A row
-    without a grid is a single whole-product observation. A row that is
-    hidden, trashed, switched off by the owner, or already locked out
-    manually is skipped: that is a decision the owner already made, not news.
+    checkout reserves against it, the storefront greys out from it). Only
+    active variants are observed; a stale key left behind by a removed option
+    cannot raise a false alarm. Values that cannot be parsed as an integer
+    (a network/timeout sentinel or blank cell) are skipped rather than counted
+    as zero, so a failed fetch never emails "out of stock". A row that is
+    hidden, trashed, switched off by the owner, or already locked out manually
+    is skipped: that is a decision the owner already made, not news.
     """
     import catalog as catalog_mod
     row = product if isinstance(product, dict) else {}
@@ -139,16 +148,13 @@ def variant_quantities(product):
         return []
     if catalog_mod._manual_stock_lock(row) or catalog_mod.is_stock_locked(row.get("id")):
         return []
+    active = catalog_mod.active_option_stock(row)
+    if active:
+        return list(active.items())
     option_stock = row.get("optionStock")
-    out = []
     if isinstance(option_stock, dict) and option_stock:
-        for key, value in option_stock.items():
-            try:
-                qty = max(0, int(str(value).strip() or 0))
-            except (TypeError, ValueError):
-                qty = 0
-            out.append((str(key), qty))
-        return out
+        # Every entry was unparseable: no confident reading, no alert.
+        return []
     # No grid: the parent quantity IS the sellable unit.
     return [("", catalog_mod.stock_of(row))]
 
@@ -160,9 +166,10 @@ def observe_product(product):
     if not pid:
         return []
     import catalog as catalog_mod
-    total = catalog_mod.stock_of(row)
+    total = catalog_mod.product_stock_units(row)
     # A non-variant product is judged on the TOTAL; a variant grid is judged on
-    # each variant, and the total is reported alongside for context.
+    # each ACTIVE variant, and the active-variant total is reported alongside
+    # so an old zeroed parent never marks a still-selling product out of stock.
     threshold = low_stock_threshold()
     observations = []
     for option, qty in variant_quantities(row):

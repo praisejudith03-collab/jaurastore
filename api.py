@@ -5283,6 +5283,98 @@ def admin_accounting_expense_create():
                    balances=accounting_mod.bank_balances(batches, updated, settings))
 
 
+@api.get("/admin/accounting/profit-bands")
+@authmod.require_admin
+def admin_accounting_profit_bands():
+    """Clean NGN and CFA profit bands: Gross sales, Costs & expenses, Net profit."""
+    import profit as profit_mod
+    orders = _money_orders()
+    expenses = _money_expenses()
+    batches = _money_batches()
+    report = profit_mod.report(orders, expenses, batches, "all")
+    bands = {}
+    for currency in ("NGN", "CFA"):
+        row = (report.get("currencies") or {}).get(currency) or {}
+        sales = accounting_mod.amount(row.get("sales"))
+        costs = (accounting_mod.amount(row.get("supplierCost"))
+                 + accounting_mod.amount(row.get("expenses"))
+                 + accounting_mod.amount(row.get("refunds"))
+                 + accounting_mod.amount((row.get("costNeeded") or {}).get("sales")))
+        bands[currency] = {
+            "currency": currency,
+            "grossSales": sales,
+            "costsAndExpenses": costs,
+            "netProfit": accounting_mod.amount(row.get("netProfit")),
+            "orderCount": int(row.get("orderCount") or 0),
+            "profitComplete": bool(row.get("profitComplete")),
+        }
+    try:
+        import google_sheets
+        sheets = {
+            "connected": bool(google_sheets.configured()),
+            "sheetUrl": google_sheets.owner_ledger_url("NGN"),
+            "ngnUrl": google_sheets.owner_ledger_url("NGN"),
+            "cfaUrl": google_sheets.owner_ledger_url("CFA"),
+            "lastSync": google_sheets.last_sync(),
+            "autoSync": google_sheets.auto_sync_enabled(),
+        }
+    except Exception as exc:                # pragma: no cover - defensive
+        sheets = {"connected": False, "sheetError": str(exc)[:200]}
+    return _no_store(jsonify(ok=True, bands=bands, sheets=sheets))
+
+
+@api.post("/admin/accounting/ledger-expense")
+@authmod.require_admin
+@sec.require_csrf
+def admin_accounting_ledger_expense():
+    """Log a Transportation / Carton / Packaging / Misc expense to the Sheet.
+
+    Writes one row to NGN Ledger or CFA Ledger with Selling Price = 0, Cost =
+    amount spent and Net Profit = 0 - Cost (Status = "Expense"), and records the
+    same expense locally so the profit bands stay in agreement.
+    """
+    import google_sheets
+    data = request.get_json(silent=True) or {}
+    raw_category = str(data.get("category") or data.get("kind")
+                       or data.get("type") or "").strip()
+    folded = re.sub(r"[\s_\-]+", "", raw_category).lower()
+    category = google_sheets.EXPENSE_LABELS.get(folded)
+    if not category:
+        return jsonify(ok=False, error="Choose Transportation, Carton, Packaging or Misc."), 400
+    currency = accounting_mod.normalize_currency(data.get("currency"))
+    if not currency:
+        return jsonify(ok=False, error="Choose NGN or F CFA."), 400
+    amount = accounting_mod.validated_amount(data.get("amount"))
+    if amount is None or amount <= 0:
+        return jsonify(ok=False, error="Enter an amount above zero."), 400
+    note = sec.clean(data.get("note"), 300, allow_newlines=False)
+    at = _utcnow()
+    local_kind = "transport" if category == "TRANSPORTATION" else "other"
+    record = accounting_mod.new_expense(
+        local_kind, currency, amount, note=note, at=at,
+        actor=authmod.current_admin())
+    rows = _accounting_expenses()
+    if rows is not None and record:
+        updated = [record] + accounting_mod.clean_expenses(rows)
+        if _accounting_save_expenses(updated):
+            audit(authmod.current_admin(), "accounting.ledgerExpense.add",
+                  f"{category} {currency} {amount}", _ip())
+    synced, sheet_error = False, ""
+    try:
+        if not google_sheets.configured():
+            sheet_error = "Google Sheets is not connected on the server."
+        else:
+            synced = bool(google_sheets.append_expense_row({
+                "category": category, "currency": currency,
+                "amount": amount, "note": note, "at": at,
+            }))
+    except Exception as exc:
+        sheet_error = f"{type(exc).__name__}: {exc}"[:300]
+    return jsonify(ok=True, expense=record, category=category,
+                   synced=synced, sheetError=sheet_error,
+                   sheetUrl=google_sheets.owner_ledger_url(currency))
+
+
 @api.delete("/admin/accounting/expenses/<eid>")
 @authmod.require_admin
 @sec.require_csrf
@@ -10195,6 +10287,12 @@ def _sheets_auto_sync_order(payload, oid=None):
         order = dict(payload or {})
         order["id"] = order.get("id") or oid or ""
         order["status"] = "confirmed"
+        # One row per confirmed order in the owner's NGN/CFA ledger tabs,
+        # idempotent by order id, alongside the legacy batch ledger write.
+        try:
+            google_sheets.sync_owner_ledger_order_async(dict(order))
+        except Exception as exc:            # pragma: no cover - defensive
+            print(f"[sheets] owner-ledger order sync failed: {exc}")
         return bool(google_sheets.sync_order_async(order))
     except Exception as exc:                # pragma: no cover - defensive
         print(f"[sheets] order auto-sync failed: {exc}")
@@ -10221,7 +10319,9 @@ def admin_home():
     card = profit_mod.home_card(orders, expenses, _money_batches())
     try:
         import google_sheets
-        sheets = google_sheets.integration_status()
+        # Home uses the cached, network-free status: a slow Drive metadata
+        # lookup must never make Today's sales, New orders or To deliver time out.
+        sheets = google_sheets.fast_status()
     except Exception as exc:                # pragma: no cover - defensive
         sheets = {"configured": False, "connected": False,
                   "message": f"Google Sheets status unavailable: {exc}"}

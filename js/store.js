@@ -1960,15 +1960,49 @@ const JA = (() => {
   // read (variant-aware, database-backed). cardHTML shows it as "Only N left"
   // while the shelf is short, so Add to Cart and the count can never disagree;
   // sold out stays its own explicit pill rather than a vanished card.
+  function _variantStockMap(p) {
+    const primary = (p && p.optionStockStatus && Object.keys(p.optionStockStatus).length)
+      ? p.optionStockStatus : (p && p.optionStock);
+    return (primary && typeof primary === "object" && !Array.isArray(primary)) ? primary : null;
+  }
+  function _mapHasPositiveStock(map) {
+    if (!map) return false;
+    return Object.keys(map).some((key) => {
+      const raw = map[key];
+      if (raw === null || raw === undefined || raw === "") return true; // untracked
+      if (typeof raw === "string" && raw.toLowerCase() === "in") return true;
+      return Number(raw) > 0;
+    });
+  }
+  // Product-level availability for PDP / cards: active variants FIRST (any
+  // variant with stock makes the product buyable), parent stock only when there
+  // are no variants. Overrides a stale parent stock_status="out" flag so a
+  // zeroed parent can never hide variants that still have units.
+  function productAvailableUnits(idOrProduct) {
+    const p = typeof idOrProduct === "string" ? product(idOrProduct) : idOrProduct;
+    if (!p) return 0;
+    const map = _variantStockMap(p);
+    if (map && Object.keys(map).length) {
+      let sum = 0;
+      Object.keys(map).forEach((key) => {
+        const raw = map[key];
+        if (raw === null || raw === undefined || raw === "") return;
+        if (typeof raw === "string" && raw.toLowerCase() === "in") { sum += 9999; return; }
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) sum += n;
+      });
+      return sum;
+    }
+    return Math.max(0, Math.round(Number(p.stock_available != null ? p.stock_available : p.stock) || 0));
+  }
   function stockFor(idOrProduct, variant) {
     const p = typeof idOrProduct === "string" ? product(idOrProduct) : idOrProduct;
     if (!p) return 0;
-    // An explicit whole-product OFF wins over any quantity: the product is
-    // not sellable even if a variant map still carries numbers. The server
-    // publishes this as stock_status ("out") and the admin toggle writes it,
-    // so the button can never be enabled for a row the shop has switched off.
+    // An explicit whole-product OFF wins over any quantity only when there are
+    // no active variants with stock. A stale parent stock_status ("out") must
+    // never make an in-stock variant or a multi-variant product unsellable.
     if (String(p.stock_status || p.stockStatus || "").toLowerCase() === "out"
-        && !(p.optionStockStatus && Object.keys(p.optionStockStatus).length)) {
+        && !_mapHasPositiveStock(_variantStockMap(p))) {
       return 0;
     }
     // Per-variant availability from the public map. Current responses carry
@@ -3619,8 +3653,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=288";
-        const FLYER = "images/brand/logo-emblem.png?v=288";
+        const LOGO = "images/brand/logo-emblem.png?v=290";
+        const FLYER = "images/brand/logo-emblem.png?v=290";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3634,7 +3668,7 @@ const JA = (() => {
       // The storefront header uses the committed, legible emblem at every
       // breakpoint. Do not let a stale custom-logo value change that asset.
       document.querySelectorAll('header [data-brand-fixed]').forEach((img) => {
-        const fallback = "images/brand/logo-emblem.png?v=288";
+        const fallback = "images/brand/logo-emblem.png?v=290";
         if (!String(img.getAttribute("src") || "").includes("logo-emblem.png")) img.src = fallback;
       });
       if (site.shopBannerUrl) {
@@ -3847,7 +3881,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=288" srcset="images/brand/logo-emblem.png?v=288 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
+          <img src="images/brand/logo-emblem.png?v=290" srcset="images/brand/logo-emblem.png?v=290 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -4147,7 +4181,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=288" srcset="images/brand/logo-emblem.png?v=288 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=290" srcset="images/brand/logo-emblem.png?v=290 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
         </div>
         <div data-customer-care data-no-i18n>
@@ -4278,7 +4312,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=288", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=290", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4312,7 +4346,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=288";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=290";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4371,7 +4405,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=288");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=290");
     document.title = title;
     [
       ["name", "description", description],
@@ -4940,7 +4974,7 @@ const JA = (() => {
     payUnitOf, flashSaleState, flashSalePercent, flashUnit, flashLabel, lineTags, repaintPrices, paintFlashBadges,
     referralEnabled, promosEnabled,
     cart, addToCart, setQty, clearCart, cartCount, cartDetailed, cartTotal,
-    cartQtyFor, stockFor, stockLeft, stockProblems, stockProblemLine,
+    cartQtyFor, stockFor, stockLeft, productAvailableUnits, stockProblems, stockProblemLine,
     wish, isWished, toggleWish, wishDetailed, wishCount, openMini, closeMini,
     toast, upsertProduct, success, priceOnRequest, removeProduct, importProducts, applyServerProduct, syncPending, retryStrandedProducts, reloadCatalog,
     refreshCatalog, invalidateCatalogCache,

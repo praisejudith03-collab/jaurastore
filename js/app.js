@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=288";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=288";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=290";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=290";
 }
 
 function renderCategories() {
@@ -1160,7 +1160,11 @@ function renderProduct() {
   }
 }
 
+// Incremented on every PDP paint so an async reviews answer or stock-limit
+// event from a previous render can never flash an old banner or button state.
+let pdpPaintSeq = 0;
 function paintProduct(root, p) {
+  const pdpSeq = ++pdpPaintSeq;
   try { JA.track("view", { id: p.id, name: p.name, page: "product" }); } catch (e) {}
   // Meta ViewContent: the pixel fires here and the server sends the matching
   // Conversions API copy with the SAME event id (deduplicated by Meta).
@@ -1198,7 +1202,9 @@ function paintProduct(root, p) {
           url,
           priceCurrency: cur,
           price: String(price || 0),
-          availability: (JA.stockFor ? JA.stockFor(p, "") : Number(p.stock) || 0) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+          availability: (JA.productAvailableUnits ? JA.productAvailableUnits(p)
+            : (JA.stockFor ? JA.stockFor(p, "") : Number(p.stock) || 0)) > 0
+            ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
           seller: { "@type": "Organization", name: "Jaura Store" }
         }
       }
@@ -1232,7 +1238,8 @@ function paintProduct(root, p) {
       // Every pill carries a dot: the real colour when the value names one
       // (including "Black / L"), a brass ring when it is a plain size, so the
       // swatch and the written name are always read together.
-      return `<button type="button" class="opt-chip has-dot${sold ? " is-oos" : ""}" data-opt="${oi}" data-val="${JA.escape(JA.displayOptionRaw(v))}"${sold ? ' aria-disabled="true" title="Out of stock"' : ""}>
+      const rawVal = String(JA.displayOptionRaw ? JA.displayOptionRaw(v) : v).trim();
+      return `<button type="button" class="opt-chip has-dot${sold ? " is-oos" : ""}" data-opt="${oi}" data-val="${JA.escape(rawVal)}"${sold ? ' aria-disabled="true" title="Out of stock"' : ""}>
         ${hex ? `<i class="opt-dot" style="background:${hex}"></i>` : '<i class="opt-dot is-ring"></i>'}
         <span>${JA.escape(JA.displayOptionValue(opt, v))}</span>
       </button>`;
@@ -1256,7 +1263,11 @@ function paintProduct(root, p) {
     ? `<label class="pdp-product-note"><span>${JA.escape(notePrompt || t("pdp.productNote"))}</span><input type="text" name="productNote" maxlength="300" autocomplete="off" enterkeyhint="done" placeholder="${JA.escape(notePrompt ? "" : t("pdp.productNote"))}" /></label>`
     : "";
   const gallery = (JA.galleryOf ? JA.galleryOf(p) : ((p.images && p.images.length ? p.images : [p.image]) || [])).filter(Boolean).slice(0, 20);
-  const stockN = JA.stockFor ? JA.stockFor(p, "") : (Number(p.stock) || 0);
+  // Active variants decide availability first; fall back to parent stock only
+  // when there are no variants. A stale parent stock_status="out" cannot disable
+  // Add to Cart while a variant still has units.
+  const stockN = JA.productAvailableUnits ? JA.productAvailableUnits(p)
+    : (JA.stockFor ? JA.stockFor(p, "") : (Number(p.stock) || 0));
   const rev = (JA.reviews && JA.reviews(p.id)) || [];
   const revStats = (JA.reviewStats && JA.reviewStats(p.id)) || { n: 0, avg: 0 };
   let reviewSort = "newest";
@@ -1424,7 +1435,7 @@ function paintProduct(root, p) {
       });
       const pick = firstInStock != null ? firstInStock : null;
       if (pick != null) {
-        const rawPick = String(JA.displayOptionRaw ? JA.displayOptionRaw(pick) : pick);
+        const rawPick = String(JA.displayOptionRaw ? JA.displayOptionRaw(pick) : pick).trim();
         chosen[oi] = rawPick;
         if (group) {
           group.querySelectorAll("[data-val]").forEach((b) => {
@@ -1535,6 +1546,7 @@ function paintProduct(root, p) {
     }
   };
   window.addEventListener("ja:stock-limit", (event) => {
+    if (pdpSeq !== pdpPaintSeq || !root.isConnected) return;
     const detail = event && event.detail || {};
     if (String(detail.id || "") !== String(p.id)) return;
     const exactVariant = String(detail.variant || "");
@@ -1717,6 +1729,7 @@ function paintProduct(root, p) {
   fetch("api/reviews/" + encodeURIComponent(p.id))
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
+      if (pdpSeq !== pdpPaintSeq || !root.isConnected) return;
       if (!d || !d.ok || !Array.isArray(d.reviews)) return;
       const cur = (JA.reviews && JA.reviews(p.id)) || [];
       if (JA.setReviews && JSON.stringify(cur) !== JSON.stringify(d.reviews)) {

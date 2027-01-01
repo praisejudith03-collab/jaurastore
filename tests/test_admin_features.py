@@ -44,6 +44,8 @@ EMAIL = "jaurastore@gmail.com"
 EXPECTED_ADMIN_ROUTES = {
 ("GET", "/api/admin/accounting"),
     ("GET", "/api/admin/accounting/summary"),
+    ("GET", "/api/admin/accounting/profit-bands"),
+    ("POST", "/api/admin/accounting/ledger-expense"),
     ("GET", "/api/admin/accounting/google/connect"),
     ("GET", "/api/admin/accounting/google/callback"),
     ("GET", "/api/admin/accounting/google/verify"),

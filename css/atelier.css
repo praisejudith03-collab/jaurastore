@@ -2919,3 +2919,225 @@ body[data-page="bestsellers"] .best-page__empty .btn { margin-top: 10px; }
   body[data-page="home"] .how-row > div b { opacity: 1 !important; transform: none !important; transition: none !important; }
   body[data-page="home"] .how-row::before { transform: none !important; transition: none !important; }
 }
+
+/* ------------------------------------------------------------------
+   /admin/accounting — ledger desk (top panel, js/accounting-ledger.js)
+   Cocoa / cream / gold only. Soft cream bands, hairline dividers, rounded
+   corners, no heavy rectangle frames. Scoped to .ld-desk. 390px first.
+   ------------------------------------------------------------------ */
+body[data-page="accounting"] .ld-desk {
+  box-sizing: border-box;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 16px 14px 8px;
+  display: grid;
+  gap: 12px;
+  color: #46301F;
+  font-family: inherit;
+}
+body[data-page="accounting"] .ld-desk *,
+body[data-page="accounting"] .ld-desk *::before,
+body[data-page="accounting"] .ld-desk *::after { box-sizing: border-box; min-width: 0; }
+.ld-desk .ld-card {
+  background: #FFF9EF;
+  border: 1px solid #E6D8C1;
+  border-radius: 18px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+}
+.ld-desk h2, .ld-desk h3 { margin: 0; font-size: 17px; line-height: 1.25; color: #46301F; font-weight: 700; }
+.ld-desk .ld-help, .ld-desk .ld-foot { margin: 0; font-size: 13px; line-height: 1.4; color: #8A6A4F; }
+.ld-desk .ld-head { display: grid; gap: 10px; }
+.ld-desk .ld-status { margin: 4px 0 0; font-size: 13px; color: #6B4B33; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ld-desk .ld-dot { width: 8px; height: 8px; border-radius: 50%; background: #B98A4E; display: inline-block; }
+.ld-desk .ld-dot.is-ok { background: #1FAF57; }
+.ld-desk .ld-dot.is-warn { background: #B3261E; }
+.ld-desk .ld-sheet-btn,
+.ld-desk .ld-primary {
+  appearance: none; border: 0; border-radius: 999px; min-height: 46px; padding: 0 18px;
+  background: #46301F; color: #FFF9EF; font: inherit; font-weight: 700; font-size: 15px;
+  text-align: center; text-decoration: none; cursor: pointer; display: inline-flex;
+  align-items: center; justify-content: center; width: 100%;
+}
+.ld-desk .ld-sheet-btn[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.ld-desk .ld-primary { background: #B98A4E; color: #2B1D12; }
+.ld-desk .ld-primary:disabled { opacity: .6; cursor: progress; }
+.ld-desk .ld-link { appearance: none; border: 0; background: none; color: #9E4728; font: inherit; font-weight: 700; text-decoration: underline; padding: 0; cursor: pointer; }
+.ld-desk .ld-form { display: grid; gap: 10px; }
+.ld-desk .ld-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: #6B4B33; }
+.ld-desk .ld-form input,
+.ld-desk .ld-form select {
+  font: inherit; font-size: 16px; min-height: 44px; padding: 8px 12px; width: 100%;
+  border: 1px solid #E6D8C1; border-radius: 12px; background: #FFFAF1; color: #46301F;
+}
+.ld-desk .ld-feedback { margin: 0; font-size: 13px; color: #6B4B33; min-height: 1em; }
+.ld-desk .ld-bands { display: grid; gap: 10px; grid-template-columns: 1fr; }
+.ld-desk .ld-band {
+  background: #F7EBD2; border: 1px solid #E6D8C1; border-radius: 16px; padding: 12px 14px;
+  display: grid; gap: 8px;
+}
+.ld-desk .ld-band header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ld-desk .ld-band header strong { font-size: 15px; color: #46301F; }
+.ld-desk .ld-band header span { font-size: 12px; color: #8A6A4F; }
+.ld-desk .ld-band dl { margin: 0; display: grid; gap: 6px; }
+.ld-desk .ld-band dl > div { display: flex; justify-content: space-between; gap: 10px; padding-top: 6px; border-top: 1px solid #E6D8C1; }
+.ld-desk .ld-band dl > div:first-child { border-top: 0; padding-top: 0; }
+.ld-desk .ld-band dt { font-size: 13px; color: #6B4B33; }
+.ld-desk .ld-band dd { margin: 0; font-size: 15px; font-weight: 700; color: #46301F; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+.ld-desk .ld-band .ld-net dd { color: #1F6B3A; }
+.ld-desk .ld-band .ld-net.is-neg dd { color: #B3261E; }
+@media (min-width: 720px) {
+  .ld-desk .ld-head { grid-template-columns: 1fr auto; align-items: center; }
+  .ld-desk .ld-sheet-btn { width: auto; }
+  .ld-desk .ld-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+  .ld-desk .ld-form .ld-primary { grid-column: 1 / -1; }
+  .ld-desk .ld-bands { grid-template-columns: 1fr 1fr; }
+}
+
+/* ------------------------------------------------------------------
+   /admin — Jaura cocoa / cream / gold skin (scoped to body[data-page=admin])
+   Layout and hierarchy only; no new framework. Soft cream bands, hairline
+   dividers, rounded corners, calm spacing. 390px first; zero horizontal
+   overflow; padding-bottom >= 96px so the fixed bottom nav never covers a
+   button.
+   ------------------------------------------------------------------ */
+body[data-page="admin"] {
+  background-color: #FFF9EF !important;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='240' viewBox='0 0 800 240'><path d='M0 120 C 200 60 300 180 500 110 S 760 70 800 100 L800 0 L0 0 Z' fill='%23F7EBD2' fill-opacity='.85'/><path d='M0 170 C 220 110 340 230 560 160 S 760 140 800 170 L800 0 L0 0 Z' fill='%23EDE4D8' fill-opacity='.7'/></svg>") !important;
+  background-repeat: no-repeat !important;
+  background-position: top center !important;
+  background-size: 100% 240px !important;
+  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)) !important;
+  overflow-x: hidden;
+}
+body[data-page="admin"] .adx,
+body[data-page="admin"] .adx-main,
+body[data-page="admin"] .panel,
+body[data-page="admin"] .admin-card {
+  min-width: 0 !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+body[data-page="admin"] .admin-card {
+  background: #FFF9EF !important;
+  border: 1px solid #E6D8C1 !important;
+  border-radius: 18px !important;
+  box-shadow: none !important;
+}
+body[data-page="admin"] .admin-card + .admin-card { margin-top: 12px; }
+body[data-page="admin"] .admin-h { color: #46301F; }
+body[data-page="admin"] .admin-note { color: #8A6A4F; }
+
+/* Desktop sidebar: espresso / cocoa (navy mockup used for layout only). */
+@media (min-width: 901px) {
+  body[data-page="admin"] .adx-side {
+    background: #3A2616 !important;
+    border-right: 1px solid #4E3522 !important;
+    color: #F7EBD2;
+    border-radius: 0 !important;
+  }
+  body[data-page="admin"] .adx-side .adx-nav-btn { color: #E6D8C1; border-radius: 12px; }
+  body[data-page="admin"] .adx-side .adx-nav-btn:hover { background: #4E3522; color: #FFF9EF; }
+  body[data-page="admin"] .adx-side .adx-nav-btn.is-on { background: #6B4B33; color: #D4AF6A; }
+}
+
+/* Bottom tab bar + More sheet: cocoa accents on cream. */
+body[data-page="admin"] .admin-app-nav {
+  background: #FFF9EF !important;
+  border-top: 1px solid #E6D8C1 !important;
+  box-shadow: none !important;
+}
+body[data-page="admin"] .admin-app-nav button.is-on,
+body[data-page="admin"] .admin-app-nav button[aria-expanded="true"] { color: #9E4728 !important; }
+body[data-page="admin"] .admin-more-sheet {
+  background: #FFF9EF !important;
+  border: 1px solid #E6D8C1 !important;
+  border-radius: 18px !important;
+}
+body[data-page="admin"] .admin-more-sheet button.is-on,
+body[data-page="admin"] .admin-more-sheet button:hover { background: #F7EBD2 !important; color: #46301F !important; }
+
+/* Collapsed sections: closed <details> read as calm cream rows. */
+body[data-page="admin"] details.adx-fold {
+  padding: 0 !important;
+}
+body[data-page="admin"] details.adx-fold > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 48px;
+  padding: 14px;
+  margin: 0;
+  border-radius: 18px;
+  font-weight: 700;
+  color: #46301F;
+  overflow-wrap: anywhere;
+}
+body[data-page="admin"] details.adx-fold > summary::-webkit-details-marker { display: none; }
+body[data-page="admin"] details.adx-fold > summary::after {
+  content: "+";
+  flex: 0 0 auto;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #F7EBD2; color: #9E4728; font-size: 18px; line-height: 1;
+}
+body[data-page="admin"] details.adx-fold[open] > summary::after { content: "–"; }
+body[data-page="admin"] details.adx-fold[open] > summary { border-bottom: 1px solid #E6D8C1; border-radius: 18px 18px 0 0; }
+body[data-page="admin"] details.adx-fold > :not(summary) { margin-left: 14px !important; margin-right: 14px !important; }
+body[data-page="admin"] details.adx-fold[open] > :last-child { margin-bottom: 14px !important; }
+
+/* Bulk discounts: one top row for Pin & Exclude, horizontal Save, no overflow. */
+body[data-page="admin"] .deal-bulk-admin {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+body[data-page="admin"] .deal-bulk-row {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 12px 0;
+  border-top: 1px solid #E6D8C1;
+}
+body[data-page="admin"] .deal-bulk-row__top {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 12px;
+  align-items: center;
+}
+body[data-page="admin"] .deal-bulk-row__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+body[data-page="admin"] .deal-bulk-row__main { min-width: 0; overflow-wrap: anywhere; }
+body[data-page="admin"] .deal-bulk-row__foot {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: stretch;
+  min-width: 0;
+}
+body[data-page="admin"] .deal-bulk-row__label {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+}
+body[data-page="admin"] .deal-bulk-row__save {
+  flex: 0 0 auto;
+  min-width: 76px;
+  min-height: 44px;
+  white-space: nowrap;
+  writing-mode: horizontal-tb;
+  word-break: keep-all;
+}

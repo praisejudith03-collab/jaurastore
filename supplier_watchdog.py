@@ -1258,11 +1258,17 @@ def _record_stock_alerts(p: Dict[str, Any], readings) -> None:
         except Exception:
             live = False
         for option, qty, flagged in readings or []:
-            option_text = str(option or "")
+            option_text = str(option or "").strip()
             if option_text:
-                shop_stock = option_stock.get(option_text)
+                shop_stock = None
+                for os_key, os_qty in option_stock.items():
+                    if str(os_key or "").strip() == option_text:
+                        shop_stock = os_qty
+                        break
+                if shop_stock is None:
+                    shop_stock = catalog_mod.active_option_stock(listing).get(option_text)
             else:
-                shop_stock = catalog_mod.stock_of(listing)
+                shop_stock = catalog_mod.product_stock_units(listing)
             try:
                 shop_stock = int(float(shop_stock)) if shop_stock is not None else None
             except (TypeError, ValueError):

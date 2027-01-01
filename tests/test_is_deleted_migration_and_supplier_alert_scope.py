@@ -241,7 +241,7 @@ def test_missing_column_name_reads_both_spellings():
     ({"id": "a", "stock_quantity": 6, "online": True,
       "optionStock": {"Red": 0, "Blue": 6}}, "", True),
     ({"id": "a", "stock_quantity": 0, "online": True,
-      "optionStock": {"Red": 4}}, "Red", False),                        # total is zero
+      "optionStock": {"Red": 4}}, "Red", True),                         # active variant still sells
 ])
 def test_sellable_means_active_and_in_stock(row, option, expected):
     assert catalog.supplier_alert_sellable(row, option) is expected

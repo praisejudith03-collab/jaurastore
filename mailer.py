@@ -903,10 +903,15 @@ def supplier_stock_alert_email_html(alerts):
         shop = a.get("shop_stock")
         shop_text = f"your shop stock: {shop}" if shop is not None else ""
         detail = " · ".join(x for x in (sku, option, qty_text, shop_text) if x)
+        pid = _esc(str(a.get("product_id") or a.get("productId") or ""), quote=True)
+        product_link = (f'<br><a href="{_esc(_email_origin() + "/admin/products?id=" + pid, quote=True)}" '
+                        'style="color:#a97e48;font-size:12px">Open product in Admin &rarr;</a>'
+                        if pid else "")
         lines.append(
             f'<tr><td style="padding:8px 10px;border-bottom:1px solid #eee">'
             f"<b>{name}</b>"
             + (f'<br><span style="color:#777;font-size:12px">{_esc(detail)}</span>' if detail else "")
+            + product_link
             + f'</td><td style="padding:8px 10px;border-bottom:1px solid #eee;'
               f'white-space:nowrap;color:{color}"><b>{level}</b></td></tr>')
     summary = " and ".join(x for x in (
@@ -1078,10 +1083,15 @@ def inventory_stock_alert_email_html(alerts):
             except (TypeError, ValueError):
                 total_text = ""
         detail = " · ".join(x for x in (sku, option or "whole product", qty_text, total_text) if x)
+        pid = _esc(str(a.get("product_id") or a.get("productId") or ""), quote=True)
+        product_link = (f'<br><a href="{_esc(_email_origin() + "/admin/products?id=" + pid, quote=True)}" '
+                        'style="color:#a97e48;font-size:12px">Open product in Admin &rarr;</a>'
+                        if pid else "")
         lines.append(
             f'<tr><td style="padding:8px 10px;border-bottom:1px solid #eee">'
             f"<b>{name}</b>"
             + (f'<br><span style="color:#777;font-size:12px">{_esc(detail)}</span>' if detail else "")
+            + product_link
             + f'</td><td style="padding:8px 10px;border-bottom:1px solid #eee;'
               f'white-space:nowrap;color:{color}"><b>{level}</b></td></tr>')
     summary = " and ".join(x for x in (

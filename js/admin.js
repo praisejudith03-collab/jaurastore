@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=288" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=290" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -2668,11 +2668,17 @@ async function fillHome() {
   if (!cards) return;
   let data = null;
   try {
-    data = await window.JA_NET.api("api/admin/home");
+    // 15s ceiling: the summary is one aggregated read, so a slow answer is
+    // reported with a Retry button instead of spinning forever.
+    data = await window.JA_NET.api("api/admin/home", { timeout: 15000 });
   } catch (err) {
     const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
     const note = $("#home-note");
-    if (note) note.innerHTML = `<p class="hm-error" role="alert"><strong>Today's numbers could not load.</strong> ${esc(detail || "Check the connection and try again.")} This is not an all-clear.</p>`;
+    if (note) {
+      note.innerHTML = `<p class="hm-error" role="alert"><strong>Today's numbers could not load.</strong> ${esc(err && err.timeout ? "The summary did not answer within 15 seconds." : (detail || "Check the connection."))} This is not an all-clear.</p><button type="button" class="btn btn-line" id="home-retry">Retry</button>`;
+      const retry = $("#home-retry");
+      if (retry) retry.onclick = () => { note.innerHTML = `<p class="admin-note">Loading today's numbers…</p>`; fillHome(); };
+    }
     return;
   }
   const home = (data && data.home) || {};
@@ -4902,8 +4908,8 @@ function bindMarketingCurrency(repaint) {
  * builds copy for a social post - different job, different buttons.
  */
 function broadcastHubCard() {
-  return `<div class="admin-card mk-hub-card" id="mk-hub-card">
-    <h3 class="admin-h">Email broadcast hub</h3>
+  return `<details class="admin-card adx-fold mk-hub-card" id="mk-hub-card">
+    <summary class="admin-h">Email broadcast hub</summary>
     <p class="admin-note">Send to everyone who left an email at checkout or registered an account, minus anyone who unsubscribed. A big list goes out in small background batches, so this page never has to wait for it.</p>
     <div class="mk-hub-audience" id="mk-hub-audience"><p class="admin-note">Checking the audience…</p></div>
     <form id="mk-hub-form" class="mk-campaign-form">
@@ -4925,13 +4931,13 @@ function broadcastHubCard() {
       <iframe id="mk-hub-preview-frame" title="Email preview" sandbox="" referrerpolicy="no-referrer"></iframe>
     </div>
     <div class="mk-hub-progress" id="mk-hub-progress"></div>
-  </div>`;
+  </details>`;
 }
 
 function backgroundJobsCard() {
-  return `<div class="admin-card mk-jobs-card" id="mk-jobs-card">
+  return `<details class="admin-card adx-fold mk-jobs-card" id="mk-jobs-card">
+    <summary class="admin-h">Background jobs</summary>
     <div class="mk-jobs-head">
-      <h3 class="admin-h">Background jobs</h3>
       <div class="mk-jobs-head-actions">
         <button type="button" class="btn btn-line" id="mk-jobs-clear" title="Delete Completed Jobs" aria-label="Clear Log History / Delete Completed Jobs">Clear Log History</button>
         <button type="button" class="btn btn-line" id="mk-jobs-refresh">Refresh</button>
@@ -4940,7 +4946,7 @@ function backgroundJobsCard() {
     <p class="admin-note">Deletions and broadcasts finish here. A queued job is work the server has accepted; a failed one carries its reason and can be retried without re-running the request. Completed jobs auto-archive after 24 hours.</p>
     <div class="mk-jobs-stats" id="mk-jobs-stats"></div>
     <div id="mk-jobs-list"><p class="empty">Loading…</p></div>
-  </div>`;
+  </details>`;
 }
 
 let mkHubPoll = null;
@@ -5347,7 +5353,7 @@ function marketingPanel() {
   ${broadcastHubCard()}
   ${backgroundJobsCard()}
   ${broadcastFeedCardHTML()}
-  <div class="admin-card" id="mk-settings-card"><h3 class="admin-h">Referral settings</h3><p class="admin-note">Loading…</p></div><div class="admin-card" id="mk-coupons-card"><h3 class="admin-h">Coupons</h3><p class="admin-note">Loading…</p></div><div class="admin-card mk-referrals-card" id="mk-referrals-card"><h3 class="admin-h">Referral codes</h3><p class="admin-note">Loading…</p></div><div class="admin-card" id="mk-backup-card"><h3 class="admin-h">Backups</h3><p class="admin-note">Product data is backed up to GitHub automatically every night at midnight. Customer orders stay on the server. You can also run a backup right now.</p><button type="button" class="btn" id="mk-backup-now">Back up now</button><p class="admin-note" id="mk-backup-out" hidden></p></div>`;
+  <div class="admin-card" id="mk-settings-card"><h3 class="admin-h">Referral settings</h3><p class="admin-note">Loading…</p></div><div class="admin-card" id="mk-coupons-card"><h3 class="admin-h">Coupons</h3><p class="admin-note">Loading…</p></div><div class="admin-card mk-referrals-card" id="mk-referrals-card"><p class="admin-note">Loading…</p></div>`;
 }
 
 // =====================================================================
@@ -5948,8 +5954,8 @@ function restoreAutomaticBroadcastProduct(productId) {
 }
 
 function broadcastFeedCardHTML() {
-  return `<div class="admin-card" id="mk-broadcast-card">
-    <h3 class="admin-h">Channel Broadcast Feed</h3>
+  return `<details class="admin-card adx-fold" id="mk-broadcast-card">
+    <summary class="admin-h">Evening Broadcast</summary>
     <p class="admin-note">Today's rotation across the WHOLE catalogue, newest arrivals first — every live, in-stock product is reachable, and the rotation skips anything it suggested in the last ${MK_ROTATION_AVOID_DAYS} days so you never see the same few items twice. A batch of ${BC_AUTO_QUEUE_SIZE} is already queued when you open a tab. Swap any card for any product with <strong>Swap item</strong>, then share the exact photo straight to your WhatsApp Channel with one tap — nothing to copy or type.</p>
     <div class="adx-filter-bar">
       <div class="mk-bc-tabs" role="tablist" aria-label="Broadcast batch">
@@ -6494,15 +6500,6 @@ async function fillMarketing() {
       });
     }
   } catch (e) {}
-  const bk = $("#mk-backup-now");
-  if (bk && !bk.dataset.bound) {
-    bk.dataset.bound = "1";
-    bk.onclick = async () => {
-      bk.disabled = true; bk.textContent = "Backing up…"; const out = $("#mk-backup-out");
-      try { const res = await api("api/admin/backup", { method: "POST", json: {} }); if (out) { out.hidden = false; out.textContent = res.ok ? "Backup completed." : (res.error || res.note || "Backup finished with warnings."); } } catch (err) { if (out) { out.hidden = false; out.textContent = err.message || "Backup failed."; } }
-      bk.disabled = false; bk.textContent = "Back up now";
-    };
-  }
 }
 function salesPanel() {
   // Owner request 2026-11-16: Today / This week / This month / This year are
@@ -6896,7 +6893,7 @@ async function fillSalesInsights() {
     };
   });
 }
-const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", products: "Products", orders: "Orders", sales: "Batch sales", money: "Money", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
+const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", products: "Products", orders: "Orders", money: "Money", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
 // The pinned bottom dock carries the five sections the shop runs on (owner
 // directive 2026-12-27): Home, Orders, Products, Money, More. Home answers
 // today's sales/profit/new orders/to deliver; Money answers sales − supplier
@@ -6905,7 +6902,7 @@ const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", product
 // account and the retired batch ledger — stays one tap away behind "More", so
 // no admin capability is lost.
 const ADMIN_DOCK_TABS = ["home", "orders", "products", "money"];
-const ADMIN_MORE_TABS = ["deals", "sales", "marketing", "supplierAlerts", "categories", "delivery", "analytics", "settings", "account"];
+const ADMIN_MORE_TABS = ["deals", "marketing", "supplierAlerts", "categories", "delivery", "analytics", "settings", "account"];
 const ADX_ICONS = {
   analytics: `<svg viewBox="0 0 24 24"><path d="M4 19V9h3v10H4zm6.5 0V5h3v14h-3zm6.5 0v-7h3v7h-3z"/></svg>`,
   products: `<svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v9l-8 4-8-4V8zm8 4l8-4M12 12v9M12 12L4 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
@@ -6990,8 +6987,8 @@ function paintDesk(tab = "home") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=288" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
-        <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=290" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
       <main class="adx-main">
@@ -7002,7 +6999,6 @@ function paintDesk(tab = "home") {
         <section class="panel ${tab === "deals" ? "is-on" : ""}" id="panel-deals">${tab === "deals" ? dealsPanel() : ""}</section>
         <section class="panel ${tab === "products" ? "is-on" : ""}" id="panel-products">${tab !== "products" ? "" : editingId === "new" ? `<div id="form-slot">${productForm()}</div>` : (editingId ? `<div id="form-slot">${productForm(JA.product(editingId) || {})}</div>` : productsTable())}</section>
         <section class="panel ${tab === "orders" ? "is-on" : ""}" id="panel-orders">${tab === "orders" ? ordersPanel() : ""}</section>
-        <section class="panel ${tab === "sales" ? "is-on" : ""}" id="panel-sales">${tab === "sales" ? salesPanel() : ""}</section>
         <section class="panel ${tab === "marketing" ? "is-on" : ""}" id="panel-marketing">${tab === "marketing" ? marketingPanel() : ""}</section>
         <section class="panel ${tab === "supplierAlerts" ? "is-on" : ""}" id="panel-supplierAlerts">${tab === "supplierAlerts" ? supplierAlertsPanel() : ""}</section>
         <section class="panel ${tab === "categories" ? "is-on" : ""}" id="panel-categories">${tab === "categories" ? categoryManager() : ""}</section>
@@ -7020,7 +7016,6 @@ function paintDesk(tab = "home") {
     </nav>
     <div class="admin-more-sheet" id="admin-more-sheet" role="group" aria-label="More sections" hidden>
       <button type="button" data-tab="deals" class="${tab === "deals" ? "is-on" : ""}">${ADX_ICONS.deals}<span>Deals</span></button>
-      <button type="button" data-tab="sales" class="${tab === "sales" ? "is-on" : ""}">${ADX_ICONS.sales}<span>Batch sales</span></button>
       <button type="button" data-tab="marketing" class="${tab === "marketing" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Marketing</span></button>
       <button type="button" data-tab="analytics" class="${tab === "analytics" ? "is-on" : ""}">${ADX_ICONS.analytics}<span>Traffic</span></button>
       <button type="button" data-tab="supplierAlerts" class="${tab === "supplierAlerts" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Supplier Alerts</span><em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em></button>
@@ -7065,7 +7060,6 @@ function paintDesk(tab = "home") {
   if (tab === "analytics") { fillAnalytics(); startDashTimer(); }
   if (tab === "deals") { fillDeals(); }
   if (tab === "orders") { proofPage = 1; crashPage = 1; fillOrders(); fillProofs(); fillCrashReports(); refreshMailStatus(); const mt = $("#mail-test"); if (mt) mt.onclick = sendTestEmail; const cc = $("#crash-clear-all"); if (cc) cc.onclick = clearAllCrashReports; }
-  if (tab === "sales") fillSales();
   if (tab === "supplierAlerts") { fillSupplierAlerts(); fillSupplierChangeAlerts(); }
   if (tab === "marketing") { fillMarketing(); bindBroadcastFeed(); }
   if (tab === "account") bindAccount();
@@ -7424,7 +7418,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=288", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=290", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
@@ -8581,7 +8575,7 @@ const ADMIN_PATH_DESKS = {
   // left to deliver - because that is the page the owner opens on her phone.
   // Traffic is still one tap away and keeps its own deep link.
   "": "home", analytics: "analytics", products: "products",
-  orders: "orders", sales: "sales", marketing: "marketing",
+  orders: "orders", marketing: "marketing",
   "marketing/broadcast": "marketing", categories: "categories",
   delivery: "delivery", settings: "settings", account: "account",
 };
@@ -8997,11 +8991,11 @@ function dealsPanel() {
         <div class="deal-list" data-deal-list><p class="admin-note">Loading…</p></div>
       </div>
     </div>
-    <div class="deal-bulk-admin admin-card">
-      <div class="section-head"><div><div class="kicker">Automatic catalogue scan</div><h3>Bulk discounts found right now</h3></div></div>
+    <details class="deal-bulk-admin admin-card adx-fold">
+      <summary class="admin-h">Bulk discounts found right now</summary>
       <p class="admin-note">Every product already carrying its own tier rule is listed here automatically — there is nothing to configure. Pin one to the top of /deals, exclude it from the listing (its discount still applies at checkout), or give it your own label.</p>
       <div data-deal-bulk-list><p class="admin-note">Scanning the catalogue…</p></div>
-    </div>
+    </details>
   </div>`;
 }
 
@@ -9109,14 +9103,18 @@ function paintBulkPanel(rows, overrides) {
     const id = String(row.id);
     const ov = map[id] || {};
     return `<div class="deal-bulk-row" data-bulk-row="${JA.escape(id)}" data-variant="${JA.escape(row.variant || "")}">
+      <div class="deal-bulk-row__top">
+        <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-pin ${ov.pinned ? "checked" : ""} /> Pin</label>
+        <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-exclude ${ov.excluded ? "checked" : ""} /> Exclude</label>
+      </div>
       <div class="deal-bulk-row__main">
         <strong>${JA.escape(row.name || id)}</strong>
         <small>${JA.escape(row.label || row.autoLabel || `${row.minQty || row.qty}+ pcs → ${row.percent}% off`)}${row.variant ? " · " + JA.escape(row.variant) : ""}${row.customLabel ? " · your label" : ""}</small>
       </div>
-      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-pin ${ov.pinned ? "checked" : ""} /> Pin</label>
-      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-exclude ${ov.excluded ? "checked" : ""} /> Exclude</label>
-      <input class="deal-bulk-row__label" data-bulk-label maxlength="80" placeholder="Custom label (optional)" value="${JA.escape(ov.label || "")}" />
-      <button type="button" class="btn btn-line" data-bulk-save>Save</button>
+      <div class="deal-bulk-row__foot">
+        <input class="deal-bulk-row__label" data-bulk-label maxlength="80" placeholder="Custom label (optional)" value="${JA.escape(ov.label || "")}" />
+        <button type="button" class="btn btn-line deal-bulk-row__save" data-bulk-save>Save</button>
+      </div>
     </div>`;
   }).join("");
   host.querySelectorAll("[data-bulk-row]").forEach((row) => {
