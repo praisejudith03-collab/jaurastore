@@ -437,18 +437,31 @@ def test_the_sales_tab_ships_timeframe_buttons_and_a_clickable_cost_warning():
     """Source pins for the shipped Sales tab wiring.
 
     The API is covered above; these assertions pin what the browser actually
-    gets: the four calendar timeframe buttons, a warning that opens the exact
+    gets: the four calendar timeframe windows, a warning that opens the exact
     orders, and a save that goes through the accounting order PATCH.
+
+    The old ``salesPanel()`` markup helper was orphaned (nothing called it),
+    so it was removed; the live path is ``fillSales()`` and the timeframe
+    handling it binds, which is what is pinned here now.
     """
     with open(os.path.join(ROOT, "js", "admin.js"), encoding="utf-8") as fh:
         source = fh.read()
-    panel = source[source.index("function salesPanel()"):
-                   source.index("async function fillSales()")]
-    for value, label in (("today", "Today"), ("week", "This week"),
-                         ("month", "This month"), ("year", "This year")):
-        assert f'["{value}", "{label}"]' in panel, f"missing the {label} button"
-    assert 'data-sales-range="${v}"' in panel, "the timeframe buttons carry their key"
-    assert "sales-cost-fix" in panel, "the missing-cost editor container is missing"
+    assert "function salesPanel(" not in source, "the orphaned salesPanel() is back"
+    assert "async function fillSales()" in source, "the live fillSales() must stay"
+    fill = source[source.index("async function fillSales()"):
+                  source.index("function renderSalesCostFix()")]
+    # The four calendar windows are the period keys fillSales sends, and
+    # anything else (All time / a legacy day count) keeps the ?days= contract.
+    assert 'const SALES_TIMEFRAMES = ["today", "week", "month", "year"];' in source
+    assert 'params.set("period", salesRange)' in fill
+    assert 'params.set("days", salesRange)' in fill
+    # The timeframe buttons carry their key in data-sales-range, and clicking
+    # one re-runs the tab with that window (and repoints the CSV export).
+    assert '"[data-sales-range]"' in fill, "the timeframe buttons are not bound"
+    assert "b.dataset.salesRange" in fill, "the timeframe buttons carry their key"
+    assert "updateSalesCsv()" in fill
+    assert '"#sales-kpis"' in fill and '"#sales-cost-fix"' in fill, \
+        "the missing-cost editor container is missing"
     # The warning is a control, not a dead end.
     assert "sales-cost-fix-toggle" in source
     assert "Add their supplier cost here" in source

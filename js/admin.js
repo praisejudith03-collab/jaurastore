@@ -5614,6 +5614,28 @@ function broadcastScheduledFeedFor(slot) {
     const product = byId.get(row.id);
     if (product && !used.has(row.id)) { result.push(product); used.add(row.id); }
   });
+  // Removing a pinned product's natural copy above frees its slot (the pin
+  // now appears once, in its pinned position, instead of twice), shrinking
+  // the batch below the automatic size. Backfill those freed slots from
+  // unused eligible rotation candidates - live, in-stock rows the rotation
+  // itself could have suggested - so a swap never silently shortens the
+  // batch. Custom "adds" above already pushed the result past the automatic
+  // size, so they are never trimmed back: the loop only runs while the
+  // batch is still short, and a product the owner swapped OUT is never
+  // resurrected to fill the gap.
+  if (result.length < automatic.length) {
+    const swappedOut = new Set(
+      overrides.map((row) => String(row.replaces || "")).filter(Boolean));
+    const candidates = marketingSortNewestFirst(broadcastEligibleProducts());
+    for (const candidate of candidates) {
+      if (result.length >= automatic.length) break;
+      const id = String(candidate && candidate.id);
+      if (candidate && !used.has(id) && !swappedOut.has(id)) {
+        result.push(candidate);
+        used.add(id);
+      }
+    }
+  }
   return result;
 }
 
@@ -6500,46 +6522,6 @@ async function fillMarketing() {
       });
     }
   } catch (e) {}
-}
-function salesPanel() {
-  // Owner request 2026-11-16: Today / This week / This month / This year are
-  // the primary timeframe buttons. "All time" stays for the full history, and
-  // the From / To boxes still narrow any of them to exact dates.
-  const opts = [["today", "Today"], ["week", "This week"], ["month", "This month"],
-                ["year", "This year"], ["all", "All time"]];
-  const periods = [["week", "Weekly"], ["month", "Monthly"], ["year", "Yearly"]];
-  return `
-    <div class="an-top">
-      <h3 class="admin-h" style="margin:0">Profit analytics · pushed batches</h3>
-      <div class="an-range">
-        <div class="sales-cur-switch" role="group" aria-label="Profit currency">
-          <button type="button" class="an-rng${salesProfitCurrency === "NGN" ? " is-on" : ""}" data-sales-cur="NGN">₦ NGN</button>
-          <button type="button" class="an-rng${salesProfitCurrency === "CFA" ? " is-on" : ""}" data-sales-cur="CFA">FCFA</button>
-        </div>
-        ${periods.map(([v, label]) => `<button type="button" class="an-rng${salesProfitPeriod === v ? " is-on" : ""}" data-sales-period="${v}">${label}</button>`).join("")}
-        <a class="btn btn-line" href="/admin/accounting">Accounting queue</a>
-        <a class="btn btn-line" href="/admin/accounting#import">📥 Import historical CSV</a>
-      </div>
-    </div>
-    <p class="admin-note">Revenue, supplier cost, transport and net profit for the batches you pushed off the accounting desk, organised by batch name and date. Batch snapshots are immutable, so history stays exactly as it was the day you pushed it.</p>
-    <div class="stats" id="sales-profit-kpis"><div class="stat"><span class="kicker">Loading</span><b>…</b></div></div>
-    <div class="sales-balance-strip" id="sales-balance-strip"></div>
-    <h3 class="admin-h">Pushed batches</h3><div id="sales-batches" class="empty">Loading…</div>
-    <hr class="admin-sep" />
-    <div class="an-top">
-      <h3 class="admin-h" style="margin:0">Confirmed sales</h3>
-      <div class="an-range">
-        ${opts.map(([v, label]) => `<button type="button" class="an-rng${String(salesRange) === v ? " is-on" : ""}" data-sales-range="${v}" aria-pressed="${String(salesRange) === v}">${label}</button>`).join("")}
-        <a class="an-rng" id="sales-csv" href="api/admin/sales.csv?days=30">Export CSV</a>
-      </div>
-    </div>
-    <div class="adx-filter-bar sales-filters" aria-label="Filter sales"><input id="sales-search" type="search" placeholder="Search customer, order, product…" autocomplete="off" value="${esc(salesSearch)}" /><label>From <input id="sales-from" type="date" value="${esc(salesFrom)}" /></label><label>To <input id="sales-to" type="date" value="${esc(salesTo)}" /></label><button type="button" class="btn btn-line" id="sales-filter-clear">Clear</button></div>
-    <p class="admin-note">Only confirmed orders count as sales. Pending orders are listed separately below. Today, This week, This month and This year are calendar windows (a week starts Monday, a month on the 1st); All time covers the full history, and the From / To boxes narrow any of them. Every card, the top products and the CSV export follow the window you pick.</p>
-    <div class="stats" id="sales-kpis"><div class="stat"><span class="kicker">Loading</span><b>…</b></div></div>
-    <p class="admin-note sales-cost-note" id="sales-cost-note" role="status" aria-live="polite"></p>
-    <div class="sales-cost-fix" id="sales-cost-fix" hidden></div>
-    <p class="admin-note" id="sales-pending">Loading…</p>
-    <h3 class="admin-h">Top products</h3><div id="sales-top" class="empty">Loading…</div>`;
 }
 async function fillSales() {
   fillSalesInsights();

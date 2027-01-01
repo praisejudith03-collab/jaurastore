@@ -170,18 +170,20 @@ vm.runInContext(storeSrc, sandbox, { filename: "js/store.js" });
 vm.runInContext(adminSrc, sandbox, { filename: "js/admin.js" });
 
 // ------------------------------------------------------------ 1. the panel
-const panel = vm.runInContext("salesPanel()", sandbox);
+// The orphaned salesPanel() markup helper was removed (nothing called it);
+// fillSales() below is the live path, so pin its timeframe wiring instead.
+// The clickable Today / This week / This month / This year / All time buttons
+// themselves are driven behaviourally in section 5 via the range-button stubs.
+check("the orphaned salesPanel() markup helper is gone",
+  vm.runInContext("typeof salesPanel", sandbox) === "undefined"
+    && !adminSrc.includes("function salesPanel("));
 check("the Sales tab ships Today / This week / This month / This year",
-  ["today:Today", "week:This week", "month:This month", "year:This year"]
-    .every((pair) => {
-      const [key, label] = pair.split(":");
-      return panel.includes(`data-sales-range="${key}"`) && panel.includes(`>${label}</button>`);
-    }),
-  panel.slice(0, 420));
+  adminSrc.includes('const SALES_TIMEFRAMES = ["today", "week", "month", "year"];')
+    && adminSrc.includes('params.set("period", salesRange)'));
 check("all-time stays available for the full history",
-  panel.includes('data-sales-range="all"') && panel.includes(">All time</button>"));
-check("the missing-cost editor container is in the panel",
-  panel.includes('id="sales-cost-fix"'));
+  adminSrc.includes('params.set("days", salesRange)'));
+check("the missing-cost editor container is wired into fillSales",
+  adminSrc.includes('"#sales-cost-fix"'));
 
 // ------------------------------------------------------- 2. the first paint
 await vm.runInContext("fillSales()", sandbox);

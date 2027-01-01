@@ -2500,7 +2500,7 @@ def load_categories_table():
         # than silently hiding categories beyond an arbitrary 500-row limit.
         start = 0
         while True:
-            res = (c.table("categories").select("id,name,name_fr,image_url,image,hidden")
+            res = (c.table("categories").select("id,name,name_fr,image_url,hidden")
                    .order("id")
                    .range(start, start + 499).execute())
             batch = _res_data(res)
