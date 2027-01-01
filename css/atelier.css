@@ -2962,10 +2962,10 @@ body[data-page="accounting"] .ld-desk *::after { box-sizing: border-box; min-wid
   align-items: center; justify-content: center; width: 100%;
 }
 .ld-desk .ld-sheet-btn[aria-disabled="true"] { opacity: .5; pointer-events: none; }
-.ld-desk a.ld-sheet-btn,
-.ld-desk a.ld-sheet-btn:visited,
-.ld-desk a.ld-sheet-btn:hover,
-.ld-desk a.ld-sheet-btn:focus-visible { color: #FFF9EF; }
+body[data-page="accounting"] .ld-desk a.ld-sheet-btn,
+body[data-page="accounting"] .ld-desk a.ld-sheet-btn:visited,
+body[data-page="accounting"] .ld-desk a.ld-sheet-btn:hover,
+body[data-page="accounting"] .ld-desk a.ld-sheet-btn:focus-visible { color: #FFF9EF; }
 .ld-desk .ld-primary { background: #B98A4E; color: #2B1D12; }
 .ld-desk .ld-primary:disabled { opacity: .6; cursor: progress; }
 .ld-desk .ld-link { appearance: none; border: 0; background: none; color: #9E4728; font: inherit; font-weight: 700; text-decoration: underline; padding: 0; cursor: pointer; }

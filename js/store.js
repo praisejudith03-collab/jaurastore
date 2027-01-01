@@ -3660,8 +3660,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=292";
-        const FLYER = "images/brand/logo-emblem.png?v=292";
+        const LOGO = "images/brand/logo-emblem.png?v=293";
+        const FLYER = "images/brand/logo-emblem.png?v=293";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3675,7 +3675,7 @@ const JA = (() => {
       // The storefront header uses the committed, legible emblem at every
       // breakpoint. Do not let a stale custom-logo value change that asset.
       document.querySelectorAll('header [data-brand-fixed]').forEach((img) => {
-        const fallback = "images/brand/logo-emblem.png?v=292";
+        const fallback = "images/brand/logo-emblem.png?v=293";
         if (!String(img.getAttribute("src") || "").includes("logo-emblem.png")) img.src = fallback;
       });
       if (site.shopBannerUrl) {
@@ -3888,7 +3888,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=292" srcset="images/brand/logo-emblem.png?v=292 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
+          <img src="images/brand/logo-emblem.png?v=293" srcset="images/brand/logo-emblem.png?v=293 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -4188,7 +4188,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=292" srcset="images/brand/logo-emblem.png?v=292 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=293" srcset="images/brand/logo-emblem.png?v=293 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
         </div>
         <div data-customer-care data-no-i18n>
@@ -4319,7 +4319,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=292", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=293", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4353,7 +4353,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=292";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=293";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4412,7 +4412,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=292");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=293");
     document.title = title;
     [
       ["name", "description", description],
