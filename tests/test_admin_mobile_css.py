@@ -178,9 +178,9 @@ def test_admin_mobile_body_reserves_the_pinned_dock_space():
         rule = _rule(body, 'body[data-page="admin"]')
         pad = _prop(rule, "padding-bottom")
         m = re.match(r"calc\((\d+)px", pad)
-        if pad and (m and int(m.group(1)) >= 70):
+        if pad and (m and int(m.group(1)) >= 96):
             ok = True
-    assert ok, "the mobile admin body must reserve >=70px (+safe-area) for the dock"
+    assert ok, "the mobile admin body must reserve >=96px (+safe-area) for the dock"
 
 
 def test_admin_inputs_are_sixteen_pixels_to_stop_ios_zoom():

@@ -20,6 +20,10 @@
 
   const root = document.getElementById("accounting-root");
   if (!root) return;
+  // The legacy desk is closed by default; it opens itself when sign-in or the
+  // CSV importer needs it.
+  const legacyWrap = document.getElementById("legacy-accounting");
+  const openLegacy = () => { if (legacyWrap) legacyWrap.open = true; };
 
   const STAGE_PAGE_SIZE = 40;
   const REFERENCE_SPREADSHEET_ID = "1qT_YYqPt4pfTL7URxbePZnmFLLVljaRbBhh0qt_5AzE";
@@ -236,6 +240,7 @@
   }
 
   function showLogin(message = "") {
+    openLegacy();
     root.innerHTML = `
       <section class="aa-login-shell">
         <a class="aa-wordmark" href="/admin">JAURA <span>STORE</span></a>
@@ -558,7 +563,7 @@
           </table>
         </div>
         ${displayList.length > state.shown ? `<button type="button" class="aa-button aa-button-more" data-action="more">Show ${Math.min(STAGE_PAGE_SIZE, displayList.length - state.shown)} more (${displayList.length - state.shown} hidden)</button>` : ""}
-        <p class="aa-sheet-hint">One staging line is shown for each ordered product, with its own selling price, supplier cost and supplier URL. Order profit combines all product lines, then subtracts discounts and transport. Supplier and transport costs are entered in NGN. For FCFA rows the exact conversion is NGN ÷ the locked FX rate (for example ₦3,150 ÷ 0.45 = FCFA 7,000). Every edit saves itself. A blank manual profit field uses the formula; a filled override is the final order profit, including batch transport. Pushed orders leave this queue and land in the ${html(state.currency === "NGN" ? "NGN Ledger" : "CFA Ledger")} tab; history and profit analytics live on the <a href="/admin.html?tab=sales">Sales page</a>.</p>`
+        <p class="aa-sheet-hint">One line per product. Edits save themselves. Pushed orders move to the ${html(state.currency === "NGN" ? "NGN Ledger" : "CFA Ledger")} tab.</p>`
         : (state.search ? `<p class="aa-stage-empty">No rows match “${html(state.search)}” in the ${html(currencyName)} queue.</p>`
            : `<p class="aa-stage-empty">The ${html(state.currency === "NGN" ? "naira" : "FCFA")} queue is clean — every confirmed order has been pushed. New confirmations will appear here.</p>`)}
       </section>`;
@@ -750,7 +755,7 @@
             </details>
             ${assigned.length ? `
             <div class="aa-sourcing-assigned">
-              <p class="aa-sheet-hint">Type the supplier cost for each item and the delivery expense — it saves straight onto the order, so both this batch and the Sales page use the same figure.</p>
+              <p class="aa-sheet-hint">Enter each item’s supplier cost and the delivery expense. It saves to the order.</p>
               ${assigned.map(sourcingOrderCard).join("")}
             </div>` : `<p class="aa-stage-empty">Tick confirmed orders above to bring their items and supplier costs into this batch.</p>`}
             ${totals.missingCostOrders ? `<p class="aa-error aa-sourcing-warning" role="status">${totals.missingCostOrders} order${totals.missingCostOrders === 1 ? " has" : "s have"} no supplier cost yet — add their item costs below.</p>` : ""}
@@ -1355,6 +1360,7 @@
       // If the page was opened with #import (e.g. the Admin dashboard's
       // "Import historical CSV" link), auto-open the CSV import dialog.
       if (window.location.hash === "#import") {
+        openLegacy();
         setTimeout(() => {
           const btn = root.querySelector('[data-action="import-csv"]');
           if (btn) btn.click();

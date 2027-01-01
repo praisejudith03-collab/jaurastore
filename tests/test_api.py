@@ -1637,7 +1637,9 @@ def test_github_sync_refuses_put_without_sha_and_skips_orders_backup():
     assert "orders-backup.json" in gi
     admin = open(os.path.join(os.path.dirname(__file__), "..", "js", "admin.js"),
                  encoding="utf-8").read()
-    assert "Customer orders stay on the server" in admin
+    # The BACKUPS card was removed from /admin (owner request); the nightly
+    # GitHub backup itself still runs server-side.
+    assert "Customer orders stay on the server" not in admin
 
 
 def test_the_retired_delivery_window_cannot_be_written(client):

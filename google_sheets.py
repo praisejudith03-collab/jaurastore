@@ -2074,3 +2074,291 @@ def diagnostics(verify=False):
             "steps": steps, "lastSync": state,
             "autoSync": auto_sync_enabled()}
 
+
+
+# ----------------------------------------------------- owner-ledger append API
+# The owner's linked workbook "Jaurastore Sales & Accounting Ledger (NGN & CFA)"
+# uses two tabs with one row per confirmed order or expense. No per-order
+# transportation column: supplier/expense cost and net profit share one pair of
+# cells, with Net Profit always a live spreadsheet formula (Selling - Cost).
+# Every write is idempotent: a repeated confirmation or a retried expense POST
+# never appends the same row twice.
+OWNER_LEDGER_HEADERS = {
+    "NGN": ["Order Date", "Order ID / Label", "Location / Note",
+            "Product / Item", "Selling Price (NGN)",
+            "Supplier / Expense Cost (NGN)", "Net Profit (NGN)", "Status"],
+    "CFA": ["Order Date", "Order ID / Label", "Location / Note",
+            "Product / Item", "Selling Price (CFA)",
+            "Supplier / Expense Cost (NGN)", "Supplier / Expense Cost (CFA)",
+            "Net Profit (CFA)", "Status"],
+}
+OWNER_LEDGER_LABEL_HEADER = "Order ID / Label"
+EXPENSE_LABELS = {
+    "transportation": "TRANSPORTATION",
+    "carton": "CARTON",
+    "packaging": "PACKAGING",
+    "misc": "MISC",
+}
+
+
+def _col_letter(index):
+    """1 -> A, 8 -> H (used to build exact Sheets value ranges)."""
+    letters = ""
+    n = max(1, int(index))
+    while n:
+        n, rem = divmod(n - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def owner_ledger_url(currency="NGN", spreadsheet_id=""):
+    """Openable Google Sheets URL for one currency tab of the owner workbook."""
+    currency = _currency(currency)
+    sid = str(spreadsheet_id or "").strip() or active_ledger_spreadsheet_id()
+    return ledger_tab_url(sid, REFERENCE_TABS[currency])
+
+
+def _owner_ledger_read(spreadsheet_id, tab, width):
+    """``(header_cell_map, rows)`` for the owner ledger tab."""
+    values = _values_batch_get(
+        spreadsheet_id, [f"'{tab}'!A1:{_col_letter(width)}"])[0] or []
+    return _header_map(values), values
+
+
+def _owner_ledger_ensure_headers(spreadsheet_id, tab, headers):
+    """Write column headers ONLY on a genuinely empty tab; never overwrite."""
+    encoded_range = urllib.parse.quote(
+        f"'{tab}'!A1:{_col_letter(len(headers))}1", safe="!':")
+    url = (f"{SHEETS_API}/spreadsheets/"
+           f"{urllib.parse.quote(str(spreadsheet_id), safe='')}"
+           f"/values/{encoded_range}?valueInputOption=RAW")
+    _google_request("PUT", url, {"majorDimension": "ROWS", "values": [headers]})
+
+
+def _owner_ledger_append(spreadsheet_id, tab, row, width):
+    """Append one row with USER_ENTERED so the Net Profit formula computes."""
+    encoded_range = urllib.parse.quote(
+        f"'{tab}'!A:{_col_letter(width)}", safe="!':")
+    url = (f"{SHEETS_API}/spreadsheets/"
+           f"{urllib.parse.quote(str(spreadsheet_id), safe='')}"
+           f"/values/{encoded_range}:append"
+           "?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS")
+    _google_request("POST", url, {"majorDimension": "ROWS", "values": [row]})
+
+
+def _owner_ledger_row_with_formulas(row, position):
+    return [cell.replace("{row}", str(position)) if isinstance(cell, str) else cell
+            for cell in row]
+
+
+def _owner_ledger_label_index(headers, fallback=1):
+    index = headers.get(OWNER_LEDGER_LABEL_HEADER.lower())
+    if index is None:
+        index = headers.get("order id", fallback)
+    return int(index if index is not None else fallback)
+
+
+def append_confirmed_order_row(order):
+    """Append one confirmed-order row to NGN Ledger or CFA Ledger, once.
+
+    Idempotency key: the Order ID in column B. A reconfirmation, a retry or a
+    legacy batch push can never create a second row for the same order.
+    Returns True when a row was appended, False when it was already present or
+    the order is not confirmed.
+    """
+    order = dict(order or {})
+    if str(order.get("status") or "").strip().lower() != "confirmed":
+        return False
+    import accounting
+    currency = _currency(accounting.order_currency(order))
+    if currency not in CURRENCIES:
+        raise GoogleSheetsError("Unsupported order currency.", code="UNSUPPORTED_CURRENCY")
+    order_id = str(order.get("id") or "").strip()
+    if not order_id:
+        return False
+    entry = accounting.entry_from_order(order)
+    payload = accounting.order_payload(order)
+    items = [item for item in (payload.get("items") or []) if isinstance(item, dict)]
+    lines = []
+    for item in items[:24]:
+        name = str(item.get("name") or item.get("id") or "Item").strip()
+        qty = _number(item.get("qty")) or 1
+        variant = str(item.get("color") or item.get("variant") or "").strip()
+        lines.append(f"{qty}× {name}" + (f" · {variant}" if variant else ""))
+    sale = _number(entry.get("saleAmount"))
+    discount = _number(entry.get("discount"))
+    selling = max(0, sale - discount)
+    supplier_ngn = _number(entry.get("supplierCostNgn"))
+    supplier_cfa = _number(entry.get("supplierCostCfa"))
+    if currency == "NGN" and not supplier_ngn:
+        supplier_ngn = _number(entry.get("supplierCostInCurrency"))
+    if currency == "CFA" and not supplier_cfa:
+        supplier_cfa = _number(entry.get("supplierCostInCurrency"))
+    day = str(entry.get("date") or order.get("at") or "")[:10]
+    location = str(entry.get("location") or "").strip()
+    if not location:
+        location = " · ".join(x for x in (
+            str(payload.get("country") or "").strip(),
+            str(payload.get("city") or "").strip()) if x)
+    note = str(entry.get("notes") or "").strip()
+    location_note = " · ".join(x for x in (location, note) if x)[:240]
+    item_text = ", ".join(lines)[:400] or "Order items"
+
+    headers = OWNER_LEDGER_HEADERS[currency]
+    width = len(headers)
+    tab = REFERENCE_TABS[currency]
+    spreadsheet_id = resolve_native_reference_spreadsheet()["id"]
+    with _lock:
+        header_map, values = _owner_ledger_read(spreadsheet_id, tab, width)
+        if not values:
+            _owner_ledger_ensure_headers(spreadsheet_id, tab, headers)
+            values = [headers]
+            header_map = _header_map(headers)
+        label_col = _owner_ledger_label_index(header_map)
+        for row in values[1:]:
+            if isinstance(row, list) and len(row) > label_col \
+                    and str(row[label_col] or "").strip() == order_id:
+                return False
+        position = len(values) + 1
+        if currency == "NGN":
+            row = [day, order_id, location_note, item_text, selling,
+                   supplier_ngn, "=E{row}-F{row}", "Confirmed"]
+        else:
+            row = [day, order_id, location_note, item_text, selling,
+                   supplier_ngn, supplier_cfa, "=E{row}-G{row}", "Confirmed"]
+        _owner_ledger_append(spreadsheet_id, tab,
+                             _owner_ledger_row_with_formulas(row, position), width)
+    record_sync(True, "owner-ledger order " + order_id)
+    return True
+
+
+def append_expense_row(expense):
+    """Append one Transportation / Carton / Packaging / Misc expense row, once.
+
+    Selling Price = 0, Cost = amount spent, Net Profit = 0 - Cost (a formula
+    showing the negative expense impact), Status = "Expense". A retry with the
+    same category, note, amount and day is ignored so the row is never doubled.
+    """
+    expense = dict(expense or {})
+    raw_category = str(expense.get("category") or expense.get("label")
+                       or expense.get("kind") or expense.get("type") or "").strip()
+    key = re.sub(r"[\s_\-]+", "", raw_category).lower()
+    label = EXPENSE_LABELS.get(key)
+    if not label:
+        return False
+    currency = _currency(expense.get("currency"))
+    if currency not in CURRENCIES:
+        return False
+    amount = _number(expense.get("amount"))
+    if amount <= 0:
+        return False
+    day = str(expense.get("at") or expense.get("date") or "")[:10] \
+        or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    note = str(expense.get("note") or "").strip()[:240]
+    headers = OWNER_LEDGER_HEADERS[currency]
+    width = len(headers)
+    tab = REFERENCE_TABS[currency]
+    spreadsheet_id = resolve_native_reference_spreadsheet()["id"]
+    with _lock:
+        header_map, values = _owner_ledger_read(spreadsheet_id, tab, width)
+        if not values:
+            _owner_ledger_ensure_headers(spreadsheet_id, tab, headers)
+            values = [headers]
+            header_map = _header_map(headers)
+        label_col = _owner_ledger_label_index(header_map)
+        # Exact-content idempotency: a retried POST cannot double the expense,
+        # while two genuinely different expenses on the same day both land.
+        for row in values[1:]:
+            if not isinstance(row, list) or len(row) < width:
+                continue
+            same_label = str(row[label_col] or "").strip().upper() == label
+            same_day = str(row[0] or "").strip()[:10] == day
+            same_note = str(row[2] or "").strip() == note
+            same_cost = (_number(row[5]) == (amount if currency == "NGN" else 0)
+                         and (currency == "NGN" or _number(row[6]) == amount))
+            if same_label and same_day and same_note and same_cost:
+                return False
+        position = len(values) + 1
+        if currency == "NGN":
+            row = [day, label, note, label.title(), 0, amount,
+                   "=0-F{row}", "Expense"]
+        else:
+            row = [day, label, note, label.title(), 0, 0, amount,
+                   "=0-G{row}", "Expense"]
+        _owner_ledger_append(spreadsheet_id, tab,
+                             _owner_ledger_row_with_formulas(row, position), width)
+    record_sync(True, "owner-ledger expense " + label)
+    return True
+
+
+def sync_owner_ledger_order(order):
+    """Fail-soft wrapper used by the confirmed-order background worker."""
+    try:
+        return append_confirmed_order_row(order)
+    except Exception as exc:
+        record_sync(False, "owner-ledger order",
+                    f"{type(exc).__name__}: {exc}")
+        return False
+
+
+def sync_owner_ledger_order_async(order):
+    """Background idempotent append of a confirmed order to the owner's workbook.
+
+    Uses the connected Google Drive credential (no requirement that the app has
+    created its own auxiliary ledgers). A Sheets outage never fails the
+    confirmation. Returns True when the worker was scheduled.
+    """
+    if not configured():
+        return False
+
+    def _run():
+        try:
+            credentials = _load_credentials()
+        except Exception:
+            return
+        if not credentials or not str(credentials.get("email") or "").strip():
+            return
+        for attempt in range(3):
+            if sync_owner_ledger_order(order):
+                return
+            if attempt < 2:
+                time.sleep(0.5 * (2 ** attempt))
+
+    try:
+        threading.Thread(target=_run, name="jaura-owner-ledger-order",
+                         daemon=True).start()
+        return True
+    except Exception as exc:                         # pragma: no cover
+        record_sync(False, "owner-ledger order", f"worker could not start: {exc}")
+        return False
+
+
+def fast_status():
+    """Cached, network-free Sheets status for the Home summary.
+
+    Home must answer in a second, so it never runs the four-step Drive
+    diagnostics or resolves tab gids over the network. ``connected`` still
+    reflects the stored credential (not a guess), and the ledger links open the
+    owner's linked workbook directly.
+    """
+    sid = active_ledger_spreadsheet_id()
+    url = _spreadsheet_url(sid)
+    base = {
+        "configured": configured(), "connected": False, "email": "",
+        "ledgers": {currency: {"id": sid, "spreadsheetId": sid, "url": url,
+                               "tab": REFERENCE_TABS[currency],
+                               "source": "active-sheet"}
+                    for currency in CURRENCIES},
+        "lastSync": last_sync(), "autoSync": auto_sync_enabled(),
+        "activeSheet": {"spreadsheetId": sid, "url": url,
+                        "tabs": dict(REFERENCE_TABS)},
+    }
+    if base["configured"]:
+        try:
+            credentials = _load_credentials()
+        except Exception:
+            credentials = None
+        if credentials and _valid_credentials(credentials):
+            base["email"] = str(credentials.get("email") or "")
+            base["connected"] = True
+    return base

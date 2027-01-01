@@ -421,7 +421,7 @@ def test_admin_home_and_money_fit_phone_and_desktop_viewports(
     tab_titles = {
         "home": "Home", "orders": "Orders", "products": "Products",
         "money": "Money", "analytics": "Traffic", "deals": "Deals",
-        "sales": "Batch sales", "marketing": "Marketing",
+        "marketing": "Marketing",
         "categories": "Categories", "delivery": "Delivery",
         "settings": "Settings", "account": "Account",
     }

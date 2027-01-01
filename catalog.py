@@ -1993,27 +1993,99 @@ def is_live_product(product):
     return not is_deleted_product(product) and product.get("online") is not False
 
 
+def active_variant_keys(product):
+    """Trimmed keys of the ACTIVE variants declared by a product's options.
+
+    Returns an empty list when the product has no option grid (a plain
+    whole-product item). Keys are compared as trimmed strings so a value like
+    ``"08"`` matches its ``optionStock["08"]`` entry reliably.
+    """
+    p = product if isinstance(product, dict) else {}
+    options = p.get("options")
+    if not isinstance(options, list) or not options:
+        return []
+    keys = []
+    for group in options:
+        if not isinstance(group, dict):
+            continue
+        values = group.get("values")
+        if not isinstance(values, list):
+            continue
+        for value in values:
+            if isinstance(value, dict):
+                if value.get("active") is False:
+                    continue
+                raw = (value.get("key") if value.get("key") is not None
+                       else value.get("value", value.get("label")))
+            else:
+                raw = value
+            text = str(raw or "").strip()
+            if text:
+                keys.append(text)
+    # A comma/space-joined "Black / L" value can appear as separate optionStock
+    # keys; including each trimmed token keeps the comparison forgiving.
+    return keys
+
+
+def active_option_stock(product):
+    """``{trimmed_key: qty}`` for active variants, or ``{}`` for plain products.
+
+    Only ACTIVE variants count toward availability: an old removed colour whose
+    ``optionStock`` entry was never cleared cannot make a sold-out product look
+    in stock, nor can a zeroed parent hide a product whose active variants still
+    carry units. Unparseable / timed-out readings are ignored, never read as 0.
+    """
+    p = product if isinstance(product, dict) else {}
+    os = p.get("optionStock")
+    if not isinstance(os, dict) or not os:
+        return {}
+    active = active_variant_keys(p)
+    wanted = set(active) if active else {str(k).strip() for k in os.keys()}
+    out = {}
+    for key, value in os.items():
+        name = str(key or "").strip()
+        if name not in wanted:
+            continue
+        try:
+            out[name] = max(0, int(str(value).strip()))
+        except (TypeError, ValueError):
+            # A network/parse sentinel or null is "unknown", not zero stock.
+            continue
+    return out
+
+
+def product_stock_units(product):
+    """Sellable units for availability: active variants first, parent fallback."""
+    p = product if isinstance(product, dict) else {}
+    active = active_option_stock(p)
+    if active:
+        return sum(active.values())
+    return stock_of(p)
+
+
 def supplier_alert_sellable(product, option=""):
     """True when the shop is selling this product (or this variant) right now.
 
     The Supplier Alerts list and its owner emails only concern items that are
-    ACTIVE on the website AND IN STOCK there. A product the owner has hidden,
-    trashed, or already set to zero is handled, so a supplier change on it is
-    not news and must neither be listed nor emailed. For a variant, its own
-    optionStock figure must also be above zero.
+    ACTIVE on the website AND IN STOCK there. A multi-variant product is out of
+    stock only when ALL active variants are 0: an old zeroed parent total never
+    silences an alert for a variant that is still selling. For a variant, its
+    own active optionStock figure must also be above zero.
     """
     if not is_live_product(product):
         return False
+    active = active_option_stock(product)
+    option = str(option or "").strip()
+    if active:
+        if not option:
+            return sum(active.values()) > 0
+        folded = option.casefold()
+        for key, qty in active.items():
+            if key == option or key.casefold() == folded:
+                return qty > 0
+        return False
     if stock_of(product) <= 0:
         return False
-    option = str(option or "").strip()
-    if option:
-        option_stock = product.get("optionStock")
-        if isinstance(option_stock, dict) and option in option_stock:
-            try:
-                return int(float(option_stock.get(option) or 0)) > 0
-            except (TypeError, ValueError):
-                return False
     return True
 
 

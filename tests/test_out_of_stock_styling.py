@@ -190,7 +190,7 @@ def test_the_buttons_are_really_disabled_and_labelled():
     assert "cardHTML" in rail, (
         "the trending rail paints the store's standard cards, so sold-out "
         "buttons are disabled by cardHTML itself")
-    assert '<button class="btn" data-buy ${soldOut ? "disabled" : ""}>' in app, (
+    assert '<button class="btn" data-buy ${soldOut || pendingFallback ? "disabled" : ""}>' in app, (
         "the product page must disable Add to cart when stock is gone")
     assert 't("pdp.oos")' in app
 

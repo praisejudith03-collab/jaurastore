@@ -235,7 +235,7 @@ function paintLogin(msg, needsEmail = loginNeedsEmail) {
   $("#admin-root").innerHTML = `
     <div class="adx-login">
       <div class="adx-login-card">
-        <img class="adx-login-logo" src="images/brand/logo.jpg?v=288" alt="Jaura Store" />
+        <img class="adx-login-logo" src="images/brand/logo.jpg?v=293" alt="Jaura Store" />
         <h1 class="serif-title">Jaura Store</h1>
         <p class="adx-login-sub" data-no-i18n>Sign in to manage your store</p>
         ${msg ? `<p class="admin-err">${JA.escape(msg)}</p>` : ""}
@@ -2668,11 +2668,17 @@ async function fillHome() {
   if (!cards) return;
   let data = null;
   try {
-    data = await window.JA_NET.api("api/admin/home");
+    // 15s ceiling: the summary is one aggregated read, so a slow answer is
+    // reported with a Retry button instead of spinning forever.
+    data = await window.JA_NET.api("api/admin/home", { timeout: 15000 });
   } catch (err) {
     const detail = String((err && (err.message || (err.data && err.data.error))) || "").trim();
     const note = $("#home-note");
-    if (note) note.innerHTML = `<p class="hm-error" role="alert"><strong>Today's numbers could not load.</strong> ${esc(detail || "Check the connection and try again.")} This is not an all-clear.</p>`;
+    if (note) {
+      note.innerHTML = `<p class="hm-error" role="alert"><strong>Today's numbers could not load.</strong> ${esc(err && err.timeout ? "The summary did not answer within 15 seconds." : (detail || "Check the connection."))} This is not an all-clear.</p><button type="button" class="btn btn-line" id="home-retry">Retry</button>`;
+      const retry = $("#home-retry");
+      if (retry) retry.onclick = () => { note.innerHTML = `<p class="admin-note">Loading today's numbers…</p>`; fillHome(); };
+    }
     return;
   }
   const home = (data && data.home) || {};
@@ -4902,9 +4908,9 @@ function bindMarketingCurrency(repaint) {
  * builds copy for a social post - different job, different buttons.
  */
 function broadcastHubCard() {
-  return `<div class="admin-card mk-hub-card" id="mk-hub-card">
-    <h3 class="admin-h">Email broadcast hub</h3>
-    <p class="admin-note">Send to everyone who left an email at checkout or registered an account, minus anyone who unsubscribed. A big list goes out in small background batches, so this page never has to wait for it.</p>
+  return `<details class="admin-card adx-fold mk-hub-card" id="mk-hub-card">
+    <summary class="admin-h">Email broadcast hub</summary>
+    <p class="admin-note">Sends to every customer with an email, minus unsubscribes. Big lists go out in background batches.</p>
     <div class="mk-hub-audience" id="mk-hub-audience"><p class="admin-note">Checking the audience…</p></div>
     <form id="mk-hub-form" class="mk-campaign-form">
       <label>Broadcast type <select name="kind" id="mk-hub-kind"></select></label>
@@ -4925,22 +4931,22 @@ function broadcastHubCard() {
       <iframe id="mk-hub-preview-frame" title="Email preview" sandbox="" referrerpolicy="no-referrer"></iframe>
     </div>
     <div class="mk-hub-progress" id="mk-hub-progress"></div>
-  </div>`;
+  </details>`;
 }
 
 function backgroundJobsCard() {
-  return `<div class="admin-card mk-jobs-card" id="mk-jobs-card">
+  return `<details class="admin-card adx-fold mk-jobs-card" id="mk-jobs-card">
+    <summary class="admin-h">Background jobs</summary>
     <div class="mk-jobs-head">
-      <h3 class="admin-h">Background jobs</h3>
       <div class="mk-jobs-head-actions">
         <button type="button" class="btn btn-line" id="mk-jobs-clear" title="Delete Completed Jobs" aria-label="Clear Log History / Delete Completed Jobs">Clear Log History</button>
         <button type="button" class="btn btn-line" id="mk-jobs-refresh">Refresh</button>
       </div>
     </div>
-    <p class="admin-note">Deletions and broadcasts finish here. A queued job is work the server has accepted; a failed one carries its reason and can be retried without re-running the request. Completed jobs auto-archive after 24 hours.</p>
+    <p class="admin-note">Deletions and broadcasts finish here. Completed jobs clear after 24 hours.</p>
     <div class="mk-jobs-stats" id="mk-jobs-stats"></div>
     <div id="mk-jobs-list"><p class="empty">Loading…</p></div>
-  </div>`;
+  </details>`;
 }
 
 let mkHubPoll = null;
@@ -5325,7 +5331,7 @@ function wireEveningPost() {
 function marketingPanel() {
   return `<div class="admin-card mk-campaign-card" id="mk-campaign-card">
     <h3 class="admin-h">Send campaign</h3>
-    <p class="admin-note">Email customers with an email on file from checkout — guests and account holders who haven’t opted out. Resend sends one private copy per recipient.</p>
+    <p class="admin-note">Emails customers who have not opted out. Each person gets a private copy.</p>
     <form id="mk-campaign-form" class="mk-campaign-form">
       <label>Campaign type
         <select name="campaignType" id="mk-campaign-type">
@@ -5347,7 +5353,7 @@ function marketingPanel() {
   ${broadcastHubCard()}
   ${backgroundJobsCard()}
   ${broadcastFeedCardHTML()}
-  <div class="admin-card" id="mk-settings-card"><h3 class="admin-h">Referral settings</h3><p class="admin-note">Loading…</p></div><div class="admin-card" id="mk-coupons-card"><h3 class="admin-h">Coupons</h3><p class="admin-note">Loading…</p></div><div class="admin-card mk-referrals-card" id="mk-referrals-card"><h3 class="admin-h">Referral codes</h3><p class="admin-note">Loading…</p></div><div class="admin-card" id="mk-backup-card"><h3 class="admin-h">Backups</h3><p class="admin-note">Product data is backed up to GitHub automatically every night at midnight. Customer orders stay on the server. You can also run a backup right now.</p><button type="button" class="btn" id="mk-backup-now">Back up now</button><p class="admin-note" id="mk-backup-out" hidden></p></div>`;
+  <div class="admin-card" id="mk-settings-card"><h3 class="admin-h">Referral settings</h3><p class="admin-note">Loading…</p></div><div class="admin-card" id="mk-coupons-card"><h3 class="admin-h">Coupons</h3><p class="admin-note">Loading…</p></div><div class="admin-card mk-referrals-card" id="mk-referrals-card"><p class="admin-note">Loading…</p></div>`;
 }
 
 // =====================================================================
@@ -5948,9 +5954,9 @@ function restoreAutomaticBroadcastProduct(productId) {
 }
 
 function broadcastFeedCardHTML() {
-  return `<div class="admin-card" id="mk-broadcast-card">
-    <h3 class="admin-h">Channel Broadcast Feed</h3>
-    <p class="admin-note">Today's rotation across the WHOLE catalogue, newest arrivals first — every live, in-stock product is reachable, and the rotation skips anything it suggested in the last ${MK_ROTATION_AVOID_DAYS} days so you never see the same few items twice. A batch of ${BC_AUTO_QUEUE_SIZE} is already queued when you open a tab. Swap any card for any product with <strong>Swap item</strong>, then share the exact photo straight to your WhatsApp Channel with one tap — nothing to copy or type.</p>
+  return `<details class="admin-card adx-fold" id="mk-broadcast-card">
+    <summary class="admin-h">Evening Broadcast</summary>
+    <p class="admin-note">Today's picks from the whole catalogue. Swap any card, then share the photo to your WhatsApp Channel.</p>
     <div class="adx-filter-bar">
       <div class="mk-bc-tabs" role="tablist" aria-label="Broadcast batch">
         <button type="button" class="an-rng is-on" data-bc-slot="morning">☀️ Morning batch</button>
@@ -5965,7 +5971,7 @@ function broadcastFeedCardHTML() {
       <div class="mk-bc-picker-panel">
         <div class="mk-bc-picker-head"><h3 id="mk-bc-picker-title">Select custom product</h3><button type="button" class="au-link-btn" id="mk-bc-picker-close" aria-label="Close product picker">Close</button></div>
         <div class="mk-bc-picker-filters"><input type="search" id="mk-bc-picker-search" placeholder="Search by title, SKU or category…" autocomplete="off" /><select id="mk-bc-picker-category" aria-label="Filter products by category"><option value="">All Categories</option>${[...new Set((JA.products ? JA.products() : []).map((p) => p.category).filter(Boolean))].sort().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></div>
-        <p class="admin-note mk-bc-picker-hint">Every catalogue product is listed <strong>newest to oldest</strong> — ready-to-post items first. Search, or scroll for more; the list loads as you scroll.</p>
+        <p class="admin-note mk-bc-picker-hint">Newest first. Search, or scroll to load more.</p>
         <div class="mk-bc-picker-results" id="mk-bc-picker-results" tabindex="0"></div>
       </div>
     </div>
@@ -6398,7 +6404,7 @@ async function fillMarketing() {
   try {
     const d = await api("api/admin/growth/settings"); const s = d.settings || {}; mkGrowthSettings = s; const card = $("#mk-settings-card");
     if (card) {
-      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo-code discount: when it is OFF, the checkout promo box disappears, no coupon can be redeemed, and no per-product bulk discount is applied — your coupons are kept intact and come back the moment you switch it back ON.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One scheduled sale for the <strong>whole shop</strong>, applied automatically at checkout with <strong>no promo code</strong>. While it is ON and inside the dates below, every product price drops by this percentage and the shop labels it <em>Store-Wide Sale</em>. It is separate from per-product bulk discounts (those live on each product). When you switch it OFF or the end time passes, all prices return to normal and every sale badge disappears on its own.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
+      card.innerHTML = `<h3 class="admin-h">Discounts, promos & referral settings</h3><form id="mk-set-form" class="admin-form"><label class="mk-toggle"><input type="checkbox" name="promosEnabled" ${s.promosEnabled === 0 || s.promosEnabled === false ? "" : "checked"} /> Promotions ON — promo codes, coupons and per-product bulk discounts are live at checkout</label><p class="admin-note">Master switch for every promo code. When OFF, no coupon works. Your coupons are kept.</p><h4>Store-Wide Flash Sale</h4><p class="admin-note">One sale for the whole shop, applied at checkout with no code. It ends on its own at the set time.</p><label class="mk-toggle"><input type="checkbox" name="flashSaleEnabled" data-flash-toggle ${s.flashSaleEnabled === 1 || s.flashSaleEnabled === true ? "checked" : ""} /> Store-Wide Flash Sale ON</label><div class="admin-grid"><label>Discount %<input name="flashSalePercent" type="number" min="0" max="90" step="1" value="${num(s.flashSalePercent)}" placeholder="e.g. 15" /></label><label>Starts (your local time)<input name="flashSaleStart" type="datetime-local" value="${localInputValue(s.flashSaleStart)}" /></label><label>Ends (your local time)<input name="flashSaleEnd" type="datetime-local" value="${localInputValue(s.flashSaleEnd)}" /></label><label>Banner text (optional)<input name="flashSaleBanner" type="text" maxlength="200" value="${esc(s.flashSaleBanner || "")}" placeholder="Flash Sale — 15% Off Everything!" /></label></div><p class="admin-note" id="mk-flash-note"></p><hr /><h4>Minimum order rule — Benin &amp; Togo deliveries</h4><label class="mk-toggle"><input type="checkbox" name="minimumOrderEnabled" ${s.minimumOrderEnabled === 0 || s.minimumOrderEnabled === false ? "" : "checked"} /> Minimum order requirement ON</label><div class="admin-grid"><label>Minimum order (CFA)<input name="minOrderCfa" type="number" min="0" step="50" value="${num(s.minOrderCfa === undefined || s.minOrderCfa === null ? 5000 : s.minOrderCfa)}" /></label></div><p class="admin-note">Deliveries to Benin &amp; Togo must reach this basket total. Type <strong>0</strong> to switch the rule OFF completely. The naira floor follows automatically from the live exchange rate (managed in <a href="/admin.html?tab=settings">Settings → Store settings</a>): <span id="mk-min-note"></span></p><hr /><label class="mk-toggle"><input type="checkbox" name="referralEnabled" ${s.referralEnabled ? "checked" : ""} /> Referral programme ON — qualifying orders get a shareable code</label><div class="admin-grid"><label>Minimum spend for a code (₦)<input name="minSpendNgn" type="number" min="0" value="${num(s.minSpendNgn)}" /></label><label>Friend's promo discount %<input name="buyerPercent" type="number" min="1" max="50" value="${num(s.buyerPercent)}" /></label><label>Referrer reward coupon % (max 10)<input name="referrerPercent" type="number" min="1" max="10" value="${num(s.referrerPercent)}" /></label><label>Orders needed for the reward<input name="milestone" type="number" min="1" max="100" value="${num(s.milestone)}" /></label></div><p class="admin-note" id="mk-cfa-note"></p><p class="admin-note">NGN → CFA exchange rate: <strong>1 ₦ = ${num(s.cfaRate)} CFA</strong> — edit it in <a href="/admin.html?tab=settings">Settings → Store settings</a>, next to the bank details. It drives storefront prices, the minimum-order floor and FCFA supplier-cost conversion; each confirmed order locks in the rate that was live at confirmation.</p><button class="btn" type="submit">Save settings</button></form>`;
       const cfaNote = () => { const f = $("#mk-set-form"); const note = $("#mk-cfa-note"); if (!f || !note) return; const spend = Number(f.minSpendNgn.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = rate > 0 ? `CFA shoppers qualify from ${Math.round(spend * rate).toLocaleString()} CFA (₦${spend.toLocaleString()} × ${rate}).` : ""; };
       const minNote = () => { const f = $("#mk-set-form"); const note = $("#mk-min-note"); if (!f || !note) return; const minCfa = Number(f.minOrderCfa.value) || 0; const rate = Number((mkGrowthSettings || {}).cfaRate) || 0; note.textContent = minCfa <= 0 ? "the rule is OFF — any basket total is accepted." : rate > 0 ? `${Math.round(minCfa).toLocaleString()} CFA ≈ ₦${Math.round(minCfa / rate).toLocaleString()}.` : ""; };
       cfaNote(); minNote(); ["minSpendNgn"].forEach((n) => { const el = $("#mk-set-form") && $("#mk-set-form")[n]; if (el) el.addEventListener("input", cfaNote); });
@@ -6464,7 +6470,7 @@ async function fillMarketing() {
     if (card) {
       const promosOff = mkGrowthSettings && (mkGrowthSettings.promosEnabled === 0 || mkGrowthSettings.promosEnabled === false);
       const rows = (d.coupons || []).map((c) => `<tr><td><strong>${esc(c.code)}</strong>${c.kind === "reward" ? ' <small>(auto reward)</small>' : ""}</td><td>${num(c.percent)}%</td><td>${num(c.uses)}${c.max_uses ? " / " + num(c.max_uses) : ""}</td><td>${c.expires_at ? esc(c.expires_at) : "—"}</td><td>${c.active ? "Active" : "Off"}</td><td class="mk-row-actions"><button type="button" class="btn btn-line" data-mk-cp-toggle="${esc(c.code)}" data-on="${c.active ? 1 : 0}">${c.active ? "Turn off" : "Turn on"}</button><button type="button" class="btn btn-line" data-mk-cp-del="${esc(c.code)}">Delete</button></td></tr>`).join("");
-      card.innerHTML = `<h3 class="admin-h">Coupons</h3>${promosOff ? `<p class="admin-note"><strong>Promotions are currently OFF.</strong> Your coupons stay saved below, but customers cannot redeem any code until Promotions are switched back ON above.</p>` : ""}<form id="mk-cp-form" class="mk-inline-form"><input name="code" placeholder="Code (blank = auto)" maxlength="24" /><input name="percent" type="number" placeholder="%" min="1" max="90" required style="width:80px" /><input name="maxUses" type="number" placeholder="Max uses" min="1" style="width:110px" /><input name="expiresAt" type="date" title="Expiry date (optional)" /><input name="note" placeholder="Note (optional)" maxlength="200" /><button class="btn" type="submit">Create coupon</button></form>${rows ? `<table class="mk-table"><thead><tr><th>Code</th><th>%</th><th>Uses</th><th>Expires</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="empty">No coupons yet.</p>`}`;
+      card.innerHTML = `<h3 class="admin-h">Coupons</h3>${promosOff ? `<p class="admin-note"><strong>Promotions are OFF.</strong> No code can be redeemed until you switch them back on.</p>` : ""}<form id="mk-cp-form" class="mk-inline-form"><input name="code" placeholder="Code (blank = auto)" maxlength="24" /><input name="percent" type="number" placeholder="%" min="1" max="90" required style="width:80px" /><input name="maxUses" type="number" placeholder="Max uses" min="1" style="width:110px" /><input name="expiresAt" type="date" title="Expiry date (optional)" /><input name="note" placeholder="Note (optional)" maxlength="200" /><button class="btn" type="submit">Create coupon</button></form>${rows ? `<table class="mk-table"><thead><tr><th>Code</th><th>%</th><th>Uses</th><th>Expires</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="empty">No coupons yet.</p>`}`;
       $("#mk-cp-form").onsubmit = async (e) => {
         e.preventDefault(); const fd = new FormData(e.target); const body = { code: fd.get("code"), percent: Number(fd.get("percent")), note: fd.get("note") }; if (fd.get("maxUses")) body.maxUses = Number(fd.get("maxUses")); if (fd.get("expiresAt")) body.expiresAt = fd.get("expiresAt") + " 23:59:59";
         try { const res = await api("api/admin/coupons", { method: "POST", json: body }); JA.success("Coupon created: " + res.code); fillMarketing(); } catch (err) { JA.toast(err.message || "Could not create the coupon."); }
@@ -6494,15 +6500,6 @@ async function fillMarketing() {
       });
     }
   } catch (e) {}
-  const bk = $("#mk-backup-now");
-  if (bk && !bk.dataset.bound) {
-    bk.dataset.bound = "1";
-    bk.onclick = async () => {
-      bk.disabled = true; bk.textContent = "Backing up…"; const out = $("#mk-backup-out");
-      try { const res = await api("api/admin/backup", { method: "POST", json: {} }); if (out) { out.hidden = false; out.textContent = res.ok ? "Backup completed." : (res.error || res.note || "Backup finished with warnings."); } } catch (err) { if (out) { out.hidden = false; out.textContent = err.message || "Backup failed."; } }
-      bk.disabled = false; bk.textContent = "Back up now";
-    };
-  }
 }
 function salesPanel() {
   // Owner request 2026-11-16: Today / This week / This month / This year are
@@ -6896,7 +6893,7 @@ async function fillSalesInsights() {
     };
   });
 }
-const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", products: "Products", orders: "Orders", sales: "Batch sales", money: "Money", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
+const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", products: "Products", orders: "Orders", money: "Money", marketing: "Marketing", supplierAlerts: "Supplier Stock Alerts", categories: "Categories", delivery: "Delivery", settings: "Settings", account: "Account", };
 // The pinned bottom dock carries the five sections the shop runs on (owner
 // directive 2026-12-27): Home, Orders, Products, Money, More. Home answers
 // today's sales/profit/new orders/to deliver; Money answers sales − supplier
@@ -6905,7 +6902,7 @@ const TAB_TITLES = { home: "Home", analytics: "Traffic", deals: "Deals", product
 // account and the retired batch ledger — stays one tap away behind "More", so
 // no admin capability is lost.
 const ADMIN_DOCK_TABS = ["home", "orders", "products", "money"];
-const ADMIN_MORE_TABS = ["deals", "sales", "marketing", "supplierAlerts", "categories", "delivery", "analytics", "settings", "account"];
+const ADMIN_MORE_TABS = ["deals", "marketing", "supplierAlerts", "categories", "delivery", "analytics", "settings", "account"];
 const ADX_ICONS = {
   analytics: `<svg viewBox="0 0 24 24"><path d="M4 19V9h3v10H4zm6.5 0V5h3v14h-3zm6.5 0v-7h3v7h-3z"/></svg>`,
   products: `<svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v9l-8 4-8-4V8zm8 4l8-4M12 12v9M12 12L4 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
@@ -6990,8 +6987,8 @@ function paintDesk(tab = "home") {
   $("#admin-root").innerHTML = `
     <div class="adx">
       <aside class="adx-side">
-        <div class="adx-brand"><img src="images/brand/logo.jpg?v=288" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
-        <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("sales")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
+        <div class="adx-brand"><img src="images/brand/logo.jpg?v=293" alt="" /><div><strong>Jaura Store</strong><span>Store manager</span></div></div>
+        <nav class="adx-nav">${navBtn("home")}${navBtn("orders", pending || "")}${navBtn("products")}${navBtn("money")}${navBtn("deals")}${navBtn("marketing")}${navBtn("supplierAlerts")}${navBtn("categories")}${navBtn("delivery")}${navBtn("analytics")}${navBtn("settings")}${navBtn("account")}<a class="adx-nav-btn" href="/admin/accounting">${ADX_ICONS.accounting}<span>Accounting</span></a></nav>
         <div class="adx-side-foot"><a class="adx-nav-btn" href="index.html"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M9 5H5v14h14v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>View store</span></a><button type="button" class="adx-nav-btn" id="logout"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h4M13 8l4 4-4 4M17 12H8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Sign out</span></button></div>
       </aside>
       <main class="adx-main">
@@ -7002,7 +6999,6 @@ function paintDesk(tab = "home") {
         <section class="panel ${tab === "deals" ? "is-on" : ""}" id="panel-deals">${tab === "deals" ? dealsPanel() : ""}</section>
         <section class="panel ${tab === "products" ? "is-on" : ""}" id="panel-products">${tab !== "products" ? "" : editingId === "new" ? `<div id="form-slot">${productForm()}</div>` : (editingId ? `<div id="form-slot">${productForm(JA.product(editingId) || {})}</div>` : productsTable())}</section>
         <section class="panel ${tab === "orders" ? "is-on" : ""}" id="panel-orders">${tab === "orders" ? ordersPanel() : ""}</section>
-        <section class="panel ${tab === "sales" ? "is-on" : ""}" id="panel-sales">${tab === "sales" ? salesPanel() : ""}</section>
         <section class="panel ${tab === "marketing" ? "is-on" : ""}" id="panel-marketing">${tab === "marketing" ? marketingPanel() : ""}</section>
         <section class="panel ${tab === "supplierAlerts" ? "is-on" : ""}" id="panel-supplierAlerts">${tab === "supplierAlerts" ? supplierAlertsPanel() : ""}</section>
         <section class="panel ${tab === "categories" ? "is-on" : ""}" id="panel-categories">${tab === "categories" ? categoryManager() : ""}</section>
@@ -7020,7 +7016,6 @@ function paintDesk(tab = "home") {
     </nav>
     <div class="admin-more-sheet" id="admin-more-sheet" role="group" aria-label="More sections" hidden>
       <button type="button" data-tab="deals" class="${tab === "deals" ? "is-on" : ""}">${ADX_ICONS.deals}<span>Deals</span></button>
-      <button type="button" data-tab="sales" class="${tab === "sales" ? "is-on" : ""}">${ADX_ICONS.sales}<span>Batch sales</span></button>
       <button type="button" data-tab="marketing" class="${tab === "marketing" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Marketing</span></button>
       <button type="button" data-tab="analytics" class="${tab === "analytics" ? "is-on" : ""}">${ADX_ICONS.analytics}<span>Traffic</span></button>
       <button type="button" data-tab="supplierAlerts" class="${tab === "supplierAlerts" ? "is-on" : ""}">${ADX_ICONS.marketing}<span>Supplier Alerts</span><em class="adx-badge is-supplier" data-supplier-alert-badge${supplierUnread ? "" : " hidden"}>${supplierUnread}</em></button>
@@ -7065,7 +7060,6 @@ function paintDesk(tab = "home") {
   if (tab === "analytics") { fillAnalytics(); startDashTimer(); }
   if (tab === "deals") { fillDeals(); }
   if (tab === "orders") { proofPage = 1; crashPage = 1; fillOrders(); fillProofs(); fillCrashReports(); refreshMailStatus(); const mt = $("#mail-test"); if (mt) mt.onclick = sendTestEmail; const cc = $("#crash-clear-all"); if (cc) cc.onclick = clearAllCrashReports; }
-  if (tab === "sales") fillSales();
   if (tab === "supplierAlerts") { fillSupplierAlerts(); fillSupplierChangeAlerts(); }
   if (tab === "marketing") { fillMarketing(); bindBroadcastFeed(); }
   if (tab === "account") bindAccount();
@@ -7424,7 +7418,7 @@ function bindCategories() {
     if (!name) { JA.toast("Type a category name."); return; }
     const id = slugify(name) || ("cat-" + Date.now().toString(36));
     if (collectCats().some((c) => c.id === id) || JA.categories().some((c) => c.id === id)) { JA.toast("That category already exists."); return; }
-    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=288", hidden: false, order: collectCats().length }]);
+    const next = collectCats().concat([{ id, name, nameFr, image: "images/brand/logo.jpg?v=293", hidden: false, order: collectCats().length }]);
     const res = await JA.saveCategories(next);
     if (!res || res.ok === false) { JA.toast((res && res.error) || "Could not add the category. No changes are live."); return; }
     JA.success("Category added — now you can add products in " + name + ". It shows on website instantly.");
@@ -8581,7 +8575,7 @@ const ADMIN_PATH_DESKS = {
   // left to deliver - because that is the page the owner opens on her phone.
   // Traffic is still one tap away and keeps its own deep link.
   "": "home", analytics: "analytics", products: "products",
-  orders: "orders", sales: "sales", marketing: "marketing",
+  orders: "orders", marketing: "marketing",
   "marketing/broadcast": "marketing", categories: "categories",
   delivery: "delivery", settings: "settings", account: "account",
 };
@@ -8847,7 +8841,7 @@ function dealFormHTML(campaign) {
         <option value="draft"${(c.status || (c.id ? "live" : "draft")) === "draft" ? " selected" : ""}>Draft — OFF</option>
         <option value="live"${(c.status || (c.id ? "live" : "draft")) === "live" ? " selected" : ""}>Live — enabled</option>
       </select>
-      <p class="hint">New promos start as a Draft. The public Deals page presents catalogue bulk offers; every campaign type here (combo, BOGO, site-wide, flash sale, coupon) is stored and schedulable in this workspace, and none appears on the storefront until its kind is deliberately promoted.</p>
+      <p class="hint">New promos start as a Draft. Only bulk offers show on the public Deals page.</p>
     </div>
     <div class="field">
       <label for="deal-second-percent">BOGO — discount on the 2nd item (%)</label>
@@ -8997,11 +8991,11 @@ function dealsPanel() {
         <div class="deal-list" data-deal-list><p class="admin-note">Loading…</p></div>
       </div>
     </div>
-    <div class="deal-bulk-admin admin-card">
-      <div class="section-head"><div><div class="kicker">Automatic catalogue scan</div><h3>Bulk discounts found right now</h3></div></div>
-      <p class="admin-note">Every product already carrying its own tier rule is listed here automatically — there is nothing to configure. Pin one to the top of /deals, exclude it from the listing (its discount still applies at checkout), or give it your own label.</p>
+    <details class="deal-bulk-admin admin-card adx-fold">
+      <summary class="admin-h">Bulk discounts found right now</summary>
+      <p class="admin-note">Every product with its own tier rule appears here automatically. Pin, exclude or label it.</p>
       <div data-deal-bulk-list><p class="admin-note">Scanning the catalogue…</p></div>
-    </div>
+    </details>
   </div>`;
 }
 
@@ -9102,21 +9096,25 @@ function paintBulkPanel(rows, overrides) {
   dealBulkRows = Array.isArray(rows) ? rows : [];
   const map = overrides || {};
   if (!dealBulkRows.length) {
-    host.innerHTML = `<p class="admin-note">No product in the catalogue carries a bulk tier yet. Add “Bulk qty” and “Bulk %” in a product editor and it will appear here on its own.</p>`;
+    host.innerHTML = `<p class="admin-note">No product has a bulk tier yet. Add “Bulk qty” and “Bulk %” in a product editor.</p>`;
     return;
   }
   host.innerHTML = dealBulkRows.map((row) => {
     const id = String(row.id);
     const ov = map[id] || {};
     return `<div class="deal-bulk-row" data-bulk-row="${JA.escape(id)}" data-variant="${JA.escape(row.variant || "")}">
+      <div class="deal-bulk-row__top">
+        <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-pin ${ov.pinned ? "checked" : ""} /> Pin</label>
+        <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-exclude ${ov.excluded ? "checked" : ""} /> Exclude</label>
+      </div>
       <div class="deal-bulk-row__main">
         <strong>${JA.escape(row.name || id)}</strong>
         <small>${JA.escape(row.label || row.autoLabel || `${row.minQty || row.qty}+ pcs → ${row.percent}% off`)}${row.variant ? " · " + JA.escape(row.variant) : ""}${row.customLabel ? " · your label" : ""}</small>
       </div>
-      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-pin ${ov.pinned ? "checked" : ""} /> Pin</label>
-      <label class="deal-bulk-row__toggle"><input type="checkbox" data-bulk-exclude ${ov.excluded ? "checked" : ""} /> Exclude</label>
-      <input class="deal-bulk-row__label" data-bulk-label maxlength="80" placeholder="Custom label (optional)" value="${JA.escape(ov.label || "")}" />
-      <button type="button" class="btn btn-line" data-bulk-save>Save</button>
+      <div class="deal-bulk-row__foot">
+        <input class="deal-bulk-row__label" data-bulk-label maxlength="80" placeholder="Custom label (optional)" value="${JA.escape(ov.label || "")}" />
+        <button type="button" class="btn btn-line deal-bulk-row__save" data-bulk-save>Save</button>
+      </div>
     </div>`;
   }).join("");
   host.querySelectorAll("[data-bulk-row]").forEach((row) => {
