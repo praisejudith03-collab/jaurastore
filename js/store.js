@@ -221,6 +221,9 @@ const JA = (() => {
 
   let seed = [];
   let ready = null;
+  // True only after a LIVE /api/catalog answer was applied. Until then the
+  // PDP shows a neutral "checking" state instead of stock from bundled rows.
+  let liveCatalogApplied = false;
   // NO exchange-rate literal lives in this bundle. The live, admin-set rate
   // arrives on GET /api/site (cfaRate) and is cached under KEYS.fx, so an
   // offline repaint reuses the last rate the server confirmed - never a
@@ -879,12 +882,16 @@ const JA = (() => {
           // IDs alone miss stock, category, price and media updates. The
           // page needs a repaint whenever any rendered product data changes.
           const changed = JSON.stringify(next) !== JSON.stringify(seed);
+          // The first live answer must repaint even when it matches the bundled
+          // rows already on screen: those rows may still be flagged pending.
+          const firstLive = !liveCatalogApplied;
+          liveCatalogApplied = true;
           seed = next;
           window.JA_SEED = seed;
           writeCatalogCache(d.products, catalogMeta);
           // A background refresh that changed products OR homepage selectors
           // repaints the page; an identical answer never causes a flicker.
-          if (changed || featuredChanged) {
+          if (changed || featuredChanged || firstLive) {
             try { document.dispatchEvent(new CustomEvent("ja:catalog")); } catch (e) {}
           }
           return seed;
@@ -3653,8 +3660,8 @@ const JA = (() => {
         // just cleared it): drop the stored override and put the brand file
         // back everywhere, so the shop can never show a blank box or a
         // stale upload. The footer keeps its own flyer mark.
-        const LOGO = "images/brand/logo-emblem.png?v=290";
-        const FLYER = "images/brand/logo-emblem.png?v=290";
+        const LOGO = "images/brand/logo-emblem.png?v=292";
+        const FLYER = "images/brand/logo-emblem.png?v=292";
         const cur = settings();
         if (cur.logoUrl) saveSettings({ logoUrl: "" });
         document.querySelectorAll(".logo img, .foot-logo img, [data-site-logo]").forEach((img) => {
@@ -3668,7 +3675,7 @@ const JA = (() => {
       // The storefront header uses the committed, legible emblem at every
       // breakpoint. Do not let a stale custom-logo value change that asset.
       document.querySelectorAll('header [data-brand-fixed]').forEach((img) => {
-        const fallback = "images/brand/logo-emblem.png?v=290";
+        const fallback = "images/brand/logo-emblem.png?v=292";
         if (!String(img.getAttribute("src") || "").includes("logo-emblem.png")) img.src = fallback;
       });
       if (site.shopBannerUrl) {
@@ -3881,7 +3888,7 @@ const JA = (() => {
           </button>
         </div>
         <a class="logo" href="index.html">
-          <img src="images/brand/logo-emblem.png?v=290" srcset="images/brand/logo-emblem.png?v=290 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
+          <img src="images/brand/logo-emblem.png?v=292" srcset="images/brand/logo-emblem.png?v=292 1400w" sizes="170px" alt="Jaura Store" data-brand-fixed />
         </a>
         <div class="header-slot nav-right">
           <button type="button" class="icon-btn" data-open-search aria-label="${tx("nav.search")}">
@@ -4181,7 +4188,7 @@ const JA = (() => {
     return `<footer class="footer au-footer">
       <div class="wrap foot-grid">
         <div class="foot-brand">
-          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=290" srcset="images/brand/logo-emblem.png?v=290 1400w" sizes="200px" alt="Jaura Store" /></a>
+          <a class="logo foot-logo" href="index.html"><img src="images/brand/logo-emblem.png?v=292" srcset="images/brand/logo-emblem.png?v=292 1400w" sizes="200px" alt="Jaura Store" /></a>
           <p>${tx("footer.blurb")}</p>
         </div>
         <div data-customer-care data-no-i18n>
@@ -4312,7 +4319,7 @@ const JA = (() => {
     const body = welcomeField("welcome_body", "welcome_body_fr");
     const cta = welcomeField("welcome_cta_label", "welcome_cta_label_fr") || tx("promo.shop");
     const href = welcomeUrl(_siteConfig.welcome_cta_href, "shop.html", true);
-    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=290", false);
+    const img = welcomeUrl(_siteConfig.welcome_image_url, "images/brand/logo.jpg?v=292", false);
     const el = document.createElement("div");
     el.className = "welcome-pop";
     el.setAttribute("data-welcome", "");
@@ -4346,7 +4353,7 @@ const JA = (() => {
 
   const SITE = "https://jaurastore.com.ng";
   function absUrl(path) {
-    if (!path) return SITE + "/images/brand/og-cover.jpg?v=290";
+    if (!path) return SITE + "/images/brand/og-cover.jpg?v=292";
     if (path.startsWith("http") || path.startsWith("data:")) return path;
     if (path.startsWith("/")) return SITE + path;
     return SITE + "/" + String(path).replace(/^\.\//, "");
@@ -4405,7 +4412,7 @@ const JA = (() => {
     const title = opts.title || document.title || "Jaura Store";
     const description = opts.description || "Shop Jaura Store for trendy ready-to-wear clothing, shoes, bags, ankara, household goods, beauty products, and lifestyle essentials with fast delivery across Nigeria and West Africa.";
     const url = opts.url || (SITE + "/" + (file === "index.html" || file === "" ? "" : file) + (opts.keepSearch ? location.search : ""));
-    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=290");
+    const image = absUrl(opts.image || "images/brand/og-cover.jpg?v=292");
     document.title = title;
     [
       ["name", "description", description],
@@ -4974,7 +4981,7 @@ const JA = (() => {
     payUnitOf, flashSaleState, flashSalePercent, flashUnit, flashLabel, lineTags, repaintPrices, paintFlashBadges,
     referralEnabled, promosEnabled,
     cart, addToCart, setQty, clearCart, cartCount, cartDetailed, cartTotal,
-    cartQtyFor, stockFor, stockLeft, productAvailableUnits, stockProblems, stockProblemLine,
+    cartQtyFor, stockFor, stockLeft, productAvailableUnits, catalogLive: () => liveCatalogApplied, stockProblems, stockProblemLine,
     wish, isWished, toggleWish, wishDetailed, wishCount, openMini, closeMini,
     toast, upsertProduct, success, priceOnRequest, removeProduct, importProducts, applyServerProduct, syncPending, retryStrandedProducts, reloadCatalog,
     refreshCatalog, invalidateCatalogCache,

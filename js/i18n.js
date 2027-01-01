@@ -182,6 +182,7 @@ window.I18N = (() => {
     "pdp.productNote": "Product note",
     "pdp.add": "Add to Cart",
     "pdp.oos": "Out of stock",
+    "pdp.checking": "Checking availability…",
     "pdp.payIn": "Pay in {cur}",
     "pdp.hint": "Tap ₦ or CFA in the menu to switch prices · SKU {sku}",
     // Bulk-discount copy is DYNAMIC: the threshold and percentage come from
@@ -736,6 +737,7 @@ window.I18N = (() => {
     "pdp.productNote": "Note sur le produit",
     "pdp.add": "Ajouter au panier",
     "pdp.oos": "Rupture de stock",
+    "pdp.checking": "Vérification des stocks…",
     "pdp.payIn": "Payer en {cur}",
     "pdp.hint": "Touchez CFA ou ₦ dans le menu pour changer les prix · SKU {sku}",
     "bulk.label": "Remise quantité",

@@ -72,8 +72,8 @@ function t(key, vars) {
 function catCover(c) {
   const img = (c && c.image) || "";
   // A document can never render in an <img>, so fall back to the cover art.
-  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=290";
-  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=290";
+  if (img && JA.mediaKind && JA.mediaKind(img) !== "image") return "images/brand/logo.jpg?v=292";
+  return img ? (JA.asset ? JA.asset(img) : img) : "images/brand/logo.jpg?v=292";
 }
 
 function renderCategories() {
@@ -1098,6 +1098,12 @@ function pdpBulkText(p, qty) {
   return null;
 }
 
+// Availability resolves from the LIVE catalogue only. Until it does, the PDP
+// paints a neutral skeleton: never "Out of stock" from stale or bundled rows.
+function pdpCatalogLive() {
+  try { return !JA.catalogLive || !!JA.catalogLive(); } catch (e) { return true; }
+}
+
 function renderProduct() {
   const root = document.querySelector("[data-pdp]");
   if (!root) return;
@@ -1124,14 +1130,21 @@ function renderProduct() {
     const thumbs = gallery.length > 1
       ? `<div class="pdp-thumbs">${gallery.map((src, i) => `<button type="button" class="pdp-thumb${i === 0 ? " is-on" : ""}" data-src="${JA.escape(JA.asset(src))}" data-thumb="${i}">${JA.mediaHTML(src, { alt: p.name, ph })}</button>`).join("")}</div>`
       : "";
+    const pendingFallback = !pdpCatalogLive();
     let soldOut = false;
-    try { soldOut = !(JA.stockFor ? JA.stockFor(p, "") > 0 : Number(p.stock) > 0); }
-    catch (e) { soldOut = !(Number(p.stock) > 0); }
+    if (!pendingFallback) {
+      try {
+        const units = JA.productAvailableUnits ? JA.productAvailableUnits(p)
+          : (JA.stockFor ? JA.stockFor(p, "") : Number(p.stock));
+        soldOut = !(Number(units) > 0);
+      } catch (e) { soldOut = !(Number(p.stock) > 0); }
+    }
     const rightCol = `<div>
         <h1>${JA.escape(p.name || "")}</h1>
         ${JA.priceHTML(p)}
+        ${pendingFallback ? `<p class="stock-line is-pending" role="status">${t("pdp.checking")}</p>` : ""}
         ${soldOut ? `<p class="stock-line is-low">${t("pdp.oos")}</p>` : ""}
-        <div class="pdp-actions"><button class="btn" data-buy ${soldOut ? "disabled" : ""}>${soldOut ? t("pdp.oos") : t("pdp.add")}</button></div>
+        <div class="pdp-actions"><button class="btn" data-buy ${soldOut || pendingFallback ? "disabled" : ""}>${soldOut ? t("pdp.oos") : (pendingFallback ? t("pdp.checking") : t("pdp.add"))}</button></div>
       </div>`;
     root.innerHTML = `<div class="pdp-gallery">
         <div class="pdp-img" data-media-slot>
@@ -1266,8 +1279,9 @@ function paintProduct(root, p) {
   // Active variants decide availability first; fall back to parent stock only
   // when there are no variants. A stale parent stock_status="out" cannot disable
   // Add to Cart while a variant still has units.
-  const stockN = JA.productAvailableUnits ? JA.productAvailableUnits(p)
-    : (JA.stockFor ? JA.stockFor(p, "") : (Number(p.stock) || 0));
+  const pdpPending = !pdpCatalogLive();
+  const stockN = pdpPending ? 1 : (JA.productAvailableUnits ? JA.productAvailableUnits(p)
+    : (JA.stockFor ? JA.stockFor(p, "") : (Number(p.stock) || 0)));
   const rev = (JA.reviews && JA.reviews(p.id)) || [];
   const revStats = (JA.reviewStats && JA.reviewStats(p.id)) || { n: 0, avg: 0 };
   let reviewSort = "newest";
@@ -1309,7 +1323,7 @@ function paintProduct(root, p) {
       <h1>${JA.escape(JA.displayName(p))}</h1>
       ${JA.priceHTML(p)}
       ${stockN > 0 ? "" : `<p class="stock-line is-low">${t("pdp.oos")}</p>`}
-      <p class="stock-line" data-stock-line role="status" aria-live="polite"></p>
+      <p class="stock-line${pdpPending ? " is-pending" : ""}" data-stock-line role="status" aria-live="polite">${pdpPending ? t("pdp.checking") : ""}</p>
       ${showDesc ? `<p class="pdp-desc">${JA.escape(desc)}</p>` : ""}
       ${optHTML}
       ${productNoteHTML}
@@ -1323,7 +1337,7 @@ function paintProduct(root, p) {
       <p class="pdp-flash" data-flash-hint role="status" aria-live="polite" hidden></p>
       <p class="pdp-bulk" data-bulk-hint role="status" aria-live="polite" hidden></p>
       <div class="pdp-actions">
-        <button class="btn pdp-add" data-buy ${stockN <= 0 ? "disabled" : ""}><span data-buy-label>${stockN <= 0 ? t("pdp.oos") : t("pdp.add")}</span></button>
+        <button class="btn pdp-add" data-buy ${stockN <= 0 || pdpPending ? "disabled" : ""}><span data-buy-label>${pdpPending ? t("pdp.checking") : (stockN <= 0 ? t("pdp.oos") : t("pdp.add"))}</span></button>
         <button type="button" class="wish-btn pdp-wish ${JA.isWished(p.id) ? "is-on" : ""}" data-wish="${p.id}" aria-label="${t("nav.wishlist")}"><svg class="wish-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button>
       </div>
       <section class="pdp-reviews" id="reviews" data-reviews="${JA.escape(p.id)}">
@@ -1454,8 +1468,24 @@ function paintProduct(root, p) {
   const variantFull = () => opts.map((opt, i) => opt.title.replace(/\s+/g, " ").trim() + ": " + chosen[i]).join(" · ");
   const variantPartial = () => opts.map((opt, i) => (chosen[i] ? opt.title.replace(/\s+/g, " ").trim() + ": " + chosen[i] : null)).filter(Boolean).join(" · ");
   let qtyStockMessage = "";
+  const paintStockPending = () => {
+    if (stockLine) {
+      stockLine.textContent = t("pdp.checking");
+      stockLine.classList.add("is-pending");
+      stockLine.classList.remove("is-low", "is-out-of-stock", "is-in-stock");
+    }
+    if (buyBtn) {
+      buyBtn.disabled = true;
+      const label = buyBtn.querySelector("[data-buy-label]") || buyBtn;
+      label.textContent = t("pdp.checking");
+    }
+    if (qty) qty.disabled = true;
+    root.querySelectorAll("[data-q]").forEach((b) => { b.disabled = true; });
+  };
   const updateStockUI = (inspectQuantity = false) => {
     if (!stockLine || !JA.stockFor) return;
+    if (!pdpCatalogLive()) { paintStockPending(); return; }
+    stockLine.classList.remove("is-pending");
     let variant = "";
     let avail = 0;
     let inCart = 0;
@@ -1471,8 +1501,11 @@ function paintProduct(root, p) {
           avail = JA.stockFor(p, variant);
           inCart = JA.cartQtyFor(p.id, variant);
         } else {
+          // Nothing (or not every option) chosen yet: the product is in stock
+          // when ANY active variant has units. The parent total is never used
+          // here, so a stale zero total cannot show a false Out of Stock.
           variant = variantPartial();
-          avail = JA.stockFor(p, variant);
+          avail = JA.productAvailableUnits ? JA.productAvailableUnits(p) : JA.stockFor(p, variant);
           inCart = JA.cartQtyFor(p.id);
         }
       }

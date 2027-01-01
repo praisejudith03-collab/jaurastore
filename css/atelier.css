@@ -2912,6 +2912,7 @@ body[data-page="bestsellers"] .best-page__empty .btn { margin-top: 10px; }
 /* Reduced motion: no wall movement, no entrance animation, and the
    five steps are simply there (line fully drawn, nothing hidden). */
 @media (prefers-reduced-motion: reduce) {
+  .pdp .stock-line.is-pending { animation: none; }
   body[data-page="home"] .hero-wall-track { animation: none !important; }
   body[data-page="home"] .hero-brown__copy > *,
   body[data-page="home"] .hero-brown__tag { animation: none !important; }
@@ -2961,6 +2962,10 @@ body[data-page="accounting"] .ld-desk *::after { box-sizing: border-box; min-wid
   align-items: center; justify-content: center; width: 100%;
 }
 .ld-desk .ld-sheet-btn[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.ld-desk a.ld-sheet-btn,
+.ld-desk a.ld-sheet-btn:visited,
+.ld-desk a.ld-sheet-btn:hover,
+.ld-desk a.ld-sheet-btn:focus-visible { color: #FFF9EF; }
 .ld-desk .ld-primary { background: #B98A4E; color: #2B1D12; }
 .ld-desk .ld-primary:disabled { opacity: .6; cursor: progress; }
 .ld-desk .ld-link { appearance: none; border: 0; background: none; color: #9E4728; font: inherit; font-weight: 700; text-decoration: underline; padding: 0; cursor: pointer; }
@@ -3140,4 +3145,62 @@ body[data-page="admin"] .deal-bulk-row__save {
   white-space: nowrap;
   writing-mode: horizontal-tb;
   word-break: keep-all;
+}
+
+/* Legacy accounting desk: closed by default, tucked below the new panel. */
+body[data-page="accounting"] .ld-legacy {
+  box-sizing: border-box;
+  max-width: 1040px;
+  margin: 8px auto 24px;
+  padding: 0 14px;
+  min-width: 0;
+}
+body[data-page="accounting"] .ld-legacy > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 48px;
+  padding: 14px;
+  border: 1px solid #E6D8C1;
+  border-radius: 18px;
+  background: #FFF9EF;
+  color: #46301F;
+  font-weight: 700;
+  font-size: 15px;
+}
+body[data-page="accounting"] .ld-legacy > summary::-webkit-details-marker { display: none; }
+body[data-page="accounting"] .ld-legacy > summary::after {
+  content: "+";
+  flex: 0 0 auto;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #F7EBD2; color: #9E4728; font-size: 18px; line-height: 1;
+}
+body[data-page="accounting"] .ld-legacy[open] > summary::after { content: "–"; }
+body[data-page="accounting"] .ld-legacy[open] > summary { border-radius: 18px 18px 0 0; border-bottom: 0; }
+body[data-page="accounting"] .ld-legacy-body {
+  margin-top: 0;
+  border: 1px solid #E6D8C1;
+  border-top: 0;
+  border-radius: 0 0 18px 18px;
+  overflow: hidden;
+  min-width: 0;
+  background: #FFFAF1;
+}
+
+/* PDP neutral skeleton while availability resolves (never "Out of stock"). */
+@keyframes ja-pdp-skel { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+.pdp .stock-line.is-pending {
+  color: transparent !important;
+  min-height: 1.2em;
+  width: 150px;
+  max-width: 70%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #F1E6D4 25%, #FBF5EA 50%, #F1E6D4 75%);
+  background-size: 200% 100%;
+  animation: ja-pdp-skel 1.3s ease-in-out infinite;
+  user-select: none;
 }

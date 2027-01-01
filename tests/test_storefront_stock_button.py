@@ -61,7 +61,10 @@ global.emit = (o) => process.stdout.write("__RESULT__" + JSON.stringify(o) + "\n
 global.JA = sandbox.__JA;
 global.sandbox = sandbox;
 global.runInCtx = (src, name) => vm.runInContext(src, ctx, { filename: name });
-global.loadApp = () => runInCtx(fs.readFileSync(ROOT + "/js/app.js", "utf8"), "js/app.js");
+// The PDP only paints stock once a LIVE catalogue has been applied (in the
+// browser that happens inside loadSeed). These sims feed rows directly, so
+// mark the catalogue live before app.js runs; the pending state has its own test.
+global.loadApp = () => runInCtx("globalThis.__JA.catalogLive = () => true;\n" + fs.readFileSync(ROOT + "/js/app.js", "utf8"), "js/app.js");
 """
 
 
